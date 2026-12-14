@@ -348,6 +348,19 @@ jobs:
             exit 1
           fi
 
+          # Strip inherited upstream signatures from prebuilt embedded frameworks/dylibs
+          # (e.g. SwiftPM binary XCFrameworks such as OpenSSL.framework) in the staged copy
+          # so the packaged IPA is completely unsigned.
+          if [[ -d "${staged_app}/Frameworks" ]]; then
+            while IFS= read -r -d '' embedded_item; do
+              if codesign -dv "$embedded_item" >/dev/null 2>&1; then
+                echo "Stripping inherited signature from embedded item: ${embedded_item}"
+                codesign --remove-signature "$embedded_item"
+              fi
+            done < <(find "${staged_app}/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) -print0)
+            find "${staged_app}/Frameworks" \( -name '_CodeSignature' -o -name 'CodeResources' \) -prune -exec rm -rf {} +
+          fi
+
           # Ensure no unexpected code signatures or provisioning profiles exist in the bundle.
           unexpected_files="$(find "$staged_app" \( -name '_CodeSignature' -o -name 'embedded.mobileprovision' -o -name 'CodeResources' \))"
           if [[ -n "$unexpected_files" ]]; then
