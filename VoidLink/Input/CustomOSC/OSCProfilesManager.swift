@@ -64,6 +64,7 @@ class OSCProfilesManager: NSObject {
 
     private static let profileCodingClasses: [AnyClass] = [
         NSString.self,
+        NSData.self,
         NSMutableData.self,
         NSMutableArray.self,
         OSCProfile.self,

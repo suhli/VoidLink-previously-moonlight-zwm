@@ -36,6 +36,7 @@
         _floatingJoystickIndicatorSize = 1.0;
         _floatingJoystickIndicatorAlpha = 0.75;
         _floatingJoystickDoubleTapL3R3 = NO;
+        _gestureMappingConfigData = nil;
     }
     return self;
 }
@@ -127,6 +128,9 @@
     [encoder encodeDouble:self.floatingJoystickIndicatorSize forKey:@"floatingJoystickIndicatorSize"];
     [encoder encodeDouble:self.floatingJoystickIndicatorAlpha forKey:@"floatingJoystickIndicatorAlpha"];
     [encoder encodeBool:self.floatingJoystickDoubleTapL3R3 forKey:@"floatingJoystickDoubleTapL3R3"];
+    if (self.gestureMappingConfigData != nil) {
+        [encoder encodeObject:self.gestureMappingConfigData forKey:@"gestureMappingConfigData"];
+    }
 }
 
 - (id) initWithCoder:(NSCoder*)decoder {
@@ -281,6 +285,9 @@
         self.floatingJoystickIndicatorSize = [decoder containsValueForKey:@"floatingJoystickIndicatorSize"] ? [decoder decodeDoubleForKey:@"floatingJoystickIndicatorSize"] : 1.0;
         self.floatingJoystickIndicatorAlpha = [decoder containsValueForKey:@"floatingJoystickIndicatorAlpha"] ? [decoder decodeDoubleForKey:@"floatingJoystickIndicatorAlpha"] : 0.75;
         self.floatingJoystickDoubleTapL3R3 = [decoder containsValueForKey:@"floatingJoystickDoubleTapL3R3"] ? [decoder decodeBoolForKey:@"floatingJoystickDoubleTapL3R3"] : NO;
+        self.gestureMappingConfigData = [decoder containsValueForKey:@"gestureMappingConfigData"]
+            ? [decoder decodeObjectOfClasses:[NSSet setWithObjects:[NSData class], nil] forKey:@"gestureMappingConfigData"]
+            : nil;
     }
     
     return self;
@@ -355,6 +362,7 @@
     copy.floatingJoystickIndicatorSize = self.floatingJoystickIndicatorSize;
     copy.floatingJoystickIndicatorAlpha = self.floatingJoystickIndicatorAlpha;
     copy.floatingJoystickDoubleTapL3R3 = self.floatingJoystickDoubleTapL3R3;
+    copy.gestureMappingConfigData = [self.gestureMappingConfigData copy];
     return copy;
 }
 

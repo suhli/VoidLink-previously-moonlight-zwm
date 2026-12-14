@@ -116,6 +116,9 @@ typedef NS_ENUM(NSInteger, OSCLayoutOrientation) {
 @property (nonatomic, assign) CGFloat floatingJoystickIndicatorAlpha;
 @property (nonatomic, assign) BOOL floatingJoystickDoubleTapL3R3;
 
+// Multi-Finger Gesture Mapping (JSON-encoded GestureMappingConfiguration, nil = all unbound defaults)
+@property (nonatomic, strong, nullable) NSData *gestureMappingConfigData;
+
 
 
 - (id) initWithName:(NSString*)name buttonStates:(NSMutableArray*)buttonStates isSelected:(BOOL)isSelected;

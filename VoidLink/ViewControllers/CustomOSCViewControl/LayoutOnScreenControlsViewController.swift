@@ -105,6 +105,19 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         return btn
     }()
 
+    private lazy var gestureMappingButton: UIButton = {
+        let btn = UIButton(type: .system)
+        if #available(iOS 13.0, *) {
+            btn.setImage(UIImage(systemName: "hand.draw"), for: .normal)
+        } else {
+            btn.setTitle(LocalizationHelper.localizedString(forKey: "Gestures"), for: .normal)
+        }
+        btn.tintColor = .systemTeal
+        btn.accessibilityLabel = LocalizationHelper.localizedString(forKey: "Gesture Mapping")
+        btn.addTarget(self, action: #selector(gestureMappingSettingsTapped(_:)), for: .touchUpInside)
+        return btn
+    }()
+
     var layoutOSC: LayoutOnScreenControls!
     var onScreenWidgetViews = NSMutableSet()
     var OSCSegmentSelected: Int = 0
@@ -2025,6 +2038,10 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
             let insertIndex = max(0, toolbarStackView.arrangedSubviews.count - 1)
             toolbarStackView.insertArrangedSubview(floatingJoystickButton, at: insertIndex)
         }
+        if !toolbarStackView.arrangedSubviews.contains(gestureMappingButton) {
+            let insertIndex = max(0, toolbarStackView.arrangedSubviews.count - 1)
+            toolbarStackView.insertArrangedSubview(gestureMappingButton, at: insertIndex)
+        }
         floatingJoystickDividerView.frame = view.bounds
         floatingJoystickDividerView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         floatingJoystickDividerView.onSplitRatioChanged = { [weak self] ratio in
@@ -2051,6 +2068,29 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         floatingJoystickDividerView.frame = view.bounds
         floatingJoystickDividerView.update(config: config, canvasRect: effectiveEditorCanvasBounds)
         floatingJoystickButton.tintColor = config.enabled ? .systemYellow : .systemTeal
+        let gestureConfig = GestureMappingConfiguration.from(profile: profile)
+        gestureMappingButton.tintColor = gestureConfig.hasAnyBinding ? .systemYellow : .systemTeal
+    }
+
+    @objc private func gestureMappingSettingsTapped(_ sender: UIButton) {
+        let profile = profilesManager.getSelectedProfile()
+        let currentConfig = GestureMappingConfiguration.from(profile: profile)
+        let dataMan = DataManager()
+        let kbFingers = dataMan.retrieveSettings()?.keyboardToggleFingers?.intValue ?? 3
+        let vc = GestureMappingSettingsViewController(config: currentConfig, keyboardToggleFingers: kbFingers) { [weak self] updated in
+            guard let self else { return }
+            let activeProfile = self.profilesManager.getSelectedProfile()
+            updated.apply(to: activeProfile)
+            self.profilesManager.replaceSelectedProfile(with: activeProfile, overwriteDefault: true)
+            self.refreshFloatingJoystickDivider()
+        }
+        if let popover = vc.popoverPresentationController {
+            popover.sourceView = sender
+            popover.sourceRect = sender.bounds
+            popover.permittedArrowDirections = [.up, .down]
+            popover.delegate = self
+        }
+        present(vc, animated: true)
     }
 
     @objc private func floatingJoystickSettingsTapped(_ sender: UIButton) {

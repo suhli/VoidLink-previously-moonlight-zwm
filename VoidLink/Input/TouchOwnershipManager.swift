@@ -363,6 +363,18 @@ public final class TouchOwnershipManager: NSObject {
         return arbitrator.state(for: id)?.ownership ?? .ignored
     }
 
+    @objc(initialLocationForTouch:)
+    public func initialLocation(for touch: UITouch) -> CGPoint {
+        let id = Self.touchIdentifier(for: touch)
+        return arbitrator.state(for: id)?.initialLocation ?? .zero
+    }
+
+    @objc(beganTimestampForTouch:)
+    public func beganTimestamp(for touch: UITouch) -> TimeInterval {
+        let id = Self.touchIdentifier(for: touch)
+        return arbitrator.state(for: id)?.beganTimestamp ?? 0
+    }
+
     @objc(registerMovedTouch:inView:)
     public func registerMoved(touch: UITouch, in view: UIView) -> TouchOwnership {
         let id = Self.touchIdentifier(for: touch)
