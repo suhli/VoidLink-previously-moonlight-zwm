@@ -414,6 +414,9 @@ protocol MagnifierOnboardingProbe: AnyObject {
     @objc public weak var layoutUpdateDelegate: OnScreenWidgetLayoutUpdateDelegate?
     @objc protocol OnScreenWidgetLayoutUpdateDelegate: AnyObject {
         func updateGuidelinesForOnScreenWidget(_ sender: Any)
+        @objc optional func snapProposedCenter(_ proposedCenter: CGPoint, forWidget widget: OnScreenWidgetView) -> CGPoint
+        @objc optional func widgetDidBeginEditDrag(_ widget: OnScreenWidgetView)
+        @objc optional func widgetDidEndEditDrag(_ widget: OnScreenWidgetView, moved: Bool)
     }
     
     @objc public var motionHandler: MotionHandler?
@@ -3410,6 +3413,9 @@ protocol MagnifierOnboardingProbe: AnyObject {
             
             if OnScreenWidgetView.editMode {
                 self.touchBeganLocation = touch.location(in: superview)
+                self.editDragInitialCenter = self.center
+                self.editDragInitialTouchLocation = self.touchBeganLocation
+                GridSnapRuntimeCoordinator.shared.beginDragSession()
                 self.highlightBorder(highlighted: true)
             }
             else {
@@ -3629,6 +3635,9 @@ protocol MagnifierOnboardingProbe: AnyObject {
         }
     }
 
+    private var editDragInitialCenter: CGPoint = .zero
+    private var editDragInitialTouchLocation: CGPoint = .zero
+
     private func moveByTouch(touch: UITouch){
         let currentLocation: CGPoint
         if OnScreenWidgetView.editMode {
@@ -3658,34 +3667,59 @@ protocol MagnifierOnboardingProbe: AnyObject {
             // First move event
             self.latestTouchLocation = currentLocation
             self.firstTouchMoved = true
+            if OnScreenWidgetView.editMode {
+                layoutUpdateDelegate?.widgetDidBeginEditDrag?(self)
+            }
         }
-                
-        let offsetX = currentLocation.x - latestTouchLocation.x;
-        let offsetY = currentLocation.y - latestTouchLocation.y;
-        
-        let outOfBoundsX = center.x+offsetX >= (self.superview?.bounds.width)! || center.x+offsetX < 0
-        let outOfBoundsY = center.y+offsetY >= (self.superview?.bounds.height)! || center.y+offsetY < 0
 
-        if firstTouchMoved {
-            center = CGPoint(x: outOfBoundsX ? center.x : center.x+offsetX, y: outOfBoundsY ? center.y : center.y+offsetY)
-            storedCenter = center
-        }
-        
-        latestTouchLocation = currentLocation
-        
-        relocatedDuringStreaming = true
-        // center = currentLocation;
-        //NSLog("x coord: %f, y coord: %f", self.frame.origin.x, self.frame.origin.y)
-        
-        if isFolder, bulkMoveEnabled, firstTouchMoved {
-            self.moveSubWidgetsInBatch(by: CGVector(dx: offsetX, dy: offsetY))
-        }
-        
+        let previousCenter = center
+        let offsetX = currentLocation.x - latestTouchLocation.x
+        let offsetY = currentLocation.y - latestTouchLocation.y
+
         if OnScreenWidgetView.editMode {
+            if firstTouchMoved {
+                let rawCenter = CGPoint(
+                    x: editDragInitialCenter.x + (currentLocation.x - editDragInitialTouchLocation.x),
+                    y: editDragInitialCenter.y + (currentLocation.y - editDragInitialTouchLocation.y)
+                )
+                let superBounds = superview?.bounds ?? .zero
+                let clampedRaw = CGPoint(
+                    x: superBounds.width > 0 ? min(max(rawCenter.x, 0), superBounds.width) : rawCenter.x,
+                    y: superBounds.height > 0 ? min(max(rawCenter.y, 0), superBounds.height) : rawCenter.y
+                )
+                let targetCenter: CGPoint
+                if OnScreenWidgetView.capturer != nil {
+                    targetCenter = clampedRaw
+                } else if let snapped = layoutUpdateDelegate?.snapProposedCenter?(clampedRaw, forWidget: self) {
+                    targetCenter = snapped
+                } else {
+                    targetCenter = clampedRaw
+                }
+                center = targetCenter
+                storedCenter = targetCenter
+            }
+            latestTouchLocation = currentLocation
+            let appliedDelta = CGVector(dx: center.x - previousCenter.x, dy: center.y - previousCenter.y)
+            if isFolder, bulkMoveEnabled, firstTouchMoved, (appliedDelta.dx != 0 || appliedDelta.dy != 0) {
+                self.moveSubWidgetsInBatch(by: appliedDelta)
+            }
             layoutUpdateDelegate?.updateGuidelinesForOnScreenWidget(self)
-        }
-        else {
-            // if self.widgetType == .button {superview?.bringSubviewToFront(self)}
+        } else {
+            let outOfBoundsX = center.x + offsetX >= (self.superview?.bounds.width ?? 0) || center.x + offsetX < 0
+            let outOfBoundsY = center.y + offsetY >= (self.superview?.bounds.height ?? 0) || center.y + offsetY < 0
+
+            if firstTouchMoved {
+                center = CGPoint(x: outOfBoundsX ? center.x : center.x + offsetX, y: outOfBoundsY ? center.y : center.y + offsetY)
+                storedCenter = center
+            }
+
+            latestTouchLocation = currentLocation
+            relocatedDuringStreaming = true
+
+            if isFolder, bulkMoveEnabled, firstTouchMoved {
+                self.moveSubWidgetsInBatch(by: CGVector(dx: offsetX, dy: offsetY))
+            }
+
             if false {
                 OnScreenWidgetView.updateStreamViewGuidelines(for: self)
             }
@@ -4767,17 +4801,12 @@ protocol MagnifierOnboardingProbe: AnyObject {
             }
         }
         
-        if OnScreenWidgetView.capturer == nil, OnScreenWidgetView.editMode {
-            if OnScreenWidgetView.isVerticallyAligned {
-                self.center = CGPoint(x:OnScreenWidgetView.alignedX, y:self.center.y)
-                self.storedCenter = self.center
-                OnScreenWidgetView.isVerticallyAligned = false
-            }
-            if OnScreenWidgetView.isHorizontallyAligned {
-                self.center = CGPoint(x:self.center.x, y:OnScreenWidgetView.alignedY)
-                self.storedCenter = self.center
-                OnScreenWidgetView.isHorizontallyAligned = false
-            }
+        if OnScreenWidgetView.editMode {
+            let didMove = firstTouchMoved
+            OnScreenWidgetView.isVerticallyAligned = false
+            OnScreenWidgetView.isHorizontallyAligned = false
+            GridSnapRuntimeCoordinator.shared.endDragSession()
+            layoutUpdateDelegate?.widgetDidEndEditDrag?(self, moved: didMove)
         }
         
         // clear bool flags for streaming & edit mode

@@ -33,11 +33,29 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         case decelerationRateY
     }
 
-    private var editorWidgetLayoutBounds: CGRect?
+    private var editorWidgetLayoutBounds: CGRect? {
+        didSet {
+            refreshGridOverlay()
+        }
+    }
     private var editorWidgetLayoutOrientation: OSCLayoutOrientation?
     private var editorWidgetProfileName: String?
     private var layoutDirectionChangeGeneration = 0
     private weak var layoutDirectionAlert: UIAlertController?
+
+    private let gridOverlayView = GridOverlayView(frame: .zero)
+    private lazy var gridSettingsButton: UIButton = {
+        let btn = UIButton(type: .system)
+        if #available(iOS 13.0, *) {
+            btn.setImage(UIImage(systemName: "square.grid.3x3"), for: .normal)
+        } else {
+            btn.setTitle(LocalizationHelper.localizedString(forKey: "Grid"), for: .normal)
+        }
+        btn.tintColor = .systemTeal
+        btn.accessibilityLabel = LocalizationHelper.localizedString(forKey: "Grid & Snapping")
+        btn.addTarget(self, action: #selector(gridSettingsTapped(_:)), for: .touchUpInside)
+        return btn
+    }()
 
     var layoutOSC: LayoutOnScreenControls!
     var onScreenWidgetViews = NSMutableSet()
@@ -469,6 +487,8 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         layoutOSC.layoutToolVC = self
         addInnerAnalogSticksToOuterAnalogLayers()
 
+        setupGridOverlayAndToolbarButton()
+
         undoButton.alpha = 0.3
         trashCanStoryBoardColor = trashCanButton.tintColor
         toolbarRootView.layer.shadowColor = UIColor.black.cgColor
@@ -507,14 +527,17 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         NotificationCenter.default.addObserver(self, selector: #selector(handleReturnToForeground), name: UIApplication.didBecomeActiveNotification, object: nil)
         // NotificationCenter.default.addObserver(self, selector: #selector(handleEnterBackground), name: UIApplication.willResignActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(deviceOrientationDidChange), name: UIDevice.orientationDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshGridOverlay), name: GridSnapPreferences.didChangeNotification, object: nil)
         OnScreenWidgetView.editMode = true
         handleMissingToolBarIcon(toolbarRootView)
         widgetPanelStack.isHidden = true
+        refreshGridOverlay()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updateWidgetAlphaOutline()
+        refreshGridOverlay()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -1938,6 +1961,60 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         }
     }
 
+    var effectiveEditorCanvasBounds: CGRect {
+        if let bounds = editorWidgetLayoutBounds, bounds.width > 0, bounds.height > 0 {
+            return bounds
+        }
+        return view.bounds
+    }
+
+    private func setupGridOverlayAndToolbarButton() {
+        gridOverlayView.frame = view.bounds
+        gridOverlayView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.insertSubview(gridOverlayView, at: 0)
+        if !toolbarStackView.arrangedSubviews.contains(gridSettingsButton) {
+            let insertIndex = max(0, toolbarStackView.arrangedSubviews.count - 1)
+            toolbarStackView.insertArrangedSubview(gridSettingsButton, at: insertIndex)
+        }
+        refreshGridOverlay()
+    }
+
+    @objc func refreshGridOverlay() {
+        guard isViewLoaded else { return }
+        let canvas = effectiveEditorCanvasBounds
+        gridOverlayView.frame = view.bounds
+        view.sendSubviewToBack(gridOverlayView)
+        let config = GridSnapPreferences.shared.configuration
+        gridOverlayView.applyPreferences(config, canvasRect: canvas)
+        layoutOSC?.canvasBounds = canvas
+        gridSettingsButton.tintColor = (config.showGrid || config.snapToGridEnabled) ? .systemYellow : .systemTeal
+    }
+
+    @objc private func gridSettingsTapped(_ sender: UIButton) {
+        let vc = GridSettingsViewController(preferences: .shared) { [weak self] in
+            self?.refreshGridOverlay()
+        }
+        if let popover = vc.popoverPresentationController {
+            popover.sourceView = sender
+            popover.sourceRect = sender.bounds
+            popover.permittedArrowDirections = [.up, .down]
+            popover.delegate = self
+        }
+        present(vc, animated: true)
+    }
+
+    @objc func snapProposedCenter(_ proposedCenter: CGPoint, forWidget widget: OnScreenWidgetView) -> CGPoint {
+        let canvas = effectiveEditorCanvasBounds
+        layoutOSC.canvasBounds = canvas
+        let peers = layoutOSC.snapPeerRectsExcludingWidget(widget, excludingLayer: nil)
+        return GridSnapRuntimeCoordinator.shared.snapDraggedWidget(
+            proposedCenter: proposedCenter,
+            widgetSize: widget.bounds.size,
+            canvasBounds: canvas,
+            peerRects: peers
+        )
+    }
+
     @objc func updateGuidelinesForOnScreenWidget(_ sender: Any) {
         guard let widget = sender as? OnScreenWidgetView else { return }
         layoutOSC.updateGuidelinesFor(onScreenWidget: widget)
@@ -3048,6 +3125,12 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
 
 @available(iOS 13.0, *)
 extension LayoutOnScreenControlsViewController: WidgetPickerViewControllerDelegate {}
+
+extension LayoutOnScreenControlsViewController: UIPopoverPresentationControllerDelegate {
+    func adaptivePresentationStyle(for controller: UIPresentationController) -> UIModalPresentationStyle {
+        return .none
+    }
+}
 
 // MARK: - BEGIN Layout editor onboarding UI adapter and geometry provider
 

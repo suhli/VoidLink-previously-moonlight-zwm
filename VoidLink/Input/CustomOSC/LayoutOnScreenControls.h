@@ -25,6 +25,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property NSMutableArray *layoutChanges;
 @property (nullable) CALayer *layerBeingDragged;
 @property (nonatomic, weak) UIViewController *layoutToolVC;
+@property (nonatomic, assign) CGRect canvasBounds;
 
 - (id) initWithView:(UIView*)view controllerSup:(nullable ControllerSupport*)controllerSupport
        streamConfig:(nullable StreamConfiguration*)streamConfig oscLevel:(int)oscLevel;
@@ -35,7 +36,16 @@ NS_ASSUME_NONNULL_BEGIN
 - (void) touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event;
 - (void) touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event;
 - (void) touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event;
+- (void) touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event;
 - (void)updateGuidelinesForOnScreenWidget:(OnScreenWidgetView* )widget;
+- (NSArray<NSValue *> *)snapPeerRectsExcludingWidget:(nullable OnScreenWidgetView *)excludedWidget
+                                       excludingLayer:(nullable CALayer *)excludedLayer;
+- (void)showGuidelinesAtCenter:(CGPoint)center
+                verticalGuideX:(CGFloat)verticalGuideX
+              horizontalGuideY:(CGFloat)horizontalGuideY
+               verticalIsSmart:(BOOL)verticalIsSmart
+             horizontalIsSmart:(BOOL)horizontalIsSmart;
+- (void)hideGuidelines;
 
 @end
 

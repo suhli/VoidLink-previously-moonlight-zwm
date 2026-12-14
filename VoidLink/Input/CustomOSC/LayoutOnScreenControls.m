@@ -22,6 +22,8 @@
     UIButton *trashCanButton;
     UIView *horizontalGuideline;
     UIView *verticalGuideline;
+    CGPoint legacyDragTouchOffset;
+    BOOL legacyLayerDidMove;
 }
 
 @synthesize layerBeingDragged;
@@ -111,6 +113,7 @@
     horizontalGuideline = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self._view.frame.size.width * 20, 2)];
     horizontalGuideline.backgroundColor = [UIColor blueColor];
     horizontalGuideline.hidden = YES;
+    horizontalGuideline.userInteractionEnabled = NO;
     horizontalGuideline.layer.shadowColor = [UIColor blackColor].CGColor;
     horizontalGuideline.layer.shadowOffset = CGSizeMake(0, 0);
     horizontalGuideline.layer.shadowOpacity = 0.5;
@@ -120,6 +123,7 @@
     verticalGuideline = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 2, self._view.frame.size.height * 20)];
     verticalGuideline.backgroundColor = [UIColor blueColor];
     verticalGuideline.hidden = YES;
+    verticalGuideline.userInteractionEnabled = NO;
     verticalGuideline.layer.shadowColor = [UIColor blackColor].CGColor;
     verticalGuideline.layer.shadowOffset = CGSizeMake(0, 0);
     verticalGuideline.layer.shadowOpacity = 0.5;
@@ -127,116 +131,114 @@
     [self._view addSubview: verticalGuideline];
 }
 
-- (void)updateGuidelinesForOnScreenWidget:(OnScreenWidgetView* )widget{
-    /* have guidelines follow wherever the user is touching on the screen */
-    horizontalGuideline.hidden = verticalGuideline.hidden = NO;
-    horizontalGuideline.center = verticalGuideline.center = CGPointMake(CGRectGetMidX(widget.frame), CGRectGetMidY(widget.frame));
-    /*
-     Telegraph to the user whether the horizontal and/or vertical guidelines line up with one or more of the buttons on screen by doing the following:
-     -Change horizontal guideline color to yellow if its y-position is almost equal to that of one of the buttons on screen.
-     -Change vertical guideline color to yellow if its x-position is almost equal to that of one of the buttons on screen.
-     */
-    
-    horizontalGuideline.backgroundColor = [UIColor blueColor]; // change horizontal guideline back to blue if it doesn't line up with one of the on screen buttons
-    OnScreenWidgetView.isHorizontallyAligned = false;
-    for (CALayer *button in self.OSCButtonLayerPool) { // horizontal guideline position check
-        if ((layerBeingDragged != button) && !button.isHidden) {
-            if ((horizontalGuideline.center.y < button.position.y + 1) &&
-                (horizontalGuideline.center.y > button.position.y - 1)) {
-                horizontalGuideline.backgroundColor = [UIColor yellowColor];
-                OnScreenWidgetView.isHorizontallyAligned = true;
-                OnScreenWidgetView.alignedY = button.position.y;
-                break;
-            }
-        }
+- (CGRect)effectiveCanvasBounds {
+    if (self.canvasBounds.size.width > 0 && self.canvasBounds.size.height > 0) {
+        return self.canvasBounds;
     }
-    for(UIView* view in self.layoutToolVC.view.subviews){
-        if ([view isKindOfClass:[OnScreenWidgetView class]] && view != widget) {
-            OnScreenWidgetView* otherWidget = (OnScreenWidgetView *) view;
-            if(widget.isHidden) continue;
-            if(widget.isFolder && widget.bulkMoveEnabled && [widget.sequenceSet containsObject:@(otherWidget.sequence)]) break;
-            if((horizontalGuideline.center.y < view.center.y + 1) && (horizontalGuideline.center.y > view.center.y - 1)) {
-                horizontalGuideline.backgroundColor = [UIColor yellowColor];
-                OnScreenWidgetView.isHorizontallyAligned = true;
-                OnScreenWidgetView.alignedY = view.center.y;
-                break;
-            }
+    return self._view.bounds;
+}
+
+- (NSArray<NSValue *> *)snapPeerRectsExcludingWidget:(nullable OnScreenWidgetView *)excludedWidget
+                                       excludingLayer:(nullable CALayer *)excludedLayer {
+    NSMutableArray<NSValue *> *peers = [NSMutableArray array];
+    for (CALayer *button in self.OSCButtonLayerPool) {
+        if (button == excludedLayer || button.isHidden || button.superlayer != self._view.layer) {
+            continue;
         }
+        [peers addObject:[NSValue valueWithCGRect:button.frame]];
+    }
+    for (UIView *subview in self.layoutToolVC.view.subviews) {
+        if (![subview isKindOfClass:[OnScreenWidgetView class]] || subview == excludedWidget) {
+            continue;
+        }
+        OnScreenWidgetView *otherWidget = (OnScreenWidgetView *)subview;
+        if (otherWidget.isHidden) {
+            continue;
+        }
+        if (excludedWidget && excludedWidget.isFolder && excludedWidget.bulkMoveEnabled &&
+            [excludedWidget.sequenceSet containsObject:@(otherWidget.sequence)]) {
+            continue;
+        }
+        [peers addObject:[NSValue valueWithCGRect:otherWidget.frame]];
+    }
+    return peers;
+}
+
+- (void)showGuidelinesAtCenter:(CGPoint)center
+                verticalGuideX:(CGFloat)verticalGuideX
+              horizontalGuideY:(CGFloat)horizontalGuideY
+               verticalIsSmart:(BOOL)verticalIsSmart
+             horizontalIsSmart:(BOOL)horizontalIsSmart {
+    CGRect canvas = [self effectiveCanvasBounds];
+    BOOL showSmart = GridSnapPreferences.shared.smartGuidelinesEnabled;
+    BOOL showGridSnap = GridSnapPreferences.shared.snapToGridEnabled;
+
+    if (!isnan(horizontalGuideY) && ((horizontalIsSmart && showSmart) || (!horizontalIsSmart && showGridSnap))) {
+        horizontalGuideline.frame = CGRectMake(canvas.origin.x, horizontalGuideY - 1.0, canvas.size.width, 2.0);
+        horizontalGuideline.backgroundColor = horizontalIsSmart ? [UIColor systemYellowColor] : [UIColor systemTealColor];
+        horizontalGuideline.hidden = NO;
+    } else if (showSmart) {
+        horizontalGuideline.frame = CGRectMake(canvas.origin.x, center.y - 1.0, canvas.size.width, 2.0);
+        horizontalGuideline.backgroundColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.55];
+        horizontalGuideline.hidden = NO;
+    } else {
+        horizontalGuideline.hidden = YES;
     }
 
-    verticalGuideline.backgroundColor = [UIColor blueColor]; // change vertical guideline back to blue if it doesn't line up with one of the on screen buttons
-    OnScreenWidgetView.isVerticallyAligned = false;
-    for (CALayer *button in self.OSCButtonLayerPool) { // vertical guideline position check
-        if ((layerBeingDragged != button) && !button.isHidden) {
-            if ((verticalGuideline.center.x < button.position.x + 1) &&
-                (verticalGuideline.center.x > button.position.x - 1)) {
-                verticalGuideline.backgroundColor = [UIColor yellowColor];
-                OnScreenWidgetView.isVerticallyAligned = true;
-                OnScreenWidgetView.alignedX = button.position.x;
-                break;
-            }
-        }
-    }
-    for(UIView* view in self.layoutToolVC.view.subviews){
-        if ([view isKindOfClass:[OnScreenWidgetView class]] && view != widget) {
-            if(view.isHidden) continue;
-            if ((verticalGuideline.center.x < view.center.x + 1) && (verticalGuideline.center.x > view.center.x - 1)) {
-                verticalGuideline.backgroundColor = [UIColor yellowColor];
-                OnScreenWidgetView.isVerticallyAligned = true;
-                OnScreenWidgetView.alignedX = view.center.x;
-                break;
-            }
-        }
+    if (!isnan(verticalGuideX) && ((verticalIsSmart && showSmart) || (!verticalIsSmart && showGridSnap))) {
+        verticalGuideline.frame = CGRectMake(verticalGuideX - 1.0, canvas.origin.y, 2.0, canvas.size.height);
+        verticalGuideline.backgroundColor = verticalIsSmart ? [UIColor systemYellowColor] : [UIColor systemTealColor];
+        verticalGuideline.hidden = NO;
+    } else if (showSmart) {
+        verticalGuideline.frame = CGRectMake(center.x - 1.0, canvas.origin.y, 2.0, canvas.size.height);
+        verticalGuideline.backgroundColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.55];
+        verticalGuideline.hidden = NO;
+    } else {
+        verticalGuideline.hidden = YES;
     }
 }
 
+- (void)hideGuidelines {
+    horizontalGuideline.hidden = YES;
+    verticalGuideline.hidden = YES;
+    horizontalGuideline.backgroundColor = [UIColor blueColor];
+    verticalGuideline.backgroundColor = [UIColor blueColor];
+}
+
+- (void)updateGuidelinesForOnScreenWidget:(OnScreenWidgetView* )widget{
+    GridSnapRuntimeCoordinator *coordinator = GridSnapRuntimeCoordinator.shared;
+    CGFloat vGuide = coordinator.lastVerticalGuideX;
+    CGFloat hGuide = coordinator.lastHorizontalGuideY;
+    BOOL vSmart = coordinator.lastVerticalIsSmart;
+    BOOL hSmart = coordinator.lastHorizontalIsSmart;
+
+    OnScreenWidgetView.isVerticallyAligned = !isnan(vGuide);
+    if (!isnan(vGuide)) {
+        OnScreenWidgetView.alignedX = widget.center.x;
+    }
+    OnScreenWidgetView.isHorizontallyAligned = !isnan(hGuide);
+    if (!isnan(hGuide)) {
+        OnScreenWidgetView.alignedY = widget.center.y;
+    }
+
+    [self showGuidelinesAtCenter:widget.center
+                  verticalGuideX:vGuide
+                horizontalGuideY:hGuide
+                 verticalIsSmart:vSmart
+               horizontalIsSmart:hSmart];
+}
+
 - (void) updateGuidelinesForLegacyOnScreenControls{
-    /* have guidelines follow wherever the user is touching on the screen */
-    horizontalGuideline.center = layerBeingDragged.position;
-    verticalGuideline.center = layerBeingDragged.position;
-    /*
-     Telegraph to the user whether the horizontal and/or vertical guidelines line up with one or more of the buttons on screen by doing the following:
-     -Change horizontal guideline color to yellow if its y-position is almost equal to that of one of the buttons on screen.
-     -Change vertical guideline color to yellow if its x-position is almost equal to that of one of the buttons on screen.
-     */
-    horizontalGuideline.backgroundColor = [UIColor blueColor]; // change horizontal guideline back to blue if it doesn't line up with one of the on screen buttons
-    for (CALayer *button in self.OSCButtonLayerPool) { // horizontal guideline position check
-        if ((layerBeingDragged != button) && !button.isHidden) {
-            if ((horizontalGuideline.center.y < button.position.y + 1) &&
-                (horizontalGuideline.center.y > button.position.y - 1)) {
-                horizontalGuideline.backgroundColor = [UIColor yellowColor];
-                break;
-            }
-        }
+    if (!layerBeingDragged) {
+        [self hideGuidelines];
+        return;
     }
-    // alignment with onScreenWidgets
-    for(UIView* view in self.layoutToolVC.view.subviews){
-        if ([view isKindOfClass:[OnScreenWidgetView class]]) {
-            if ((horizontalGuideline.center.y < view.center.y + 1) && (horizontalGuideline.center.y > view.center.y - 1)) {
-                horizontalGuideline.backgroundColor = [UIColor yellowColor];
-                break;
-            }
-        }
-    }
-    verticalGuideline.backgroundColor = [UIColor blueColor]; // change vertical guideline back to blue if it doesn't line up with one of the on screen buttons
-    for (CALayer *button in self.OSCButtonLayerPool) { // vertical guideline position check
-        if ((layerBeingDragged != button) && !button.isHidden) {
-            if ((verticalGuideline.center.x < button.position.x + 1) &&
-                (verticalGuideline.center.x > button.position.x - 1)) {
-                verticalGuideline.backgroundColor = [UIColor yellowColor];
-                break;
-            }
-        }
-    }
-    // alignment with onScreenWidgets
-    for(UIView* view in self.layoutToolVC.view.subviews){
-        if ([view isKindOfClass:[OnScreenWidgetView class]]) {
-            if ((verticalGuideline.center.x < view.center.x + 1) && (verticalGuideline.center.x > view.center.x - 1)) {
-                verticalGuideline.backgroundColor = [UIColor yellowColor];
-                break;
-            }
-        }
-    }
+    GridSnapRuntimeCoordinator *coordinator = GridSnapRuntimeCoordinator.shared;
+    [self showGuidelinesAtCenter:layerBeingDragged.position
+                  verticalGuideX:coordinator.lastVerticalGuideX
+                horizontalGuideY:coordinator.lastHorizontalGuideY
+                 verticalIsSmart:coordinator.lastVerticalIsSmart
+               horizontalIsSmart:coordinator.lastHorizontalIsSmart];
 }
 
 
@@ -282,7 +284,9 @@
         
         /* Don't let user drag and move anything other than on screen controller buttons, which are CALayer types. The reason is that 'LayoutOnScreenControls' should only be responsible for managing and letting users move on screen controller buttons. Since this class's view is currently set to be set equal to the 'LayoutOnScreenControlsViewController' view it belongs to, we need to make sure touches on the VC's objects don't propagate down to 'LayoutOnScreenControls'. Weird stuff can happen to the UI buttons that belong to that VC (trash can button, undo button, save button, etc), such as them being dragged around the screen with the user's touches */
         for (UIView *subview in self._view.subviews) {
-            
+            if (subview.isHidden || !subview.isUserInteractionEnabled) {
+                continue;
+            }
             if (CGRectContainsPoint(subview.frame, touchLocation)) {
                 if (![subview isKindOfClass:[CALayer class]]) {
                     return;
@@ -316,6 +320,12 @@
         }
         
         if(!layerBeingDragged) return;
+
+        CGPoint viewTouchLocation = [touch locationInView:_view];
+        legacyDragTouchOffset = CGPointMake(layerBeingDragged.position.x - viewTouchLocation.x,
+                                            layerBeingDragged.position.y - viewTouchLocation.y);
+        legacyLayerDidMove = NO;
+        [GridSnapRuntimeCoordinator.shared beginDragSession];
         
         [[NSNotificationCenter defaultCenter] postNotificationName:@"LegacyOscCALayerSelectedNotification" object:layerBeingDragged]; // inform that a CALayer of onScreen controller has being selected
         
@@ -328,38 +338,43 @@
         [[NSNotificationCenter defaultCenter] postNotificationName:@"OSCLayoutChanged" object:self]; // lets the view controller know whether to fade the undo button in or out depending on whether there are any further OSC layout changes the user is allowed to undo
         
         /* make guide lines visible and position them over the button the user is touching */
-        horizontalGuideline.hidden = NO;
-        verticalGuideline.hidden = NO;
         [self updateGuidelinesForLegacyOnScreenControls];
     }
 }
 
 - (void) touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event {
+    if (!layerBeingDragged) {
+        return;
+    }
     UITouch *touch = [touches anyObject];
     CGPoint touchLocation = [touch locationInView:_view];
+    CGPoint proposedCenter = CGPointMake(touchLocation.x + legacyDragTouchOffset.x,
+                                         touchLocation.y + legacyDragTouchOffset.y);
+    NSArray<NSValue *> *peers = [self snapPeerRectsExcludingWidget:nil excludingLayer:layerBeingDragged];
+    CGPoint snappedCenter = [GridSnapRuntimeCoordinator.shared snapDraggedWidgetWithProposedCenter:proposedCenter
+                                                                                         widgetSize:layerBeingDragged.frame.size
+                                                                                       canvasBounds:[self effectiveCanvasBounds]
+                                                                                          peerRects:peers];
+    legacyLayerDidMove = YES;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    layerBeingDragged.position = touchLocation; // move object to touch location
+    layerBeingDragged.position = snappedCenter;
     [self updateGuidelinesForLegacyOnScreenControls];
     [CATransaction commit];
 }
 
 - (void) touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
     layerBeingDragged = nil;
-         
-    horizontalGuideline.hidden = YES;
-    verticalGuideline.hidden = YES;
-    horizontalGuideline.backgroundColor = [UIColor blueColor];
-    verticalGuideline.backgroundColor = [UIColor blueColor];
+    legacyLayerDidMove = NO;
+    [GridSnapRuntimeCoordinator.shared endDragSession];
+    [self hideGuidelines];
 }
 
 - (void) touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
     layerBeingDragged = nil;
-    
-    horizontalGuideline.hidden = YES;
-    verticalGuideline.hidden = YES;
-    horizontalGuideline.backgroundColor = [UIColor blueColor];
-    verticalGuideline.backgroundColor = [UIColor blueColor];
+    legacyLayerDidMove = NO;
+    [GridSnapRuntimeCoordinator.shared endDragSession];
+    [self hideGuidelines];
 }
 
 

@@ -319,6 +319,8 @@
 		FBD3495019FF2174002D2A60 /* SettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBD3494F19FF2174002D2A60 /* SettingsViewController.swift */; };
 		FBD3495319FF36FB002D2A60 /* SWRevealViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = FBD3495219FF36FB002D2A60 /* SWRevealViewController.m */; };
 		FBD349621A0089F6002D2A60 /* DataManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBD349611A0089F6002D2A60 /* DataManager.swift */; };
+		E1A000010000000000000002 /* GridSnapEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000010000000000000001 /* GridSnapEngine.swift */; };
+		E1A000010000000000000003 /* GridSnapEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000010000000000000001 /* GridSnapEngine.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -638,6 +640,7 @@
 		FBD3495119FF36FB002D2A60 /* SWRevealViewController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SWRevealViewController.h; sourceTree = "<group>"; };
 		FBD3495219FF36FB002D2A60 /* SWRevealViewController.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = SWRevealViewController.m; sourceTree = "<group>"; };
 		FBD349611A0089F6002D2A60 /* DataManager.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = DataManager.swift; path = Database/DataManager.swift; sourceTree = "<group>"; };
+		E1A000010000000000000001 /* GridSnapEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GridSnapEngine.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -934,6 +937,7 @@
 				8454AC6C2C319BDA00F0A302 /* iPhone.storyboard */,
 				FB89460419F646E200339C8A /* Crypto */,
 				FB89460919F646E200339C8A /* Input */,
+				E1A000000000000000000001 /* LayoutEditor */,
 				FB89460E19F646E200339C8A /* Network */,
 				FB89461519F646E200339C8A /* Stream */,
 				FB89461E19F646E200339C8A /* Utility */,
@@ -993,6 +997,14 @@
 				FB53E1421BE5DC4400CD6ECE /* IdManager.m */,
 			);
 			path = Crypto;
+			sourceTree = "<group>";
+		};
+		E1A000000000000000000001 /* LayoutEditor */ = {
+			isa = PBXGroup;
+			children = (
+				E1A000010000000000000001 /* GridSnapEngine.swift */,
+			);
+			path = LayoutEditor;
 			sourceTree = "<group>";
 		};
 		FB89460919F646E200339C8A /* Input */ = {
@@ -1467,6 +1479,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				C0DE12380000000000000003 /* IMEHelper.swift in Sources */,
+				E1A000010000000000000003 /* GridSnapEngine.swift in Sources */,
 				E82000000000000000000005 /* FoundationSunUtils.swift in Sources */,
 				D7319C4B31AF000100000003 /* HostSettingsSwiftUI.swift in Sources */,
 				A70100000000000000000001 /* SettingsSwiftUI.swift in Sources */,
@@ -1602,6 +1615,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				C0DE12380000000000000002 /* IMEHelper.swift in Sources */,
+				E1A000010000000000000002 /* GridSnapEngine.swift in Sources */,
 				F5C11000000000000000000B /* FoundationClipboardProtocol.swift in Sources */,
 				F5C11000000000000000000C /* FoundationClipboardHTTP.swift in Sources */,
 				F5C11000000000000000000D /* ClipboardHelper.swift in Sources */,
