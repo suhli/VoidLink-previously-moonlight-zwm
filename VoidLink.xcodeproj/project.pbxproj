@@ -271,17 +271,6 @@
 		D7319C4B31AF000100000002 /* HostSettingsSwiftUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7319C4B31AF000100000001 /* HostSettingsSwiftUI.swift */; };
 		D7319C4B31AF000100000003 /* HostSettingsSwiftUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7319C4B31AF000100000001 /* HostSettingsSwiftUI.swift */; };
 		DC1F5A07206436B20037755F /* ConnectionHelper.m in Sources */ = {isa = PBXBuildFile; fileRef = DC1F5A06206436B20037755F /* ConnectionHelper.m */; };
-		E7A100000000000000000011 /* Swift/EasyTierBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A100000000000000000001 /* Swift/EasyTierBridge.swift */; };
-		E7A100000000000000000012 /* Swift/EasyTierService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A100000000000000000002 /* Swift/EasyTierService.swift */; };
-		E7A100000000000000000013 /* Swift/EasyTierStreamTunnel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A100000000000000000003 /* Swift/EasyTierStreamTunnel.swift */; };
-		E7A200000000000000000011 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E7A200000000000000000001 /* Security.framework */; };
-		E7A200000000000000000012 /* SystemConfiguration.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E7A200000000000000000002 /* SystemConfiguration.framework */; };
-		E7A200000000000000000013 /* libresolv.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = E7A200000000000000000003 /* libresolv.tbd */; };
-		E7A300000000000000000012 /* Diagnostics/EasyTierProbeDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A300000000000000000002 /* Diagnostics/EasyTierProbeDiagnostics.swift */; };
-		E7A400000000000000000011 /* Swift/EasyTierNetworkManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A400000000000000000001 /* Swift/EasyTierNetworkManager.swift */; };
-		E7A400000000000000000012 /* Swift/EasyTierNetworksViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A400000000000000000002 /* Swift/EasyTierNetworksViewController.swift */; };
-		E7A500000000000000000011 /* Swift/EasyTierDiscoveryCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A500000000000000000001 /* Swift/EasyTierDiscoveryCoordinator.swift */; };
-		E7A500000000000000000012 /* Swift/EasyTierDiscoveryCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A500000000000000000001 /* Swift/EasyTierDiscoveryCoordinator.swift */; };
 		E82000000000000000000004 /* FoundationSunUtils.swift in Sources */ = {isa = PBXBuildFile; fileRef = E82000000000000000000003 /* FoundationSunUtils.swift */; };
 		E82000000000000000000005 /* FoundationSunUtils.swift in Sources */ = {isa = PBXBuildFile; fileRef = E82000000000000000000003 /* FoundationSunUtils.swift */; };
 		F5C11000000000000000000B /* FoundationClipboardProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5C110000000000000000001 /* FoundationClipboardProtocol.swift */; };
@@ -557,17 +546,6 @@
 		D7319C4B31AF000100000001 /* HostSettingsSwiftUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostSettingsSwiftUI.swift; sourceTree = "<group>"; };
 		DC1F5A05206436B10037755F /* ConnectionHelper.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ConnectionHelper.h; sourceTree = "<group>"; };
 		DC1F5A06206436B20037755F /* ConnectionHelper.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = ConnectionHelper.m; sourceTree = "<group>"; };
-		E7A100000000000000000001 /* Swift/EasyTierBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Swift/EasyTierBridge.swift; sourceTree = "<group>"; };
-		E7A100000000000000000002 /* Swift/EasyTierService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Swift/EasyTierService.swift; sourceTree = "<group>"; };
-		E7A100000000000000000003 /* Swift/EasyTierStreamTunnel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Swift/EasyTierStreamTunnel.swift; sourceTree = "<group>"; };
-		E7A100000000000000000004 /* Artifacts/VoidLinkEasyTier.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = Artifacts/VoidLinkEasyTier.xcframework; sourceTree = "<group>"; };
-		E7A200000000000000000001 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
-		E7A200000000000000000002 /* SystemConfiguration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SystemConfiguration.framework; path = System/Library/Frameworks/SystemConfiguration.framework; sourceTree = SDKROOT; };
-		E7A200000000000000000003 /* libresolv.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libresolv.tbd; path = usr/lib/libresolv.tbd; sourceTree = SDKROOT; };
-		E7A300000000000000000002 /* Diagnostics/EasyTierProbeDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnostics/EasyTierProbeDiagnostics.swift; sourceTree = "<group>"; };
-		E7A400000000000000000001 /* Swift/EasyTierNetworkManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Swift/EasyTierNetworkManager.swift; sourceTree = "<group>"; };
-		E7A400000000000000000002 /* Swift/EasyTierNetworksViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Swift/EasyTierNetworksViewController.swift; sourceTree = "<group>"; };
-		E7A500000000000000000001 /* Swift/EasyTierDiscoveryCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Swift/EasyTierDiscoveryCoordinator.swift; sourceTree = "<group>"; };
 		E82000000000000000000003 /* FoundationSunUtils.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoundationSunUtils.swift; sourceTree = "<group>"; };
 		F5C110000000000000000001 /* FoundationClipboardProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoundationClipboardProtocol.swift; sourceTree = "<group>"; };
 		F5C110000000000000000002 /* FoundationClipboardHTTP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoundationClipboardHTTP.swift; sourceTree = "<group>"; };
@@ -589,9 +567,6 @@
 		FB290CF719B2C406004C83CF /* CoreData.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreData.framework; path = System/Library/Frameworks/CoreData.framework; sourceTree = SDKROOT; };
 		FB290CFB19B2C406004C83CF /* Limelight-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Limelight-Info.plist"; sourceTree = "<group>"; };
 		FB290CFD19B2C406004C83CF /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
-		E7A700000000000000000001 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
-		E7A700000000000000000002 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
-		E7A700000000000000000003 /* zh-HK */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-HK"; path = "zh-HK.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		FB290CFF19B2C406004C83CF /* main.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = main.m; sourceTree = "<group>"; };
 		FB290D0119B2C406004C83CF /* Limelight-Prefix.pch */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Limelight-Prefix.pch"; sourceTree = "<group>"; };
 		FB290D0219B2C406004C83CF /* AppDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AppDelegate.h; sourceTree = "<group>"; };
@@ -736,9 +711,6 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				E7A200000000000000000013 /* libresolv.tbd in Frameworks */,
-				E7A200000000000000000012 /* SystemConfiguration.framework in Frameworks */,
-				E7A200000000000000000011 /* Security.framework in Frameworks */,
 				A76B00052FFCC00100000005 /* ExternalAccessory.framework in Frameworks */,
 				18A0EE272EFB9B5A00BA853A /* SVGKitSwift in Frameworks */,
 				18A0EE252EFB9B5A00BA853A /* SVGKit in Frameworks */,
@@ -883,24 +855,6 @@
 			);
 			name = Products;
 			sourceTree = "<group>";
-		};
-		E7A100000000000000000020 /* Integrations/EasyTier */ = {
-			isa = PBXGroup;
-			children = (
-				E7A500000000000000000001 /* Swift/EasyTierDiscoveryCoordinator.swift */,
-				E7A400000000000000000001 /* Swift/EasyTierNetworkManager.swift */,
-				E7A400000000000000000002 /* Swift/EasyTierNetworksViewController.swift */,
-				E7A300000000000000000002 /* Diagnostics/EasyTierProbeDiagnostics.swift */,
-				E7A200000000000000000003 /* libresolv.tbd */,
-				E7A200000000000000000002 /* SystemConfiguration.framework */,
-				E7A200000000000000000001 /* Security.framework */,
-				E7A100000000000000000001 /* Swift/EasyTierBridge.swift */,
-				E7A100000000000000000002 /* Swift/EasyTierService.swift */,
-				E7A100000000000000000003 /* Swift/EasyTierStreamTunnel.swift */,
-				E7A100000000000000000004 /* Artifacts/VoidLinkEasyTier.xcframework */,
-			);
-			path = Integrations/EasyTier;
-			sourceTree = SOURCE_ROOT;
 		};
 		FB1A67542132419700507771 /* VoidLink TV */ = {
 			isa = PBXGroup;
@@ -1108,7 +1062,6 @@
 		FB89460E19F646E200339C8A /* Network */ = {
 			isa = PBXGroup;
 			children = (
-				E7A100000000000000000020 /* Integrations/EasyTier */,
 				FB9AFD2F1A7C979700872C98 /* Http */,
 				FB9AFD341A7D877B00872C98 /* Discovery */,
 				FB9AFD331A7D876F00872C98 /* AppList */,
@@ -1376,7 +1329,6 @@
 				FB290CEA19B2C406004C83CF /* Sources */,
 				FB290CEB19B2C406004C83CF /* Frameworks */,
 				FB290CEC19B2C406004C83CF /* Resources */,
-				E7A600000000000000000001 /* Embed ET Payload */,
 			);
 			buildRules = (
 			);
@@ -1502,28 +1454,6 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
-/* Begin PBXShellScriptBuildPhase section */
-		E7A600000000000000000001 /* Embed ET Payload */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputPaths = (
-				"$(SRCROOT)/Integrations/EasyTier/Scripts/embed-core-payload.sh",
-				"$(SRCROOT)/Integrations/EasyTier/Artifacts/VoidLinkEasyTier.xcframework",
-			);
-			name = "Embed ET Payload";
-			outputPaths = (
-				"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/VoidLinkEasyTierPayload.framework",
-				"$(DERIVED_FILE_DIR)/easytier-payload-exports.txt",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/bash;
-			shellScript = "bash \"$SRCROOT/Integrations/EasyTier/Scripts/embed-core-payload.sh\"\n";
-		};
-/* End PBXShellScriptBuildPhase section */
-
 /* Begin PBXSourcesBuildPhase section */
 		2A039E522F72892B00546768 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -1641,7 +1571,6 @@
 				A7010000000000000000005B /* main.m in Sources */,
 				A7010000000000000000005C /* X1Kit.swift in Sources */,
 				A7010000000000000000005D /* AppAssetManager.m in Sources */,
-				E7A500000000000000000012 /* Swift/EasyTierDiscoveryCoordinator.swift in Sources */,
 				A7010000000000000000005E /* DiscoveryWorker.m in Sources */,
 				A7010000000000000000005F /* LayoutOnScreenControls.m in Sources */,
 				A70100000000000000000060 /* GameSirG8MFiRumbler.swift in Sources */,
@@ -1678,12 +1607,6 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				E7A400000000000000000011 /* Swift/EasyTierNetworkManager.swift in Sources */,
-				E7A400000000000000000012 /* Swift/EasyTierNetworksViewController.swift in Sources */,
-				E7A300000000000000000012 /* Diagnostics/EasyTierProbeDiagnostics.swift in Sources */,
-				E7A100000000000000000013 /* Swift/EasyTierStreamTunnel.swift in Sources */,
-				E7A100000000000000000012 /* Swift/EasyTierService.swift in Sources */,
-				E7A100000000000000000011 /* Swift/EasyTierBridge.swift in Sources */,
 				C0DE12380000000000000002 /* IMEHelper.swift in Sources */,
 				F5C11000000000000000000B /* FoundationClipboardProtocol.swift in Sources */,
 				F5C11000000000000000000C /* FoundationClipboardHTTP.swift in Sources */,
@@ -1800,7 +1723,6 @@
 				FB290D0019B2C406004C83CF /* main.m in Sources */,
 				9896219723D15C7000211983 /* X1Kit.swift in Sources */,
 				FBD3494319FC9C04002D2A60 /* AppAssetManager.m in Sources */,
-				E7A500000000000000000011 /* Swift/EasyTierDiscoveryCoordinator.swift in Sources */,
 				FB6549561A57907E001C8F39 /* DiscoveryWorker.m in Sources */,
 				84351B0E2C29ACCB00A77989 /* LayoutOnScreenControls.m in Sources */,
 				A76B00032FFCC00100000003 /* GameSirG8MFiRumbler.swift in Sources */,
@@ -1876,9 +1798,6 @@
 			isa = PBXVariantGroup;
 			children = (
 				FB290CFD19B2C406004C83CF /* en */,
-				E7A700000000000000000001 /* zh-Hans */,
-				E7A700000000000000000002 /* zh-Hant */,
-				E7A700000000000000000003 /* zh-HK */,
 			);
 			name = InfoPlist.strings;
 			sourceTree = "<group>";
@@ -2316,10 +2235,6 @@
 				DEVELOPMENT_TEAM = FRL23UV4N9;
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
 				GCC_PREFIX_HEADER = "VoidLink/Limelight-Prefix.pch";
-				GCC_PREPROCESSOR_DEFINITIONS = (
-					"$(inherited)",
-					"VOIDLINK_EASYTIER_PROBE=1",
-				);
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/third_party/moonlight-audio-haptics/include",

@@ -87,10 +87,6 @@ static NSArray<UIBarButtonItem *> *VLBarButtonItems(UIBarButtonItem *first, UIBa
 #endif
     BOOL _profilesButtonUsesCompactSymbol;
 
-#if !TARGET_OS_TV
-    NSUUID *_etStreamPreparation;
-    NSUUID *_etPairPreparation;
-#endif
     VLHostDiscoveryTitleAnimator *_discoveryTitleAnimator;
     UILabel* hostViewTitleLabel;
     //CGFloat recordedScreenWidth;
@@ -324,11 +320,6 @@ static NSMutableSet* hostList;
                       (PublicUtils.isTVOS && self->_hostCollectionVC.items.count>0) ? @"" : @"Hosts" ];
         //title = nil;
     }
-#if !TARGET_OS_TV
-    if (!_selectedHost && [EasyTierNetworkManager shared].discoveryTitle.length) {
-        title = [EasyTierNetworkManager shared].discoveryTitle;
-    }
-#endif
     animate = !_selectedHost && ([title hasSuffix:@"..."] || [title hasSuffix:@"…"]);
     if (!_discoveryTitleAnimator) {
         _discoveryTitleAnimator = [[VLHostDiscoveryTitleAnimator alloc] initWithController:self];
@@ -336,18 +327,6 @@ static NSMutableSet* hostList;
     [_discoveryTitleAnimator setTitle:title animated:animate];
     [self applyNavBarAppearance];
 }
-
-#if !TARGET_OS_TV
-- (void)easyTierDiscoveryProgressChanged:(NSNotification *)notification {
-    if (_selectedHost) return;
-    NSString *title = [EasyTierNetworkManager shared].discoveryTitle;
-    if (!title.length) {
-        title = [LocalizationHelper localizedStringForKey:hostList.count == 0 ?
-                 @"Searching for PCs on your network..." : @"Hosts"];
-    }
-    if (![_discoveryTitleAnimator.baseTitle isEqualToString:title]) [self updateTitle];
-}
-#endif
 
 - (void)alreadyPaired {
     BOOL usingCachedAppList = false;
@@ -678,9 +657,6 @@ static NSMutableSet* hostList;
 }
 
 - (void)pairButtonTappedForHost:(TemporaryHost *)host{
-#if !TARGET_OS_TV
-    if (!_etPairPreparation) _etPairPreparation = [[EasyTierNetworkManager shared] beginCriticalActivity:@"pair_preparation"];
-#endif
     _selectedHost = host;
     [self showLoadingFrame: ^{
         dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
@@ -798,9 +774,6 @@ static NSMutableSet* hostList;
                     [self->_discMan stopDiscoveryBlocking];
                     PairManager* pMan = [[PairManager alloc] initWithManager:hMan clientCert:self->_clientCert callback:self];
                     if (host.usesUSBStreamTunnel) pMan.expectedHostUUID = host.uuid;
-#if !TARGET_OS_TV
-                    if ([[EasyTierNetworkManager shared] isEasyTierAddress:host.activeAddress]) pMan.expectedHostUUID = host.uuid;
-#endif
                     [self->_opQueue addOperation:pMan];
 
             }
@@ -1018,9 +991,6 @@ static NSMutableSet* hostList;
         [DeeplinkCoordinator addLinkActionTo:longClickAlert presenter:self host:host appID:nil];
     }
     [longClickAlert addAction:[UIAlertAction actionWithTitle:[LocalizationHelper localizedStringForKey:@"Remove Host"] style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {   // host removed here
-#if !TARGET_OS_TV
-        [[EasyTierNetworkManager shared] suppressHostUUID:host.uuid];
-#endif
         [self->_discMan removeHostFromDiscovery:host];
         [self.hostCollectionVC removeHost:host];
         DataManager* dataMan = [[DataManager alloc] init];
@@ -1064,16 +1034,9 @@ static NSMutableSet* hostList;
         }
     }];
 
-#if !TARGET_OS_TV
-    if (@available(iOS 15.0, *)) {
-        [alertController addAction:[UIAlertAction actionWithTitle:[LocalizationHelper localizedStringForKey:@"Add EasyTier Network"] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            [EasyTierNetworksViewController presentFrom:self];
-        }]];
-    } else {
-        [alertController addAction:[UIAlertAction actionWithTitle:[LocalizationHelper localizedStringForKey:@"Cancel"]
-                                                         style:UIAlertActionStyleCancel handler:nil]];
-    }
-#endif
+    [alertController addAction:[UIAlertAction actionWithTitle:[LocalizationHelper localizedStringForKey:@"Cancel"]
+                                                        style:UIAlertActionStyleCancel
+                                                      handler:nil]];
 
     [alertController addAction:[UIAlertAction actionWithTitle:[LocalizationHelper localizedStringForKey:@"Ok"]
                                                         style:UIAlertActionStyleDefault
@@ -1125,9 +1088,6 @@ static NSMutableSet* hostList;
 }
 
 - (void) prepareToStreamApp:(TemporaryApp *)app {
-#if !TARGET_OS_TV
-    if (!_etStreamPreparation) _etStreamPreparation = [[EasyTierNetworkManager shared] beginCriticalActivity:@"stream_preparation"];
-#endif
     
     self.navigationController.navigationBar.hidden = true;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -1139,11 +1099,6 @@ static NSMutableSet* hostList;
     self.revealViewController.isStreaming = true; // tell the revealViewController streaming is started.
     _streamConfig = [[StreamConfiguration alloc] init];
     _streamConfig.host = app.host.activeAddress;
-#if !TARGET_OS_TV
-    if ([[EasyTierNetworkManager shared] isEasyTierAddress:_streamConfig.host]) {
-        _streamConfig.easyTierEndpoint = _streamConfig.host;
-    }
-#endif
     _streamConfig.hostUUID = app.host.uuid;
     [[[DataManager alloc] init] applyHostDisplaySettingsToStream:_streamConfig host:app.host];
     _streamConfig.usbTunnelSessionID = app.host.usbTunnelSessionID;
@@ -1743,10 +1698,6 @@ static NSMutableSet* hostList;
 }
 
 - (void) hideLoadingFrame:(void (^)(void))completion {
-#if !TARGET_OS_TV
-    [[EasyTierNetworkManager shared] endCriticalActivity:_etPairPreparation];
-    _etPairPreparation = nil;
-#endif
     [self enableNavigation];
     [_loadingFrame dismissLoadingFrame:completion];
 }
@@ -2506,9 +2457,6 @@ static NSMutableSet* hostList;
     [self retrieveSavedHosts];
 
     _discMan = [[DiscoveryManager alloc] initWithHosts:[hostList allObjects] andCallback:self];
-#if !TARGET_OS_TV
-    [[EasyTierNetworkManager shared] attachDiscovery:_discMan];
-#endif
 
 
     //if([SettingsViewController isLandscapeNow] != _streamConfig.width > _streamConfig.height)
@@ -2776,11 +2724,6 @@ static NSMutableSet* hostList;
 - (void)viewDidAppear:(BOOL)animated
 {
     [super viewDidAppear:NO];
-#if !TARGET_OS_TV
-    // StreamManager and Connection retain their own protection through cleanup.
-    [[EasyTierNetworkManager shared] endCriticalActivity:_etStreamPreparation];
-    _etStreamPreparation = nil;
-#endif
     [self refreshAppCollectionLayout];
 
     _viewJustAppeared = true;
@@ -2883,11 +2826,6 @@ static NSMutableSet* hostList;
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:NO];
-#if !TARGET_OS_TV
-    [[NSNotificationCenter defaultCenter] removeObserver:self name:[EasyTierNetworkManager changedNotification] object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(easyTierDiscoveryProgressChanged:)
-        name:[EasyTierNetworkManager changedNotification] object:nil];
-#endif
     [self updateTitle];
     [_discoveryTitleAnimator resume];
 
@@ -3529,13 +3467,6 @@ static NSMutableSet* hostList;
 }
 
 - (void)controllerNavigatorDidSelectExit {
-}
-
-- (void)dealloc {
-#if !TARGET_OS_TV
-    [[EasyTierNetworkManager shared] endCriticalActivity:_etStreamPreparation];
-    [[EasyTierNetworkManager shared] endCriticalActivity:_etPairPreparation];
-#endif
 }
 
 @end

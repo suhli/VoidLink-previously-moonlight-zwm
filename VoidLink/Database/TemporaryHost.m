@@ -48,7 +48,6 @@
     self.externalAddress = host.externalAddress;
     self.localAddress = host.localAddress;
     self.ipv6Address = host.ipv6Address;
-    self.virtualIP = host.virtualIP;
     if(!(host.mac == nil || [host.mac isEqualToString:@"00:00:00:00:00:00"])) self.mac = host.mac; // try to fix invalid mac happens in some cases
     self.name = host.name;
     self.uuid = host.uuid;
@@ -81,10 +80,6 @@
 }
 
 - (void)rememberAddress:(NSString *)address {
-#if !TARGET_OS_TV
-    // ET loopback ports are runtime allocations, never persistent host addresses.
-    if ([[EasyTierNetworkManager shared] isEasyTierAddress:address]) return;
-#endif
     if (address.length > 0) {
         @synchronized (_activeAddressPool) {
             [_activeAddressPool addObject:address];
@@ -137,10 +132,6 @@
 
 - (void) propagateChangesToParent:(Host*)parentHost { // update persisted host data
     parentHost.isFs = @(self.isFs);
-    // A physical-only discovery result must not erase a learned ET address.
-    if (self.virtualIP.length > 0) {
-        parentHost.virtualIP = self.virtualIP;
-    }
     if (self.usesUSBStreamTunnel) {
         parentHost.name = self.name;
         parentHost.uuid = self.uuid;

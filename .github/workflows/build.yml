@@ -320,16 +320,18 @@ jobs:
             exit 1
           fi
 
-          easytier_fw="${staged_app}/Frameworks/VoidLinkEasyTierPayload.framework"
-          easytier_bin="${easytier_fw}/VoidLinkEasyTierPayload"
-          if [[ ! -f "$easytier_bin" ]]; then
-            echo "::error::Missing embedded EasyTier framework binary at ${easytier_bin}"
+          # Ensure no EasyTier frameworks, static libraries, or resources are present in the app bundle.
+          unexpected_easytier_files="$(find "$staged_app" -iname '*easytier*')"
+          if [[ -n "$unexpected_easytier_files" ]]; then
+            echo "::error::Found unexpected EasyTier files in VoidLink.app:"
+            echo "$unexpected_easytier_files"
             exit 1
           fi
-          easytier_archs="$(lipo -archs "$easytier_bin")"
-          echo "EasyTier framework archs: ${easytier_archs}"
-          if [[ "$easytier_archs" != "arm64" ]]; then
-            echo "::error::Expected arm64 EasyTier framework binary, found '${easytier_archs}'"
+
+          echo "Main binary dynamic library dependencies:"
+          otool -L "$main_binary"
+          if otool -L "$main_binary" | grep -iq 'easytier'; then
+            echo "::error::Main binary unexpectedly links against an EasyTier library."
             exit 1
           fi
 
@@ -346,10 +348,14 @@ jobs:
             codesign -dvv "$staged_app" || true
             exit 1
           fi
-          if codesign -dv "$easytier_fw" >/dev/null 2>&1; then
-            echo "::error::VoidLinkEasyTierPayload.framework unexpectedly has a code signature."
-            codesign -dvv "$easytier_fw" || true
-            exit 1
+          if [[ -d "${staged_app}/Frameworks" ]]; then
+            while IFS= read -r -d '' embedded_item; do
+              if codesign -dv "$embedded_item" >/dev/null 2>&1; then
+                echo "::error::Embedded item unexpectedly has a code signature: ${embedded_item}"
+                codesign -dvv "$embedded_item" || true
+                exit 1
+              fi
+            done < <(find "${staged_app}/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) -print0)
           fi
 
           ipa_path="${release_dir}/${IPA_NAME}"
@@ -365,6 +371,11 @@ jobs:
           fi
           if unzip -l "$ipa_path" | grep -qE '(_CodeSignature|embedded\.mobileprovision|CodeResources)'; then
             echo "::error::Packaged IPA unexpectedly contains signature or provisioning profile entries."
+            exit 1
+          fi
+          if unzip -l "$ipa_path" | grep -iq 'easytier'; then
+            echo "::error::Packaged IPA unexpectedly contains EasyTier entries."
+            unzip -l "$ipa_path" | grep -i 'easytier' || true
             exit 1
           fi
 

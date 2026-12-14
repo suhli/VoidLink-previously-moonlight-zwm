@@ -217,7 +217,6 @@ final class DataManager: NSObject {
                     for record in matches {
                         record.serverCert = host.serverCert
                         record.pairState = NSNumber(value: host.pairState.rawValue)
-                        if let virtualIP = host.virtualIP, !virtualIP.isEmpty { record.virtualIP = virtualIP }
                     }
                     saveData()
                     return

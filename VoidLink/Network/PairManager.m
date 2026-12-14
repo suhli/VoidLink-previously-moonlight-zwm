@@ -12,7 +12,6 @@
 #import "HttpResponse.h"
 #import "HttpRequest.h"
 #import "ServerInfoResponse.h"
-#import "VoidLink-Swift.h"
 
 #include <dispatch/dispatch.h>
 
@@ -20,9 +19,6 @@
     HttpManager* _httpManager;
     NSData* _clientCert;
     id<PairCallback> _callback;
-#if !TARGET_OS_TV
-    NSUUID *_etRecoveryActivity;
-#endif
 }
 
 - (id) initWithManager:(HttpManager*)httpManager clientCert:(NSData*)clientCert callback:(id<PairCallback>)callback {
@@ -30,47 +26,37 @@
     _httpManager = httpManager;
     _clientCert = clientCert;
     _callback = callback;
-#if !TARGET_OS_TV
-    _etRecoveryActivity = [[EasyTierNetworkManager shared] beginCriticalActivity:@"pairing"];
-#endif
     return self;
 }
 
 - (void) main {
-    @try {
-        // We have to call startPairing before calling any other _callback functions
-        NSString* PIN = [self generatePIN];
-        [_callback startPairing:PIN];
+    // We have to call startPairing before calling any other _callback functions
+    NSString* PIN = [self generatePIN];
+    [_callback startPairing:PIN];
 
-        ServerInfoResponse* serverInfoResp = [[ServerInfoResponse alloc] init];
-        [_httpManager executeRequestSynchronously:[HttpRequest requestForResponse:serverInfoResp withUrlRequest:[_httpManager newServerInfoRequest:false]
-                                                   fallbackError:401 fallbackRequest:[_httpManager newHttpServerInfoRequest]]];
-        if ([serverInfoResp isStatusOk]) {
-            NSString *hostUUID = [[serverInfoResp getStringTag:@"uniqueid"] trim];
-            if (self.expectedHostUUID.length &&
-                (!hostUUID.length || [hostUUID caseInsensitiveCompare:self.expectedHostUUID] != NSOrderedSame)) {
-                [_callback pairFailed:@"The host identity changed during pairing. Select the host again."];
+    ServerInfoResponse* serverInfoResp = [[ServerInfoResponse alloc] init];
+    [_httpManager executeRequestSynchronously:[HttpRequest requestForResponse:serverInfoResp withUrlRequest:[_httpManager newServerInfoRequest:false]
+                                               fallbackError:401 fallbackRequest:[_httpManager newHttpServerInfoRequest]]];
+    if ([serverInfoResp isStatusOk]) {
+        NSString *hostUUID = [[serverInfoResp getStringTag:@"uniqueid"] trim];
+        if (self.expectedHostUUID.length &&
+            (!hostUUID.length || [hostUUID caseInsensitiveCompare:self.expectedHostUUID] != NSOrderedSame)) {
+            [_callback pairFailed:@"The host identity changed during pairing. Select the host again."];
+            return;
+        }
+        if (![[serverInfoResp getStringTag:@"PairStatus"] isEqual:@"1"]) {
+            NSString* appversion = [serverInfoResp getStringTag:@"appversion"];
+            if (appversion == nil) {
+                [_callback pairFailed:@"Missing XML element"];
                 return;
             }
-            if (![[serverInfoResp getStringTag:@"PairStatus"] isEqual:@"1"]) {
-                NSString* appversion = [serverInfoResp getStringTag:@"appversion"];
-                if (appversion == nil) {
-                    [_callback pairFailed:@"Missing XML element"];
-                    return;
-                }
-                [self initiatePairWithPin:PIN forServerMajorVersion:[[appversion substringToIndex:1] intValue] withState:[serverInfoResp getStringTag:@"state"]];
-            } else {
-                [_callback alreadyPaired];
-            }
+            [self initiatePairWithPin:PIN forServerMajorVersion:[[appversion substringToIndex:1] intValue] withState:[serverInfoResp getStringTag:@"state"]];
+        } else {
+            [_callback alreadyPaired];
         }
-        else {
-            [_callback pairFailed:serverInfoResp.statusMessage];
-        }
-    } @finally {
-#if !TARGET_OS_TV
-        [[EasyTierNetworkManager shared] endCriticalActivity:_etRecoveryActivity];
-        _etRecoveryActivity = nil;
-#endif
+    }
+    else {
+        [_callback pairFailed:serverInfoResp.statusMessage];
     }
 }
 
@@ -256,12 +242,6 @@
                      arc4random_uniform(10), arc4random_uniform(10),
                      arc4random_uniform(10), arc4random_uniform(10)];
     return PIN;
-}
-
-- (void)dealloc {
-#if !TARGET_OS_TV
-    [[EasyTierNetworkManager shared] endCriticalActivity:_etRecoveryActivity];
-#endif
 }
 
 @end
