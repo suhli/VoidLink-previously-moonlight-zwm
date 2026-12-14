@@ -26,6 +26,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nullable) CALayer *layerBeingDragged;
 @property (nonatomic, weak) UIViewController *layoutToolVC;
 @property (nonatomic, assign) CGRect canvasBounds;
+@property (nonatomic, readonly) BOOL legacyLayerDidMove;
+
+- (void)cancelDrag;
 
 - (id) initWithView:(UIView*)view controllerSup:(nullable ControllerSupport*)controllerSupport
        streamConfig:(nullable StreamConfiguration*)streamConfig oscLevel:(int)oscLevel;

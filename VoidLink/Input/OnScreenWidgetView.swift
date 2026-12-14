@@ -411,12 +411,17 @@ protocol MagnifierOnboardingProbe: AnyObject {
         // print("postExclusiveUnfoldedSequences \(postExclusiveUnfoldedSequences) \(CACurrentMediaTime())")
     }
 
+    @objc public static var editorPinchInProgress: Bool = false
+    @objc public static var editorLongPressActive: Bool = false
+
     @objc public weak var layoutUpdateDelegate: OnScreenWidgetLayoutUpdateDelegate?
     @objc protocol OnScreenWidgetLayoutUpdateDelegate: AnyObject {
         func updateGuidelinesForOnScreenWidget(_ sender: Any)
         @objc optional func snapProposedCenter(_ proposedCenter: CGPoint, forWidget widget: OnScreenWidgetView) -> CGPoint
         @objc optional func widgetDidBeginEditDrag(_ widget: OnScreenWidgetView)
         @objc optional func widgetDidEndEditDrag(_ widget: OnScreenWidgetView, moved: Bool)
+        @objc optional func activeEditWidgetForTouch(at point: CGPoint, hitWidget: OnScreenWidgetView) -> OnScreenWidgetView?
+        @objc optional func widgetDidTapWithoutDrag(_ widget: OnScreenWidgetView, at point: CGPoint, timestamp: TimeInterval)
     }
     
     @objc public var motionHandler: MotionHandler?
@@ -1799,6 +1804,44 @@ protocol MagnifierOnboardingProbe: AnyObject {
         return nearestEven(sizeFactor/10000*referenceLen);
     }
     
+    @objc public func effectiveBaselineSizes() -> CGSize {
+        self.getBaselineLenths()
+        if self.shape == "round" {
+            return CGSize(width: baselineDiameter, height: baselineDiameter)
+        } else if self.shape == "largeSquare" {
+            return CGSize(width: baselineWidthLargeSquare, height: baselineHeightLargeSquare)
+        } else {
+            return CGSize(width: baselineWidth, height: baselineHeight)
+        }
+    }
+
+    @objc public func applyProportionalSize(_ targetSize: CGSize, preserveCenter: CGPoint) {
+        let baselines = effectiveBaselineSizes()
+        guard baselines.width > 0, baselines.height > 0 else { return }
+        self.translatesAutoresizingMaskIntoConstraints = true
+        self.storedCenter = preserveCenter
+        if self.shape == "round" {
+            let factor = max(0.1, targetSize.width / baselines.width)
+            self.widthFactor = factor
+            self.heightFactor = factor
+        } else {
+            let newW = max(0.1, targetSize.width / baselines.width)
+            let newH = max(0.1, targetSize.height / baselines.height)
+            self.widthFactor = newW
+            self.heightFactor = newH
+        }
+        self.center = preserveCenter
+        self.storedCenter = preserveCenter
+    }
+
+    @objc public func cancelEditInteraction() {
+        self.editInteractionCancelled = true
+        self.editForwardedTarget = nil
+        self.firstTouchMoved = false
+        self.highlightBorder(highlighted: false)
+        GridSnapRuntimeCoordinator.shared.endDragSession()
+    }
+
     private func getBaselineLenths(){
         let screenBounds = sizeReferenceViewportBounds
         let longSideLen = max(screenBounds.width, screenBounds.height)
@@ -3412,11 +3455,30 @@ protocol MagnifierOnboardingProbe: AnyObject {
             }
             
             if OnScreenWidgetView.editMode {
-                self.touchBeganLocation = touch.location(in: superview)
-                self.editDragInitialCenter = self.center
-                self.editDragInitialTouchLocation = self.touchBeganLocation
-                GridSnapRuntimeCoordinator.shared.beginDragSession()
-                self.highlightBorder(highlighted: true)
+                self.editInteractionCancelled = false
+                self.editForwardedTarget = nil
+                let superLocation = touch.location(in: superview)
+                let liveTouchCount = event?.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled }.count ?? touches.count
+                if OnScreenWidgetView.editorPinchInProgress || liveTouchCount > 1 {
+                    self.editInteractionCancelled = true
+                    return
+                }
+                if let redirected = layoutUpdateDelegate?.activeEditWidgetForTouch?(at: superLocation, hitWidget: self),
+                   redirected !== self {
+                    self.editForwardedTarget = redirected
+                    redirected.editInteractionCancelled = false
+                    redirected.touchBeganLocation = superLocation
+                    redirected.latestTouchLocation = superLocation
+                    redirected.editDragInitialCenter = redirected.center
+                    redirected.editDragInitialTouchLocation = superLocation
+                    redirected.firstTouchMoved = false
+                    GridSnapRuntimeCoordinator.shared.beginDragSession()
+                } else {
+                    self.touchBeganLocation = superLocation
+                    self.editDragInitialCenter = self.center
+                    self.editDragInitialTouchLocation = superLocation
+                    GridSnapRuntimeCoordinator.shared.beginDragSession()
+                }
             }
             else {
                 if widgetType == WidgetTypeEnum.button, self.buttonMode == .movable {self.touchBeganLocation = touch.location(in: superview)}
@@ -3570,8 +3632,6 @@ protocol MagnifierOnboardingProbe: AnyObject {
         // here is in edit mode:
         else{
             OnScreenWidgetView.capturer = nil
-            self.handleButtonDown()
-            NotificationCenter.default.post(name: Notification.Name("OnScreenWidgetViewSelected"),object: self) // inform layout tool controller to fetch button size factors. self will be passed as the object of the notification
         }
         
         if self.hasTrackPoint, OnScreenWidgetView.trackPointEnabled {
@@ -3637,6 +3697,8 @@ protocol MagnifierOnboardingProbe: AnyObject {
 
     private var editDragInitialCenter: CGPoint = .zero
     private var editDragInitialTouchLocation: CGPoint = .zero
+    private var editInteractionCancelled: Bool = false
+    private weak var editForwardedTarget: OnScreenWidgetView?
 
     private func moveByTouch(touch: UITouch){
         let currentLocation: CGPoint
@@ -3897,9 +3959,16 @@ protocol MagnifierOnboardingProbe: AnyObject {
         
         // Move the widgetView based on touch movement in relocation mode
         if OnScreenWidgetView.editMode {
-            if let touch = touches.first {
-                self.moveByTouch(touch: touch)
-                }
+            let liveTouchCount = event?.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled }.count ?? touches.count
+            if OnScreenWidgetView.editorPinchInProgress || OnScreenWidgetView.editorLongPressActive || liveTouchCount > 1 {
+                self.cancelEditInteraction()
+                self.editForwardedTarget?.cancelEditInteraction()
+                return
+            }
+            if !self.editInteractionCancelled, let touch = touches.first {
+                let target = self.editForwardedTarget ?? self
+                target.moveByTouch(touch: touch)
+            }
             self.anchorBall.removeFromSuperlayer()
             if !usesStyledDirectionPad { self.gamingWidget.detachAnchor() }
         }
@@ -4750,63 +4819,71 @@ protocol MagnifierOnboardingProbe: AnyObject {
         CATransaction.commit()
         
         if OnScreenWidgetView.editMode {
-            storedCenter = center // Update initial center for next movement
-            if center != layoutChanges.last {
-                layoutChanges.append(center)
-            }
-            if self.isFolder, self.bulkMoveEnabled {
-                for sequence in self.sequenceSet {
-                    guard let widget = OnScreenWidgetView.mapping[sequence] else {continue}
-                    widget.layoutChanges.append(widget.storedCenter)
+            let activeTarget = self.editForwardedTarget ?? self
+            let wasCancelled = self.editInteractionCancelled || activeTarget.editInteractionCancelled || OnScreenWidgetView.editorPinchInProgress || OnScreenWidgetView.editorLongPressActive
+            let didMove = activeTarget.firstTouchMoved
+            let endTouch = touches.first
+            let endLocation = endTouch?.location(in: superview) ?? activeTarget.center
+
+            if !wasCancelled && didMove {
+                activeTarget.storedCenter = activeTarget.center
+                if activeTarget.center != activeTarget.layoutChanges.last {
+                    activeTarget.layoutChanges.append(activeTarget.center)
                 }
-            }
-            
-            if OnScreenWidgetView.capturer != nil {
-                if firstTouchMoved {undoRelocation()}
-                if let capturer = OnScreenWidgetView.capturer {
-                    capturer.highlightBorder(highlighted: false)
-                    OnScreenWidgetView.putWidget(self, into: capturer)
+                if activeTarget.isFolder, activeTarget.bulkMoveEnabled {
+                    for sequence in activeTarget.sequenceSet {
+                        guard let widget = OnScreenWidgetView.mapping[sequence] else { continue }
+                        widget.layoutChanges.append(widget.storedCenter)
+                    }
                 }
+
+                if OnScreenWidgetView.capturer != nil {
+                    activeTarget.undoRelocation()
+                    if let capturer = OnScreenWidgetView.capturer {
+                        capturer.highlightBorder(highlighted: false)
+                        OnScreenWidgetView.putWidget(activeTarget, into: capturer)
+                    }
+                }
+
+                if let superview = activeTarget.superview {
+                    NSLayoutConstraint.deactivate(activeTarget.constraints)
+                    activeTarget.translatesAutoresizingMaskIntoConstraints = true
+                    let newLeadingConstraint = activeTarget.leadingAnchor.constraint(equalTo: superview.leadingAnchor, constant: activeTarget.frame.origin.x)
+                    let newTopConstraint = activeTarget.topAnchor.constraint(equalTo: superview.topAnchor, constant: activeTarget.frame.origin.y)
+                    NSLayoutConstraint.activate([newLeadingConstraint, newTopConstraint])
+                    superview.layoutIfNeeded()
+                }
+                activeTarget.highlightBorder(highlighted: false)
+                activeTarget.setupView()
+
+                if activeTarget.widgetType == WidgetTypeEnum.touchPad {
+                    switch activeTarget.touchPadString {
+                    case "LSPAD", "RSPAD":
+                        activeTarget.showStickIndicator()
+                        activeTarget.updateStickIndicator()
+                    default: break
+                    }
+                }
+            } else {
+                activeTarget.highlightBorder(highlighted: false)
             }
 
-            guard let superview = superview else { return }
-            
-            // Deactivate existing constraints if necessary
-            NSLayoutConstraint.deactivate(self.constraints)
-            
-            // Add new constraints based on the current center position
-            translatesAutoresizingMaskIntoConstraints = true
-            
-            // Create new constraints
-            let newLeadingConstraint = self.leadingAnchor.constraint(equalTo: superview.leadingAnchor, constant: self.frame.origin.x)
-            let newTopConstraint = self.topAnchor.constraint(equalTo: superview.topAnchor, constant: self.frame.origin.y)
-            
-            // Activate the new location constraints
-            NSLayoutConstraint.activate([newLeadingConstraint, newTopConstraint])
-            
-            // Trigger layout update
-            superview.layoutIfNeeded()
-            
-            self.highlightBorder(highlighted: false)
-            
-            setupView(); //re-setup widgetView style
-            
-            if self.widgetType == WidgetTypeEnum.touchPad{
-                switch self.touchPadString{
-                case "LSPAD", "RSPAD":
-                    self.showStickIndicator()
-                    self.updateStickIndicator()
-                default: break
-                }
-            }
-        }
-        
-        if OnScreenWidgetView.editMode {
-            let didMove = firstTouchMoved
             OnScreenWidgetView.isVerticallyAligned = false
             OnScreenWidgetView.isHorizontallyAligned = false
             GridSnapRuntimeCoordinator.shared.endDragSession()
-            layoutUpdateDelegate?.widgetDidEndEditDrag?(self, moved: didMove)
+
+            if !wasCancelled {
+                if didMove {
+                    layoutUpdateDelegate?.widgetDidEndEditDrag?(activeTarget, moved: true)
+                } else if let endTouch {
+                    layoutUpdateDelegate?.widgetDidTapWithoutDrag?(self, at: endLocation, timestamp: endTouch.timestamp)
+                }
+            }
+
+            activeTarget.firstTouchMoved = false
+            activeTarget.editInteractionCancelled = false
+            self.editInteractionCancelled = false
+            self.editForwardedTarget = nil
         }
         
         // clear bool flags for streaming & edit mode

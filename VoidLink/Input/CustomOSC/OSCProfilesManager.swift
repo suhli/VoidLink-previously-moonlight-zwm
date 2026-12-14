@@ -503,61 +503,69 @@ class OSCProfilesManager: NSObject {
 
         widgetSizeTransition = .keepWidgetSize
         for widgetView in OnScreenWidgetView.mapping.values {
-            let bounds = widgetView.sizeReferenceViewportBounds
-            let normalizedPosition = widgetView.editorLayoutBounds != nil && bounds.width > 0 && bounds.height > 0
-                ? CGPoint(x: (widgetView.storedCenter.x - bounds.minX) / bounds.width,
-                          y: (widgetView.storedCenter.y - bounds.minY) / bounds.height)
-                : normalizeWidgetPosition(widgetView.storedCenter, in: bounds)
-            let buttonState = OnScreenButtonState(buttonName: widgetView.cmdString, buttonType: 1, andPosition: normalizedPosition)
-            buttonState.alias = widgetView.widgetLabel
-            buttonState.sequence = widgetView.sequence
-            buttonState.sequenceSet = Set(widgetView.sequenceSet.map { NSNumber(value: $0) })
-            buttonState.parentSequence = widgetView.parentSequence
-            buttonState.autoDockTimer = Int16(widgetView.autoDockIdleDuration)
-            buttonState.dockedAlpha = widgetView.autoDockSettledAlpha
-            buttonState.folded = widgetView.folded
-            buttonState.revealMode = UInt8(widgetView.revealMode.rawValue)
-            buttonState.bulkMoveEnabled = widgetView.bulkMoveEnabled
-            buttonState.widthFactor = normalizeSizeWidthFactor(with: widgetView)
-            buttonState.heightFactor = normalizeSizeHeightFactor(with: widgetView)
-            buttonState.backgroundAlpha = widgetView.originalBackgroundAlpha
-            buttonState.labelAlpha = widgetView.originalLabelAlpha
-            buttonState.borderAlpha = widgetView.borderAlpha
-            buttonState.highlightAlpha = widgetView.highlightAlpha
-            buttonState.borderWidth = widgetView.borderWidth
-            buttonState.highlightSizeFactor = widgetView.highlightSizeFactor
-            buttonState.autoTapInterval = UInt16(widgetView.autoTapInterval)
-            buttonState.autoTapRepeats = widgetView.autoTapRepeats
-            buttonState.vibrationStyle = UInt8(widgetView.vibrationStyle)
-            buttonState.mouseButtonAction = UInt8(widgetView.mouseButtonAction.rawValue)
-            buttonState.animatesTransition = widgetView.animatesTransition
-            buttonState.sensitivityFactorY = widgetView.sensitivityFactorY
-            buttonState.slideThreshold = widgetView.slideThreshold
-            buttonState.yawFactor = widgetView.yawFactor
-            buttonState.pitchFactor = widgetView.pitchFactor
-            buttonState.rollFactor = widgetView.rollFactor
-            buttonState.decelerationRateX = widgetView.decelerationRateX
-            buttonState.decelerationRateY = widgetView.decelerationRateY
-            buttonState.widgetShape = widgetView.shape
-            buttonState.walkModeThreshold = widgetView.dWheelWalkModeThreshold
-            buttonState.minStickOffset = widgetView.minStickOffset
-            buttonState.buttonMode = UInt8(widgetView.buttonMode.rawValue)
-            buttonState.sprintKeyActionType = widgetView.sprintKeyActionType.rawValue
-            buttonState.sprintKeyThreshold = widgetView.sprintKeyThreshold
-            buttonState.walkKeyActionType = widgetView.walkKeyActionType.rawValue
-            buttonState.walkKeyThreshold = widgetView.walkKeyThreshold
-            buttonState.sensitivityFactorX = widgetView.sensitivityFactorX
-            buttonState.gamingWidgetStyle = widgetView.gamingWidgetStyle.rawValue
-            buttonState.componentSizeFactor = normalizeComponentSizeFactor(with: widgetView)
-            buttonState.touchPointAnchored = widgetView.touchPointAnchored
-            buttonState.stickIndicatorOffset = widgetView.stickIndicatorOffset
-
-            if let buttonStateEncoded = try? NSKeyedArchiver.archivedData(withRootObject: buttonState, requiringSecureCoding: true) {
+            if let buttonStateEncoded = archiveButtonState(for: widgetView) {
                 buttonStatesEncoded.add(buttonStateEncoded)
             }
         }
 
         return buttonStatesEncoded
+    }
+
+    func makeButtonState(for widgetView: OnScreenWidgetView) -> OnScreenButtonState {
+        let bounds = widgetView.sizeReferenceViewportBounds
+        let normalizedPosition = widgetView.editorLayoutBounds != nil && bounds.width > 0 && bounds.height > 0
+            ? CGPoint(x: (widgetView.storedCenter.x - bounds.minX) / bounds.width,
+                      y: (widgetView.storedCenter.y - bounds.minY) / bounds.height)
+            : normalizeWidgetPosition(widgetView.storedCenter, in: bounds)
+        let buttonState = OnScreenButtonState(buttonName: widgetView.cmdString, buttonType: 1, andPosition: normalizedPosition)
+        buttonState.alias = widgetView.widgetLabel
+        buttonState.sequence = widgetView.sequence
+        buttonState.sequenceSet = Set(widgetView.sequenceSet.map { NSNumber(value: $0) })
+        buttonState.parentSequence = widgetView.parentSequence
+        buttonState.autoDockTimer = Int16(widgetView.autoDockIdleDuration)
+        buttonState.dockedAlpha = widgetView.autoDockSettledAlpha
+        buttonState.folded = widgetView.folded
+        buttonState.revealMode = UInt8(widgetView.revealMode.rawValue)
+        buttonState.bulkMoveEnabled = widgetView.bulkMoveEnabled
+        buttonState.widthFactor = normalizeSizeWidthFactor(with: widgetView)
+        buttonState.heightFactor = normalizeSizeHeightFactor(with: widgetView)
+        buttonState.backgroundAlpha = widgetView.originalBackgroundAlpha
+        buttonState.labelAlpha = widgetView.originalLabelAlpha
+        buttonState.borderAlpha = widgetView.borderAlpha
+        buttonState.highlightAlpha = widgetView.highlightAlpha
+        buttonState.borderWidth = widgetView.borderWidth
+        buttonState.highlightSizeFactor = widgetView.highlightSizeFactor
+        buttonState.autoTapInterval = UInt16(widgetView.autoTapInterval)
+        buttonState.autoTapRepeats = widgetView.autoTapRepeats
+        buttonState.vibrationStyle = UInt8(widgetView.vibrationStyle)
+        buttonState.mouseButtonAction = UInt8(widgetView.mouseButtonAction.rawValue)
+        buttonState.animatesTransition = widgetView.animatesTransition
+        buttonState.sensitivityFactorY = widgetView.sensitivityFactorY
+        buttonState.slideThreshold = widgetView.slideThreshold
+        buttonState.yawFactor = widgetView.yawFactor
+        buttonState.pitchFactor = widgetView.pitchFactor
+        buttonState.rollFactor = widgetView.rollFactor
+        buttonState.decelerationRateX = widgetView.decelerationRateX
+        buttonState.decelerationRateY = widgetView.decelerationRateY
+        buttonState.widgetShape = widgetView.shape
+        buttonState.walkModeThreshold = widgetView.dWheelWalkModeThreshold
+        buttonState.minStickOffset = widgetView.minStickOffset
+        buttonState.buttonMode = UInt8(widgetView.buttonMode.rawValue)
+        buttonState.sprintKeyActionType = widgetView.sprintKeyActionType.rawValue
+        buttonState.sprintKeyThreshold = widgetView.sprintKeyThreshold
+        buttonState.walkKeyActionType = widgetView.walkKeyActionType.rawValue
+        buttonState.walkKeyThreshold = widgetView.walkKeyThreshold
+        buttonState.sensitivityFactorX = widgetView.sensitivityFactorX
+        buttonState.gamingWidgetStyle = widgetView.gamingWidgetStyle.rawValue
+        buttonState.componentSizeFactor = normalizeComponentSizeFactor(with: widgetView)
+        buttonState.touchPointAnchored = widgetView.touchPointAnchored
+        buttonState.stickIndicatorOffset = widgetView.stickIndicatorOffset
+        return buttonState
+    }
+
+    func archiveButtonState(for widgetView: OnScreenWidgetView) -> Data? {
+        let buttonState = makeButtonState(for: widgetView)
+        return try? NSKeyedArchiver.archivedData(withRootObject: buttonState, requiringSecureCoding: true)
     }
 
     private func getReferenceLen(for widget: OnScreenWidgetView) -> CGFloat {

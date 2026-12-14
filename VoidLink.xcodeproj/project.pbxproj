@@ -321,6 +321,9 @@
 		FBD349621A0089F6002D2A60 /* DataManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBD349611A0089F6002D2A60 /* DataManager.swift */; };
 		E1A000010000000000000002 /* GridSnapEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000010000000000000001 /* GridSnapEngine.swift */; };
 		E1A000010000000000000003 /* GridSnapEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000010000000000000001 /* GridSnapEngine.swift */; };
+		E1A000020000000000000002 /* WidgetSelectionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000020000000000000001 /* WidgetSelectionController.swift */; };
+		E1A000030000000000000002 /* WidgetQuickActionBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000030000000000000001 /* WidgetQuickActionBar.swift */; };
+		E1A000040000000000000002 /* LayoutUndoManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000040000000000000001 /* LayoutUndoManager.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -641,6 +644,9 @@
 		FBD3495219FF36FB002D2A60 /* SWRevealViewController.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = SWRevealViewController.m; sourceTree = "<group>"; };
 		FBD349611A0089F6002D2A60 /* DataManager.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = DataManager.swift; path = Database/DataManager.swift; sourceTree = "<group>"; };
 		E1A000010000000000000001 /* GridSnapEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GridSnapEngine.swift; sourceTree = "<group>"; };
+		E1A000020000000000000001 /* WidgetSelectionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSelectionController.swift; sourceTree = "<group>"; };
+		E1A000030000000000000001 /* WidgetQuickActionBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetQuickActionBar.swift; sourceTree = "<group>"; };
+		E1A000040000000000000001 /* LayoutUndoManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutUndoManager.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -1003,6 +1009,9 @@
 			isa = PBXGroup;
 			children = (
 				E1A000010000000000000001 /* GridSnapEngine.swift */,
+				E1A000020000000000000001 /* WidgetSelectionController.swift */,
+				E1A000030000000000000001 /* WidgetQuickActionBar.swift */,
+				E1A000040000000000000001 /* LayoutUndoManager.swift */,
 			);
 			path = LayoutEditor;
 			sourceTree = "<group>";
@@ -1616,6 +1625,9 @@
 			files = (
 				C0DE12380000000000000002 /* IMEHelper.swift in Sources */,
 				E1A000010000000000000002 /* GridSnapEngine.swift in Sources */,
+				E1A000020000000000000002 /* WidgetSelectionController.swift in Sources */,
+				E1A000030000000000000002 /* WidgetQuickActionBar.swift in Sources */,
+				E1A000040000000000000002 /* LayoutUndoManager.swift in Sources */,
 				F5C11000000000000000000B /* FoundationClipboardProtocol.swift in Sources */,
 				F5C11000000000000000000C /* FoundationClipboardHTTP.swift in Sources */,
 				F5C11000000000000000000D /* ClipboardHelper.swift in Sources */,

@@ -44,6 +44,28 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     private weak var layoutDirectionAlert: UIAlertController?
 
     private let gridOverlayView = GridOverlayView(frame: .zero)
+    private let selectionController = WidgetSelectionController()
+    private let selectionOverlayView = EditorSelectionOverlayView(frame: .zero)
+    private let quickActionBar = WidgetQuickActionBar()
+    private let layoutUndoManager = LayoutUndoManager(maxHistoryCount: 50)
+    private var detailPanelExplicitlyOpen = false
+    private var editorPinchRecognizer: UIPinchGestureRecognizer?
+    private var editorLongPressRecognizer: UILongPressGestureRecognizer?
+    private var blankTapStartLocation: CGPoint?
+    private var blankTapMoved = false
+    private var slidersUndoWired = false
+
+    private struct PinchResizeSession {
+        let initialSize: CGSize
+        let initialCenter: CGPoint
+        let initialAspectRatio: CGFloat
+        let initialComponentFactor: CGFloat
+        let initialLegacySizeFactor: CGFloat
+        let minSize: CGSize
+        let maxSize: CGSize
+    }
+    private var activePinchSession: PinchResizeSession?
+
     private lazy var gridSettingsButton: UIButton = {
         let btn = UIButton(type: .system)
         if #available(iOS 13.0, *) {
@@ -485,12 +507,15 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         layoutOSC = LayoutOnScreenControls(view: view, controllerSup: nil, streamConfig: nil, oscLevel: Int32(OSCSegmentSelected))
         layoutOSC._level = .custom
         layoutOSC.layoutToolVC = self
+        view.isMultipleTouchEnabled = true
         addInnerAnalogSticksToOuterAnalogLayers()
 
         setupGridOverlayAndToolbarButton()
+        setupPhase2EditorInteractions()
 
         undoButton.alpha = 0.3
         trashCanStoryBoardColor = trashCanButton.tintColor
+        trashCanButton.isHidden = true
         toolbarRootView.layer.shadowColor = UIColor.black.cgColor
         toolbarRootView.layer.shadowOffset = .zero
         toolbarRootView.layer.shadowOpacity = 0.5
@@ -538,6 +563,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         super.viewDidLayoutSubviews()
         updateWidgetAlphaOutline()
         refreshGridOverlay()
+        refreshSelectionOverlay()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -662,6 +688,17 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
             
             self.loadWidgets(from: oscProfile)
             self.hasSavedSinceLastWidgetReload = false
+            self.layoutUndoManager.clear()
+            self.selectionController.clearSelection()
+            self.selectedWidget = nil
+            self.selectedControllerLayer = nil
+            self.widgetViewSelected = false
+            self.controllerLayerSelected = false
+            self.detailPanelExplicitlyOpen = false
+            self.quickActionBar.hide(animated: false)
+            self.widgetPanelStack.isHidden = true
+            self.updateUndoButtonState()
+            self.refreshSelectionOverlay()
 
             if !self.quickSwitchEnabled {
                 self.originalTrackPointEnabled = OnScreenWidgetView.trackPointEnabled
@@ -824,8 +861,11 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         // importFromOtherButton.setTitle(LocalizationHelper.localizedString(forKey: "Import"), for: .normal)
         presentProfileSelector(with: .pickProfileData) { [weak self] profile in
             guard let self, profile.name != self.profilesManager.getSelectedProfile().name else { return }
+            self.layoutUndoManager.recordBeforeChange(self.captureLayoutSnapshot(actionName: "importFolder"))
             let destination = self.selectedWidget
             self.loadWidgets(from: profile, to: destination)
+            self.updateUndoButtonState()
+            self.refreshSelectionOverlay()
             if let destination, destination === self.onboardingImportFolderWidget,
                profile.name == self.layoutEditorOnboarding?.layoutEditorOnboardingImportProfileName,
                !destination.sequenceSet.isEmpty {
@@ -836,7 +876,10 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
 
     @IBAction func clearFolderButtonTapped(_ sender: Any?) {
         if let selectedWidget = selectedWidget {
+            layoutUndoManager.recordBeforeChange(captureLayoutSnapshot(actionName: "clearFolder"))
             OnScreenWidgetView.clearSubWidgets(for: selectedWidget, recursive: true)
+            updateUndoButtonState()
+            refreshSelectionOverlay()
             if selectedWidget === onboardingImportFolderWidget, selectedWidget.sequenceSet.isEmpty {
                 layoutEditorOnboarding?.layoutEditorOnboardingDidPerform(.importFolderCleared)
             }
@@ -1029,7 +1072,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     @objc func OSCLayoutChanged() {
-        undoButton.alpha = layoutOSC.layoutChanges.count > 0 ? 1.0 : 0.3
+        updateUndoButtonState()
     }
 
     private func enableCommonWidgetTools() {
@@ -1375,33 +1418,15 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
 
     @objc private func widgetViewTapped(_ notification: Notification) {
         guard let widgetView = notification.object as? OnScreenWidgetView else { return }
-        selectedWidget = widgetView
-        layoutOSC.updateGuidelinesFor(onScreenWidget: widgetView)
-        if bulkEditEnabled {
-            bulkEditButtonTapped(bulkEditButton) // this will call refreshPanelForSelectedWidget too
-            return
-        }
-        refreshPanelForSelectedWidget(widgetView)
-        if widgetView === onboardingFolderWidget {
-            layoutEditorOnboarding?.layoutEditorOnboardingDidPerform(.folderSelected)
-        }
-        if widgetView === onboardingImportFolderWidget {
-            layoutEditorOnboarding?.layoutEditorOnboardingDidPerform(.importFolderSelected)
-        }
-        if widgetView === onboardingCreatedWidget {
-            layoutEditorOnboarding?.layoutEditorOnboardingDidPerform(.createdWidgetSelected)
-        }
-        if widgetView === onboardingStorageFolder {
-            layoutEditorOnboarding?.layoutEditorOnboardingDidPerform(.storedFolderSelected)
-        }
-        if widgetView === onboardingFolderWidget, let folder = onboardingStorageFolder,
-           folder.folded, onboardingCreatedWidget?.parentSequence == folder.sequence {
-            layoutEditorOnboarding?.layoutEditorOnboardingDidPerform(.rootFolderSelected)
-        }
+        applySelectionTarget(.widget(widgetView), openDetailPanel: detailPanelExplicitlyOpen || layoutEditorOnboardingActive)
     }
 
     @objc private func legacyOscLayerTapped(_ notification: Notification) {
         guard let controllerLayer = notification.object as? CALayer else { return }
+        applySelectionTarget(.legacyLayer(controllerLayer), openDetailPanel: detailPanelExplicitlyOpen)
+    }
+
+    private func populateDetailPanelForLegacyLayer(_ controllerLayer: CALayer) {
         enableCommonWidgetTools()
         hideStickIndicators()
         widgetViewSelected = false
@@ -1466,6 +1491,9 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     private func dismissLayoutEditor() {
+        layoutUndoManager.clear()
+        selectionController.clearSelection()
+        quickActionBar.hide(animated: false)
         clearSickInput()
         dismiss(animated: true) {
             OnScreenWidgetView.trackPointEnabled = self.originalTrackPointEnabled
@@ -1473,54 +1501,27 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     @IBAction func trashCanTapped(_ sender: Any?) {
-        let alert = UIAlertController(
-            title: LocalizationHelper.localizedString(forKey: "Delete Buttons Here"),
-            message: LocalizationHelper.localizedString(forKey: "Drag and drop buttons onto this trash can to remove them from the interface"),
-            preferredStyle: .alert
-        )
-        alert.addAction(UIAlertAction(title: LocalizationHelper.localizedString(forKey: "Ok"), style: .default))
-        present(alert, animated: true)
+        // Legacy storyboard action retained for nib compatibility; deletion is now handled via Quick Action Bar.
     }
 
     @IBAction func undoTapped(_ sender: Any?) {
-        let alert = UIAlertController(
-            title: LocalizationHelper.localizedString(forKey: "Nothing to Undo"),
-            message: LocalizationHelper.localizedString(forKey: "There are no changes to undo"),
-            preferredStyle: .alert
-        )
-        alert.addAction(UIAlertAction(title: LocalizationHelper.localizedString(forKey: "Ok"), style: .default))
-
-        if !widgetViewSelected {
-            if layoutOSC.layoutChanges.count > 0,
-               let buttonState = layoutOSC.layoutChanges.lastObject as? OnScreenButtonState,
-               let buttonLayer = layoutOSC.controllerLayer(fromName: buttonState.name) {
-                buttonLayer.position = buttonState.position
-                buttonLayer.isHidden = buttonState.isHidden
-                if buttonLayer.name == "dPad" {
-                    layoutOSC._upButton.isHidden = buttonState.isHidden
-                    layoutOSC._rightButton.isHidden = buttonState.isHidden
-                    layoutOSC._downButton.isHidden = buttonState.isHidden
-                    layoutOSC._leftButton.isHidden = buttonState.isHidden
-                }
-                if buttonLayer.name == "leftStickBackground" {
-                    layoutOSC._leftStick.isHidden = buttonState.isHidden
-                }
-                if buttonLayer.name == "rightStickBackground" {
-                    layoutOSC._rightStick.isHidden = buttonState.isHidden
-                }
-                layoutOSC.layoutChanges.removeLastObject()
-                OSCLayoutChanged()
-            } else {
-                present(alert, animated: true)
-            }
-        } else if let selectedWidget {
-            if selectedWidget.layoutChanges.count > 1 {
-                selectedWidget.undoRelocation()
-            } else {
-                present(alert, animated: true)
-            }
-            undoButton.alpha = selectedWidget.layoutChanges.count > 1 ? 1.0 : 0.3
+        guard layoutUndoManager.canUndo else {
+            let alert = UIAlertController(
+                title: LocalizationHelper.localizedString(forKey: "Nothing to Undo"),
+                message: LocalizationHelper.localizedString(forKey: "There are no changes to undo"),
+                preferredStyle: .alert
+            )
+            alert.addAction(UIAlertAction(title: LocalizationHelper.localizedString(forKey: "Ok"), style: .default))
+            present(alert, animated: true)
+            return
         }
+
+        layoutUndoManager.performUndo { snapshot in
+            self.restoreLayoutSnapshot(snapshot)
+        }
+        updateUndoButtonState()
+        refreshSelectionOverlay()
+        refreshQuickActionBarIfVisible()
     }
 
     private func presentInvalidWidgetCommandAlert() {
@@ -1570,6 +1571,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
 
     private func updateWidget(_ widget: OnScreenWidgetView, params: NSMutableDictionary, createNew: Bool) {
         guard isWidgetParamsValid(params) else { return }
+        layoutUndoManager.recordBeforeChange(captureLayoutSnapshot(actionName: createNew ? "duplicateWidget" : "editWidget"))
         let profile = OSCProfilesManager.sharedManager(.zero).getSelectedProfile()
         let newWidget = OnScreenWidgetView.widget(
             cmdString: params["cmdString"] as? String ?? "",
@@ -1663,10 +1665,13 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
             onScreenWidgetViews.remove(widget)
             widget.removeFromSuperview()
         }
+        applySelectionTarget(.widget(newWidget), openDetailPanel: detailPanelExplicitlyOpen || layoutEditorOnboardingActive)
+        updateUndoButtonState()
     }
 
     private func createWidgetFromParams(_ params: NSMutableDictionary) {
         guard isWidgetParamsValid(params) else { return }
+        layoutUndoManager.recordBeforeChange(captureLayoutSnapshot(actionName: "addWidget"))
         let profile = OSCProfilesManager.sharedManager(.zero).getSelectedProfile()
         let widgetView = OnScreenWidgetView.widget(
             cmdString: params["cmdString"] as? String ?? "",
@@ -1694,6 +1699,8 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         let componentSizeFactor = widgetView.componentSizeFactor
         widgetView.componentSizeFactor = componentSizeFactor
         widgetView.setVibration(style: Int(UIImpactFeedbackGenerator.FeedbackStyle.light.rawValue))
+        updateUndoButtonState()
+        refreshSelectionOverlay()
         if layoutEditorOnboarding?.layoutEditorOnboardingPickerLessonActive == true {
             onboardingCreatedWidget = widgetView
         }
@@ -2018,16 +2025,8 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     @objc func updateGuidelinesForOnScreenWidget(_ sender: Any) {
         guard let widget = sender as? OnScreenWidgetView else { return }
         layoutOSC.updateGuidelinesFor(onScreenWidget: widget)
-        view.bringSubviewToFront(widget)
-        let overlapping = layerIsOverlappingWithTrashcanButton(widget.layer)
-        selectedWidget?.isOverlappingWithTrashcan = overlapping
-        let color = overlapping ? UIColor.red : trashCanStoryBoardColor ?? UIColor.systemTeal
-        trashCanButton.tintColor = color
-        trashCanButton.titleLabel?.textColor = color
-        if overlapping, let selectedWidget {
-            OnScreenWidgetView.setFree(widget: selectedWidget)
-        }
-        undoButton.alpha = 1.0
+        refreshSelectionOverlay()
+        updateUndoButtonState()
     }
 
     private func isIPhone() -> Bool {
@@ -2169,8 +2168,9 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         }
     }
 
-    private func setupWidgetPanel() {        
-        widgetPanelStack.isHidden = profileSelectorLoadingMode != .selectProfileFromLayoutTool
+    private func setupWidgetPanel() {
+        widgetPanelStack.isHidden = !(detailPanelExplicitlyOpen || layoutEditorOnboardingActive)
+        wirePanelSliderUndoHandlersIfNeeded()
         tipTitleLabel.textAlignment = .left
         tipTitleLabel.contentMode = .top
         tipTitleLabel.lineBreakMode = .byWordWrapping
@@ -3025,97 +3025,689 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         widgetPanelStoredCenter = widgetPanelStack.center
     }
 
-    private func layerIsOverlappingWithTrashcanButton(_ layer: CALayer) -> Bool {
-        let commonLayer = view.layer
-        let rect1 = layer.convert(layer.bounds, to: commonLayer)
-        let rect2 = trashCanButton.layer.convert(trashCanButton.layer.bounds, to: commonLayer)
-        return rect1.intersects(rect2)  && !self.isToolbarHidden
-    }
-
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         beginOnboardingWidgetDrag(touches)
+        let liveTouchCount = event?.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled }.count ?? touches.count
+        if liveTouchCount > 1 || OnScreenWidgetView.editorPinchInProgress {
+            cancelPendingLongPress()
+            layoutOSC.cancelDrag()
+            blankTapStartLocation = nil
+            return
+        }
         if let touch = touches.first {
-            widgetPanelMovedByTouch = widgetPanelTouched(touch)
-            if widgetPanelMovedByTouch {
-                latestTouchLocation = touch.location(in: view)
+            let loc = touch.location(in: view)
+            if !quickActionBar.isHidden, quickActionBar.frame.contains(loc) {
+                blankTapStartLocation = nil
+                return
             }
-            /*
-            if widgetPanelTouched(touch), selectedWidget != nil {
-                GenericUtils.handleWidgetPanelTip(in: self)
-            } */
+            widgetPanelMovedByTouch = !widgetPanelStack.isHidden && widgetPanelTouched(touch)
+            if widgetPanelMovedByTouch {
+                latestTouchLocation = loc
+                blankTapStartLocation = nil
+                return
+            }
             if bulkEditButtonTouched(touch), selectedWidget?.isFolder == true, selectedWidget?.folded == true {
                 self.popBulkEditTip()
             }
-        }
-        for touch in touches {
-            var touchLocation = touch.location(in: view)
-            touchLocation = touch.view?.convert(touchLocation, to: nil) ?? touchLocation
-            guard let layer = view.layer.hitTest(touchLocation) else { continue }
-            if layer == toolbarRootView.layer || layer == chevronView.layer || layer == chevronImageView.layer || layer == toolbarStackView.layer || layer == view.layer {
+            if !toolbarRootView.isHidden, toolbarRootView.convert(toolbarRootView.bounds, to: view).contains(loc) {
+                blankTapStartLocation = nil
                 return
             }
+            blankTapStartLocation = loc
+            blankTapMoved = false
         }
         if let event {
             let bridgedTouches = Set(touches.map { AnyHashable($0) })
             layoutOSC.touchesBegan(bridgedTouches, with: event)
+            if layoutOSC.layerBeingDragged != nil {
+                layoutUndoManager.beginContinuousEdit(beforeSnapshot: captureLayoutSnapshot(actionName: "moveLegacy"))
+            }
         }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        let liveTouchCount = event?.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled }.count ?? touches.count
+        if liveTouchCount > 1 || OnScreenWidgetView.editorPinchInProgress {
+            cancelPendingLongPress()
+            layoutOSC.cancelDrag()
+            return
+        }
         if let touch = touches.first {
             handleWidgetPanelMove(touch)
+            if let start = blankTapStartLocation {
+                let loc = touch.location(in: view)
+                if hypot(loc.x - start.x, loc.y - start.y) > 4 {
+                    blankTapMoved = true
+                    cancelPendingLongPress()
+                    quickActionBar.hide(animated: false)
+                }
+            }
         }
-        if let event {
+        if let event, !widgetPanelMovedByTouch {
             let bridgedTouches = Set(touches.map { AnyHashable($0) })
             layoutOSC.touchesMoved(bridgedTouches, with: event)
+            if layoutOSC.legacyLayerDidMove {
+                cancelPendingLongPress()
+                quickActionBar.hide(animated: false)
+                refreshSelectionOverlay()
+            }
         }
-        let color = (layoutOSC.layerBeingDragged != nil && layerIsOverlappingWithTrashcanButton(layoutOSC.layerBeingDragged!)) ? UIColor.red : (trashCanStoryBoardColor ?? .systemTeal)
-        trashCanButton.tintColor = color
-        trashCanButton.titleLabel?.textColor = color
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         endOnboardingWidgetDrag(touches)
         widgetPanelStack.isUserInteractionEnabled = true
-        if let selectedWidget {
-            view.insertSubview(selectedWidget, belowSubview: widgetPanelStack)
-            if selectedWidget.widgetType == .touchPad || selectedWidget.isMotionControlButton {
-                view.sendSubviewToBack(selectedWidget)
+        let legacyMoved = layoutOSC.legacyLayerDidMove
+        if let event {
+            let bridgedTouches = Set(touches.map { AnyHashable($0) })
+            layoutOSC.touchesEnded(bridgedTouches, with: event)
+        }
+        if legacyMoved {
+            layoutUndoManager.commitContinuousEdit(afterSnapshot: captureLayoutSnapshot(actionName: "moveLegacy"))
+            updateUndoButtonState()
+            refreshSelectionOverlay()
+        } else {
+            layoutUndoManager.cancelContinuousEdit()
+            if !widgetPanelMovedByTouch,
+               !blankTapMoved,
+               !OnScreenWidgetView.editorPinchInProgress,
+               !OnScreenWidgetView.editorLongPressActive,
+               let startLoc = blankTapStartLocation,
+               let touch = touches.first {
+                // Only handle taps that were NOT already handled by OnScreenWidgetView
+                if !(touch.view is OnScreenWidgetView) {
+                    handleEditorTap(at: startLoc, timestamp: touch.timestamp)
+                }
             }
         }
-        if onboardingDragSession == nil, !isToolbarHidden, let selectedWidget,
-           layerIsOverlappingWithTrashcanButton(selectedWidget.layer), selectedWidget.firstTouchMoved {
-            OnScreenWidgetView.setFree(widget: selectedWidget)
-            OnScreenWidgetView.removeWidgetFromMappings(key: selectedWidget.sequence)
-            selectedWidget.removeFromSuperview()
-            onScreenWidgetViews.remove(selectedWidget)
+        blankTapStartLocation = nil
+        blankTapMoved = false
+        widgetPanelMovedByTouch = false
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        endOnboardingWidgetDrag(touches)
+        if let event {
+            let bridgedTouches = Set(touches.map { AnyHashable($0) })
+            layoutOSC.touchesCancelled(bridgedTouches, with: event)
         }
-        if !isToolbarHidden, let draggedLayer = layoutOSC.layerBeingDragged, layerIsOverlappingWithTrashcanButton(draggedLayer) {
-            draggedLayer.isHidden = true
-            if draggedLayer.name == "dPad" {
+        layoutUndoManager.cancelContinuousEdit()
+        blankTapStartLocation = nil
+        blankTapMoved = false
+        widgetPanelMovedByTouch = false
+    }
+
+    // MARK: - Phase 2: Selection, Pinch Resize, Long-Press Quick Bar & Unified Undo
+
+    private func setupPhase2EditorInteractions() {
+        selectionOverlayView.frame = view.bounds
+        selectionOverlayView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.insertSubview(selectionOverlayView, belowSubview: widgetPanelStack)
+
+        quickActionBar.delegate = self
+        view.addSubview(quickActionBar)
+
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handleEditorPinch(_:)))
+        pinch.cancelsTouchesInView = true
+        pinch.delegate = self
+        view.addGestureRecognizer(pinch)
+        editorPinchRecognizer = pinch
+
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleEditorLongPress(_:)))
+        longPress.minimumPressDuration = 0.48
+        longPress.allowableMovement = 10
+        longPress.cancelsTouchesInView = false
+        longPress.delegate = self
+        view.addGestureRecognizer(longPress)
+        editorLongPressRecognizer = longPress
+    }
+
+    private func cancelPendingLongPress() {
+        guard let longPress = editorLongPressRecognizer else { return }
+        if longPress.state == .possible || longPress.state == .began || longPress.state == .changed {
+            longPress.isEnabled = false
+            longPress.isEnabled = true
+        }
+    }
+
+    private func wirePanelSliderUndoHandlersIfNeeded() {
+        guard !slidersUndoWired else { return }
+        slidersUndoWired = true
+        let sliders: [UISlider?] = [
+            widgetSizeSlider, widgetHeightSlider, widgetBorderWidthSlider, widgetAlphaSlider,
+            stickIndicatorOffsetSlider, sensitivityXSlider, sensitivityYSlider,
+            yawFactorSlider, pitchFactorSlider, rollFactorSlider,
+            decelerationRateSlider, slideThresholdSlider, minStickOffsetSlider,
+            componentSizeSlider, walkModeThresholdSlider,
+            bulkWidthSlider, bulkHeightSlider, bulkAlphaSlider, bulkBorderWidthSlider,
+            bulkLabelAlphaSlider, bulkBorderAlphaSlider, bulkHighlightAlphaSlider, bulkHighlightSizeSlider,
+            autoDockTimerSlider, dockedAlphaSlider, sprintKeyThresholdSlider, walkKeyThresholdSlider,
+        ]
+        for slider in sliders.compactMap({ $0 }) {
+            slider.addTarget(self, action: #selector(panelSliderDidBeginEditing(_:)), for: .touchDown)
+            slider.addTarget(self, action: #selector(panelSliderDidEndEditing(_:)), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        }
+        let segmentedControls: [UISegmentedControl?] = [
+            anchorModeSelector, vibrationStyleSelector, mouseButtonDownSelector,
+            buttonModeSelector, collectedWidgetsSelector, revealModeSelector,
+            bulkMoveSelector, sprintKeySelector, walkKeySelector, animatedSelector,
+        ]
+        for seg in segmentedControls.compactMap({ $0 }) {
+            seg.addTarget(self, action: #selector(panelDiscreteControlWillChange(_:)), for: .touchDown)
+        }
+    }
+
+    @objc private func panelSliderDidBeginEditing(_ sender: UISlider) {
+        layoutUndoManager.beginContinuousEdit(beforeSnapshot: captureLayoutSnapshot(actionName: "sliderEdit"))
+    }
+
+    @objc private func panelSliderDidEndEditing(_ sender: UISlider) {
+        layoutUndoManager.commitContinuousEdit(afterSnapshot: captureLayoutSnapshot(actionName: "sliderEdit"))
+        updateUndoButtonState()
+        refreshSelectionOverlay()
+        refreshQuickActionBarIfVisible()
+    }
+
+    @objc private func panelDiscreteControlWillChange(_ sender: UISegmentedControl) {
+        layoutUndoManager.recordBeforeChange(captureLayoutSnapshot(actionName: "configToggle"))
+        updateUndoButtonState()
+    }
+
+    private func updateUndoButtonState() {
+        undoButton?.alpha = layoutUndoManager.canUndo ? 1.0 : 0.3
+        refreshQuickActionBarIfVisible()
+    }
+
+    private func allCurrentEditorWidgets() -> [OnScreenWidgetView] {
+        view.subviews.compactMap { $0 as? OnScreenWidgetView }
+    }
+
+    private func refreshSelectionOverlay() {
+        guard isViewLoaded else { return }
+        selectionOverlayView.frame = view.bounds
+        view.insertSubview(selectionOverlayView, belowSubview: widgetPanelStack)
+        view.bringSubviewToFront(toolbarRootView)
+        if !quickActionBar.isHidden {
+            view.bringSubviewToFront(quickActionBar)
+        }
+        let badge: String? = {
+            guard let decision = selectionController.lastCycleDecision,
+                  decision.candidateCount > 1,
+                  let idx = decision.selectedIndex else {
+                return nil
+            }
+            return "\(idx + 1)/\(decision.candidateCount)"
+        }()
+        selectionOverlayView.update(
+            selectedTarget: selectionController.selectedTarget,
+            allWidgets: allCurrentEditorWidgets(),
+            in: view,
+            overlapBadgeText: badge
+        )
+    }
+
+    private func refreshQuickActionBarIfVisible() {
+        guard !quickActionBar.isHidden else { return }
+        switch selectionController.selectedTarget {
+        case .widget(let w):
+            quickActionBar.configure(canUndo: layoutUndoManager.canUndo, currentAlpha: w.originalBackgroundAlpha, minAlpha: -1.0, maxAlpha: 1.0)
+            quickActionBar.reposition(near: w.convert(w.bounds, to: view), in: view)
+        case .legacyLayer(let layer):
+            let opacity = layoutOSC.getControllerLayerOpacity(layer)
+            quickActionBar.configure(canUndo: layoutUndoManager.canUndo, currentAlpha: opacity, minAlpha: 0.0, maxAlpha: 1.0)
+            quickActionBar.reposition(near: layer.convert(layer.bounds, to: view.layer), in: view)
+        case .none:
+            quickActionBar.hide(animated: false)
+        }
+    }
+
+    private func applySelectionTarget(_ target: EditorSelectionTarget, openDetailPanel: Bool) {
+        selectionController.select(target, resetCycle: false)
+        switch target {
+        case .widget(let widgetView):
+            selectedWidget = widgetView
+            selectedControllerLayer = nil
+            widgetViewSelected = true
+            controllerLayerSelected = false
+            if bulkEditEnabled {
+                bulkEditButtonTapped(bulkEditButton)
+            } else {
+                refreshPanelForSelectedWidget(widgetView)
+            }
+            detailPanelExplicitlyOpen = openDetailPanel
+            widgetPanelStack.isHidden = !(openDetailPanel || layoutEditorOnboardingActive)
+            if widgetView === onboardingFolderWidget {
+                layoutEditorOnboarding?.layoutEditorOnboardingDidPerform(.folderSelected)
+            }
+            if widgetView === onboardingImportFolderWidget {
+                layoutEditorOnboarding?.layoutEditorOnboardingDidPerform(.importFolderSelected)
+            }
+            if widgetView === onboardingCreatedWidget {
+                layoutEditorOnboarding?.layoutEditorOnboardingDidPerform(.createdWidgetSelected)
+            }
+            if widgetView === onboardingStorageFolder {
+                layoutEditorOnboarding?.layoutEditorOnboardingDidPerform(.storedFolderSelected)
+            }
+            if widgetView === onboardingFolderWidget, let folder = onboardingStorageFolder,
+               folder.folded, onboardingCreatedWidget?.parentSequence == folder.sequence {
+                layoutEditorOnboarding?.layoutEditorOnboardingDidPerform(.rootFolderSelected)
+            }
+        case .legacyLayer(let layer):
+            selectedWidget = nil
+            selectedControllerLayer = layer
+            widgetViewSelected = false
+            controllerLayerSelected = true
+            populateDetailPanelForLegacyLayer(layer)
+            detailPanelExplicitlyOpen = openDetailPanel
+            widgetPanelStack.isHidden = !openDetailPanel
+        case .none:
+            selectedWidget = nil
+            selectedControllerLayer = nil
+            widgetViewSelected = false
+            controllerLayerSelected = false
+            detailPanelExplicitlyOpen = false
+            quickActionBar.hide(animated: true)
+            if !layoutEditorOnboardingActive {
+                widgetPanelStack.isHidden = true
+            }
+            layoutOSC.hideGuidelines()
+        }
+        refreshSelectionOverlay()
+        updateUndoButtonState()
+    }
+
+    private func handleEditorTap(at point: CGPoint, timestamp: TimeInterval) {
+        let (target, decision) = selectionController.handleTap(
+            at: point,
+            timestamp: timestamp,
+            in: view,
+            layoutOSC: layoutOSC
+        )
+        if target == .none {
+            applySelectionTarget(.none, openDetailPanel: false)
+            return
+        }
+        if !quickActionBar.isHidden {
+            quickActionBar.hide(animated: true)
+        }
+        // Single-tap / double-tap cycling ONLY selects & highlights; never auto-opens detail panel.
+        applySelectionTarget(target, openDetailPanel: detailPanelExplicitlyOpen || layoutEditorOnboardingActive)
+        if decision.didCycle {
+            GridSnapHapticFeedback.shared.triggerIfNeeded(didEnterNewSnap: true, enabled: true)
+        }
+    }
+
+    // MARK: OnScreenWidgetLayoutUpdateDelegate Phase 2 hooks
+
+    @objc func activeEditWidgetForTouch(at point: CGPoint, hitWidget: OnScreenWidgetView) -> OnScreenWidgetView? {
+        if case .widget(let currentSelected) = selectionController.selectedTarget,
+           !currentSelected.isHidden,
+           currentSelected.superview === view,
+           currentSelected.frame.contains(point) {
+            return currentSelected
+        }
+        return hitWidget
+    }
+
+    @objc func widgetDidBeginEditDrag(_ widget: OnScreenWidgetView) {
+        cancelPendingLongPress()
+        quickActionBar.hide(animated: false)
+        if selectionController.selectedTarget != .widget(widget) {
+            applySelectionTarget(.widget(widget), openDetailPanel: detailPanelExplicitlyOpen || layoutEditorOnboardingActive)
+        }
+        layoutUndoManager.beginContinuousEdit(beforeSnapshot: captureLayoutSnapshot(actionName: "move"))
+    }
+
+    @objc func widgetDidEndEditDrag(_ widget: OnScreenWidgetView, moved: Bool) {
+        layoutOSC.hideGuidelines()
+        if moved {
+            layoutUndoManager.commitContinuousEdit(afterSnapshot: captureLayoutSnapshot(actionName: "move"))
+            updateUndoButtonState()
+        } else {
+            layoutUndoManager.cancelContinuousEdit()
+        }
+        refreshSelectionOverlay()
+    }
+
+    @objc func widgetDidTapWithoutDrag(_ widget: OnScreenWidgetView, at point: CGPoint, timestamp: TimeInterval) {
+        handleEditorTap(at: point, timestamp: timestamp)
+    }
+
+    // MARK: Two-Finger Proportional Pinch Resize
+
+    @objc private func handleEditorPinch(_ recognizer: UIPinchGestureRecognizer) {
+        switch recognizer.state {
+        case .began:
+            guard selectionController.selectedTarget != .none else { return }
+            OnScreenWidgetView.editorPinchInProgress = true
+            cancelPendingLongPress()
+            selectedWidget?.cancelEditInteraction()
+            layoutOSC.cancelDrag()
+            quickActionBar.hide(animated: false)
+            GridSnapRuntimeCoordinator.shared.beginResizeSession()
+            layoutUndoManager.beginContinuousEdit(beforeSnapshot: captureLayoutSnapshot(actionName: "pinchResize"))
+
+            let minFactor = CGFloat(widgetSizeSlider.minimumValue)
+            let maxFactor = CGFloat(widgetSizeSlider.maximumValue)
+
+            switch selectionController.selectedTarget {
+            case .widget(let w):
+                let curSize = w.bounds.size
+                guard curSize.width > 0, curSize.height > 0 else {
+                    activePinchSession = nil
+                    return
+                }
+                let baselines = w.effectiveBaselineSizes()
+                let minSize = CGSize(width: baselines.width * minFactor, height: baselines.height * minFactor)
+                let maxSize = CGSize(width: baselines.width * maxFactor, height: baselines.height * maxFactor)
+                activePinchSession = PinchResizeSession(
+                    initialSize: curSize,
+                    initialCenter: w.storedCenter,
+                    initialAspectRatio: curSize.width / curSize.height,
+                    initialComponentFactor: w.denormalizedComponentSizeFactor,
+                    initialLegacySizeFactor: 1.0,
+                    minSize: minSize,
+                    maxSize: maxSize
+                )
+            case .legacyLayer(let layer):
+                let curSize = layer.bounds.size
+                let curFactor = OnScreenControls.getControllerLayerSizeFactor(layer)
+                guard curSize.width > 0, curSize.height > 0, curFactor > 0 else {
+                    activePinchSession = nil
+                    return
+                }
+                let unitW = curSize.width / curFactor
+                let unitH = curSize.height / curFactor
+                activePinchSession = PinchResizeSession(
+                    initialSize: curSize,
+                    initialCenter: layer.position,
+                    initialAspectRatio: curSize.width / curSize.height,
+                    initialComponentFactor: 1.0,
+                    initialLegacySizeFactor: curFactor,
+                    minSize: CGSize(width: unitW * minFactor, height: unitH * minFactor),
+                    maxSize: CGSize(width: unitW * maxFactor, height: unitH * maxFactor)
+                )
+            case .none:
+                activePinchSession = nil
+            }
+
+        case .changed:
+            guard let session = activePinchSession else { return }
+            let scale = max(0.1, recognizer.scale)
+            let proposed = CGSize(
+                width: session.initialSize.width * scale,
+                height: session.initialSize.height * scale
+            )
+            let snapped = GridSnapRuntimeCoordinator.shared.snapResizedSize(
+                proposedSize: proposed,
+                aspectRatio: session.initialAspectRatio,
+                minSize: session.minSize,
+                maxSize: session.maxSize,
+                preserveAspectRatio: true
+            )
+
+            switch selectionController.selectedTarget {
+            case .widget(let w):
+                w.applyProportionalSize(snapped, preserveCenter: session.initialCenter)
+                if w.hasComponent, session.initialSize.width > 0 {
+                    let appliedScale = snapped.width / session.initialSize.width
+                    let compMin = CGFloat(componentSizeSlider.minimumValue)
+                    let compMax = CGFloat(componentSizeSlider.maximumValue)
+                    w.componentSizeFactor = min(max(session.initialComponentFactor * appliedScale, compMin), compMax)
+                }
+                if !widgetPanelStack.isHidden {
+                    widgetSizeSlider.value = Float(w.denormalizedWidthFactor)
+                    widgetHeightSlider.value = Float(w.denormalizedHeightFactor)
+                    widgetSizeLabel.text = LocalizationHelper.localizedString(forKey: "Size: %.2f", w.denormalizedWidthFactor)
+                    widgetHeightLabel.text = LocalizationHelper.localizedString(forKey: "Height: %.2f", w.denormalizedHeightFactor)
+                    if w.hasComponent {
+                        componentSizeSlider.value = Float(w.denormalizedComponentSizeFactor)
+                        componentSizeLabel.text = LocalizationHelper.localizedString(forKey: "Component size: %.2f   ", w.denormalizedComponentSizeFactor)
+                    }
+                }
+            case .legacyLayer(let layer):
+                guard session.initialSize.width > 0 else { return }
+                let appliedScale = snapped.width / session.initialSize.width
+                let newFactor = min(max(session.initialLegacySizeFactor * appliedScale, CGFloat(widgetSizeSlider.minimumValue)), CGFloat(widgetSizeSlider.maximumValue))
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layoutOSC.resizeControllerLayer(with: layer, and: newFactor)
+                layer.position = session.initialCenter
+                CATransaction.commit()
+                if !widgetPanelStack.isHidden {
+                    widgetSizeSlider.value = Float(newFactor)
+                    widgetHeightSlider.value = Float(newFactor)
+                    widgetSizeLabel.text = LocalizationHelper.localizedString(forKey: "Size: %.2f", newFactor)
+                    widgetHeightLabel.text = LocalizationHelper.localizedString(forKey: "Height: %.2f", newFactor)
+                }
+            case .none:
+                break
+            }
+            refreshSelectionOverlay()
+
+        case .ended, .cancelled, .failed:
+            if activePinchSession != nil {
+                selectedWidget?.isBeingResized = false
+                layoutUndoManager.commitContinuousEdit(afterSnapshot: captureLayoutSnapshot(actionName: "pinchResize"))
+                updateUndoButtonState()
+            }
+            activePinchSession = nil
+            GridSnapRuntimeCoordinator.shared.endResizeSession()
+            DispatchQueue.main.async {
+                OnScreenWidgetView.editorPinchInProgress = false
+            }
+            refreshSelectionOverlay()
+
+        default:
+            break
+        }
+    }
+
+    // MARK: Long-Press Quick Action Bar
+
+    @objc private func handleEditorLongPress(_ recognizer: UILongPressGestureRecognizer) {
+        switch recognizer.state {
+        case .began:
+            guard !OnScreenWidgetView.editorPinchInProgress else { return }
+            let location = recognizer.location(in: view)
+            if (!toolbarRootView.isHidden && toolbarRootView.convert(toolbarRootView.bounds, to: view).contains(location))
+                || (!widgetPanelStack.isHidden && widgetPanelStack.frame.contains(location))
+                || (!quickActionBar.isHidden && quickActionBar.frame.contains(location)) {
+                return
+            }
+
+            let target: EditorSelectionTarget
+            if selectionController.selectedTarget != .none,
+               selectionController.selectedTarget.frame(in: view).contains(location) {
+                target = selectionController.selectedTarget
+            } else if let topHit = selectionController.hitTestTargets(at: location, in: view, layoutOSC: layoutOSC).first {
+                target = topHit
+            } else {
+                return
+            }
+
+            OnScreenWidgetView.editorLongPressActive = true
+            selectedWidget?.cancelEditInteraction()
+            layoutOSC.cancelDrag()
+
+            applySelectionTarget(target, openDetailPanel: detailPanelExplicitlyOpen)
+
+            switch target {
+            case .widget(let w):
+                quickActionBar.configure(canUndo: layoutUndoManager.canUndo, currentAlpha: w.originalBackgroundAlpha, minAlpha: -1.0, maxAlpha: 1.0)
+                quickActionBar.show(near: w.convert(w.bounds, to: view), in: view, animated: true)
+            case .legacyLayer(let layer):
+                let opacity = layoutOSC.getControllerLayerOpacity(layer)
+                quickActionBar.configure(canUndo: layoutUndoManager.canUndo, currentAlpha: opacity, minAlpha: 0.0, maxAlpha: 1.0)
+                quickActionBar.show(near: layer.convert(layer.bounds, to: view.layer), in: view, animated: true)
+            case .none:
+                break
+            }
+            GridSnapHapticFeedback.shared.triggerIfNeeded(didEnterNewSnap: true, enabled: true)
+
+        case .ended, .cancelled, .failed:
+            DispatchQueue.main.async {
+                OnScreenWidgetView.editorLongPressActive = false
+            }
+
+        default:
+            break
+        }
+    }
+
+    // MARK: Deletion (Undoable, Non-Blocking)
+
+    private func deleteSelectedTarget() {
+        let target = selectionController.selectedTarget
+        guard target != .none else { return }
+
+        layoutUndoManager.recordBeforeChange(captureLayoutSnapshot(actionName: "delete"))
+
+        switch target {
+        case .widget(let widget):
+            OnScreenWidgetView.setFree(widget: widget)
+            OnScreenWidgetView.removeWidgetFromMappings(key: widget.sequence)
+            widget.removeFromSuperview()
+            onScreenWidgetViews.remove(widget)
+        case .legacyLayer(let layer):
+            layer.isHidden = true
+            if layer.name == "dPad" {
                 layoutOSC._upButton.isHidden = true
                 layoutOSC._rightButton.isHidden = true
                 layoutOSC._downButton.isHidden = true
                 layoutOSC._leftButton.isHidden = true
             }
-            if draggedLayer.name == "leftStickBackground" { layoutOSC._leftStick.isHidden = true }
-            if draggedLayer.name == "rightStickBackground" { layoutOSC._rightStick.isHidden = true }
+            if layer.name == "leftStickBackground" { layoutOSC._leftStick.isHidden = true }
+            if layer.name == "rightStickBackground" { layoutOSC._rightStick.isHidden = true }
+        case .none:
+            break
         }
-        if let event {
-            let bridgedTouches = Set(touches.map { AnyHashable($0) })
-            layoutOSC.touchesEnded(bridgedTouches, with: event)
+
+        quickActionBar.hide(animated: true)
+        applySelectionTarget(.none, openDetailPanel: false)
+        updateUndoButtonState()
+    }
+
+    // MARK: Unified Snapshot Capture & Restore
+
+    private func captureLayoutSnapshot(actionName: String) -> LayoutEditorSnapshot {
+        let manager = OSCProfilesManager.sharedManager(effectiveEditorCanvasBounds)
+        var widgetRecords: [LayoutWidgetUndoRecord] = []
+        let subviews = view.subviews
+        for (idx, subview) in subviews.enumerated() {
+            guard let widget = subview as? OnScreenWidgetView,
+                  let encoded = manager.archiveButtonState(for: widget) else { continue }
+            widgetRecords.append(LayoutWidgetUndoRecord(
+                sequence: widget.sequence,
+                zIndex: idx,
+                isHidden: widget.isHidden,
+                storedCenter: widget.storedCenter,
+                encodedButtonState: encoded
+            ))
         }
-        if profilesManager.getIndexOfSelectedProfile() == 0, layoutOSC.layoutChanges.count > 0 {
-            let alert = UIAlertController(title: "", message: LocalizationHelper.localizedString(forKey: "Layout of the Default profile can not be changed"), preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: LocalizationHelper.localizedString(forKey: "Ok"), style: .default) { _ in
-                self.profileSelectorViewController?.profileViewRefresh()
-            })
-            present(alert, animated: true)
+
+        var legacyRecords: [LayoutLegacyLayerUndoRecord] = []
+        let vibDic = OnScreenControls.layerVibrationStyleDic()
+        for case let layer as CALayer in layoutOSC.oscButtonLayerPool {
+            guard let name = layer.name, !name.isEmpty else { continue }
+            let vibStyle = (vibDic?.object(forKey: name) as? NSNumber)?.uint8Value ?? UInt8(UIImpactFeedbackGenerator.FeedbackStyle.light.rawValue)
+            legacyRecords.append(LayoutLegacyLayerUndoRecord(
+                name: name,
+                position: layer.position,
+                isHidden: layer.isHidden,
+                sizeFactor: OnScreenControls.getControllerLayerSizeFactor(layer),
+                opacity: layer.opacity,
+                vibrationStyle: vibStyle
+            ))
         }
-        let color = trashCanStoryBoardColor ?? .systemTeal
-        trashCanButton.tintColor = color
-        trashCanButton.titleLabel?.textColor = color
-        widgetPanelMovedByTouch = false
+        legacyRecords.sort { $0.name < $1.name }
+
+        let selWidgetSeq: Int16?
+        let selLegacyName: String?
+        switch selectionController.selectedTarget {
+        case .widget(let w):
+            selWidgetSeq = w.sequence
+            selLegacyName = nil
+        case .legacyLayer(let l):
+            selWidgetSeq = nil
+            selLegacyName = l.name
+        case .none:
+            selWidgetSeq = nil
+            selLegacyName = nil
+        }
+
+        return LayoutEditorSnapshot(
+            actionName: actionName,
+            widgets: widgetRecords,
+            legacyLayers: legacyRecords,
+            unfoldedExclusiveFolderSequence: OnScreenWidgetView.unfoldedExclusiveFolderSequence,
+            postExclusiveUnfoldedSequences: OnScreenWidgetView.postExclusiveUnfoldedSequences,
+            selectedWidgetSequence: selWidgetSeq,
+            selectedLegacyLayerName: selLegacyName
+        )
+    }
+
+    private func restoreLayoutSnapshot(_ snapshot: LayoutEditorSnapshot) {
+        hideStickIndicators()
+        clearOnScreenWidgets()
+
+        let profile = profilesManager.getSelectedProfile()
+        let tempProfile = OSCProfile(
+            name: profile.name,
+            buttonStates: NSMutableArray(array: snapshot.widgets.sorted(by: { $0.zIndex < $1.zIndex }).map { $0.encodedButtonState }),
+            isSelected: true
+        )
+        tempProfile.unfoldedExclusiveFolderSequence = snapshot.unfoldedExclusiveFolderSequence
+        tempProfile.postExclusiveUnfoldedSequences = Set(snapshot.postExclusiveUnfoldedSequences.map { NSNumber(value: $0) })
+
+        let hiddenMap = Dictionary(uniqueKeysWithValues: snapshot.widgets.map { ($0.sequence, $0.isHidden) })
+        let centerMap = Dictionary(uniqueKeysWithValues: snapshot.widgets.map { ($0.sequence, $0.storedCenter) })
+
+        _ = OnScreenWidgetView.loadWidgets(from: tempProfile, to: nil) { widgetView, buttonState in
+            widgetView.layoutUpdateDelegate = self
+            widgetView.editorLayoutBounds = self.editorWidgetLayoutBounds
+            self.view.insertSubview(widgetView, belowSubview: self.selectionOverlayView)
+            let restoredCenter = centerMap[widgetView.sequence] ?? self.denormalizeWidgetPosition(buttonState.position)
+            widgetView.setLocation(position: restoredCenter)
+            widgetView.sizeReference = self.getCurrentWidgetSizeReference().rawValue
+            self.onScreenWidgetViews.add(widgetView)
+        }
+
+        // Restore exact Z-order and hidden state from snapshot
+        for record in snapshot.widgets.sorted(by: { $0.zIndex < $1.zIndex }) {
+            if let w = OnScreenWidgetView.mapping[record.sequence] {
+                view.insertSubview(w, belowSubview: selectionOverlayView)
+                if let wasHidden = hiddenMap[record.sequence] {
+                    w.isHidden = wasHidden
+                }
+            }
+        }
+        OnScreenWidgetView.unfoldedExclusiveFolderSequence = snapshot.unfoldedExclusiveFolderSequence
+        OnScreenWidgetView.postExclusiveUnfoldedSequences = snapshot.postExclusiveUnfoldedSequences
+
+        // Restore Legacy OSC layers
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for legacy in snapshot.legacyLayers {
+            if let layer = layoutOSC.controllerLayer(fromName: legacy.name) {
+                layer.isHidden = legacy.isHidden
+                layoutOSC.resizeControllerLayer(with: layer, and: legacy.sizeFactor)
+                layer.position = legacy.position
+                layer.opacity = legacy.opacity
+                OnScreenControls.layerVibrationStyleDic()?.setObject(NSNumber(value: legacy.vibrationStyle), forKey: legacy.name as NSString)
+            }
+        }
+        CATransaction.commit()
+
+        view.bringSubviewToFront(toolbarRootView)
+
+        if let seq = snapshot.selectedWidgetSequence, let restoredWidget = OnScreenWidgetView.mapping[seq] {
+            applySelectionTarget(.widget(restoredWidget), openDetailPanel: detailPanelExplicitlyOpen)
+        } else if let name = snapshot.selectedLegacyLayerName, let restoredLayer = layoutOSC.controllerLayer(fromName: name), !restoredLayer.isHidden {
+            applySelectionTarget(.legacyLayer(restoredLayer), openDetailPanel: detailPanelExplicitlyOpen)
+        } else {
+            applySelectionTarget(.none, openDetailPanel: false)
+        }
     }
     
     deinit {
@@ -3125,6 +3717,82 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
 
 @available(iOS 13.0, *)
 extension LayoutOnScreenControlsViewController: WidgetPickerViewControllerDelegate {}
+
+extension LayoutOnScreenControlsViewController: WidgetQuickActionBarDelegate {
+    func quickActionBarDidTapUndo(_ bar: WidgetQuickActionBar) {
+        undoTapped(nil)
+    }
+
+    func quickActionBarDidTapDelete(_ bar: WidgetQuickActionBar) {
+        deleteSelectedTarget()
+    }
+
+    func quickActionBarDidTapDetailConfig(_ bar: WidgetQuickActionBar) {
+        bar.hide(animated: true)
+        detailPanelExplicitlyOpen = true
+        applySelectionTarget(selectionController.selectedTarget, openDetailPanel: true)
+    }
+
+    func quickActionBarDidBeginAlphaChange(_ bar: WidgetQuickActionBar) {
+        layoutUndoManager.beginContinuousEdit(beforeSnapshot: captureLayoutSnapshot(actionName: "opacity"))
+    }
+
+    func quickActionBar(_ bar: WidgetQuickActionBar, didChangeAlpha alpha: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        switch selectionController.selectedTarget {
+        case .widget(let w):
+            w.adjustTransparency(alpha: alpha, tweakBorderAlpha: false)
+            if !widgetPanelStack.isHidden {
+                loadWidgetAlphas()
+            }
+        case .legacyLayer(let layer):
+            layoutOSC.adjustControllerLayerOpacity(with: layer, and: alpha)
+            if !widgetPanelStack.isHidden {
+                widgetAlphaSlider.value = Float(alpha)
+                widgetAlphaLabel.text = LocalizationHelper.localizedString(forKey: "Opacity: %.2f", alpha)
+            }
+        case .none:
+            break
+        }
+        CATransaction.commit()
+        refreshSelectionOverlay()
+    }
+
+    func quickActionBarDidEndAlphaChange(_ bar: WidgetQuickActionBar, finalAlpha: CGFloat) {
+        layoutUndoManager.commitContinuousEdit(afterSnapshot: captureLayoutSnapshot(actionName: "opacity"))
+        updateUndoButtonState()
+        refreshSelectionOverlay()
+    }
+
+    func quickActionBarDidDismiss(_ bar: WidgetQuickActionBar) {
+        // Keep current selection unchanged when closing quick action bar
+        refreshSelectionOverlay()
+    }
+}
+
+extension LayoutOnScreenControlsViewController: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        let loc = touch.location(in: view)
+        if !quickActionBar.isHidden, quickActionBar.frame.contains(loc) {
+            return false
+        }
+        if !toolbarRootView.isHidden, toolbarRootView.convert(toolbarRootView.bounds, to: view).contains(loc) {
+            return false
+        }
+        if !widgetPanelStack.isHidden, widgetPanelStack.frame.contains(loc) {
+            return false
+        }
+        return true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === editorPinchRecognizer || otherGestureRecognizer === editorPinchRecognizer {
+            return false
+        }
+        return false
+    }
+}
 
 extension LayoutOnScreenControlsViewController: UIPopoverPresentationControllerDelegate {
     func adaptivePresentationStyle(for controller: UIPresentationController) -> UIModalPresentationStyle {

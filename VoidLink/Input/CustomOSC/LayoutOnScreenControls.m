@@ -23,7 +23,19 @@
     UIView *horizontalGuideline;
     UIView *verticalGuideline;
     CGPoint legacyDragTouchOffset;
+    CGPoint legacyDragStartTouchLocation;
     BOOL legacyLayerDidMove;
+}
+
+- (BOOL)legacyLayerDidMove {
+    return legacyLayerDidMove;
+}
+
+- (void)cancelDrag {
+    layerBeingDragged = nil;
+    legacyLayerDidMove = NO;
+    [GridSnapRuntimeCoordinator.shared endDragSession];
+    [self hideGuidelines];
 }
 
 @synthesize layerBeingDragged;
@@ -322,23 +334,11 @@
         if(!layerBeingDragged) return;
 
         CGPoint viewTouchLocation = [touch locationInView:_view];
+        legacyDragStartTouchLocation = viewTouchLocation;
         legacyDragTouchOffset = CGPointMake(layerBeingDragged.position.x - viewTouchLocation.x,
                                             layerBeingDragged.position.y - viewTouchLocation.y);
         legacyLayerDidMove = NO;
         [GridSnapRuntimeCoordinator.shared beginDragSession];
-        
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"LegacyOscCALayerSelectedNotification" object:layerBeingDragged]; // inform that a CALayer of onScreen controller has being selected
-        
-        /* save the name, position, and visibility of button being touched in array in case user wants to undo the change later */
-        OnScreenButtonState *onScreenButtonState = [[OnScreenButtonState alloc] initWithButtonName:layerBeingDragged.name buttonType:LegacyOnScreenControls andPosition:layerBeingDragged.position];
-        // add hidden attr here
-        onScreenButtonState.isHidden = layerBeingDragged.isHidden;
-        
-        [layoutChanges addObject:onScreenButtonState];
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"OSCLayoutChanged" object:self]; // lets the view controller know whether to fade the undo button in or out depending on whether there are any further OSC layout changes the user is allowed to undo
-        
-        /* make guide lines visible and position them over the button the user is touching */
-        [self updateGuidelinesForLegacyOnScreenControls];
     }
 }
 
@@ -348,6 +348,15 @@
     }
     UITouch *touch = [touches anyObject];
     CGPoint touchLocation = [touch locationInView:_view];
+    if (!legacyLayerDidMove) {
+        CGFloat dx = touchLocation.x - legacyDragStartTouchLocation.x;
+        CGFloat dy = touchLocation.y - legacyDragStartTouchLocation.y;
+        if (hypot(dx, dy) < 3.0) {
+            return;
+        }
+        legacyLayerDidMove = YES;
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"LegacyOscCALayerSelectedNotification" object:layerBeingDragged];
+    }
     CGPoint proposedCenter = CGPointMake(touchLocation.x + legacyDragTouchOffset.x,
                                          touchLocation.y + legacyDragTouchOffset.y);
     NSArray<NSValue *> *peers = [self snapPeerRectsExcludingWidget:nil excludingLayer:layerBeingDragged];
@@ -355,7 +364,6 @@
                                                                                          widgetSize:layerBeingDragged.frame.size
                                                                                        canvasBounds:[self effectiveCanvasBounds]
                                                                                           peerRects:peers];
-    legacyLayerDidMove = YES;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     layerBeingDragged.position = snappedCenter;
