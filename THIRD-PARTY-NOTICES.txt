@@ -1,0 +1,475 @@
+================================================================================
+THIRD-PARTY SOFTWARE NOTICES AND LICENSES
+VoidLink (Unofficial Fork: suhli/VoidLink-previously-moonlight-zwm)
+================================================================================
+
+This application as a whole is distributed under the GNU General Public License
+version 3 (GPL-3.0). See LICENSE.txt in the repository root (and bundled in the
+application package) for the full text of the GNU GPLv3.
+
+Original upstream project copyright belongs to:
+  - Moonlight Game Streaming Project (moonlight-iOS / moonlight-common-c)
+  - True砖家 (True Zhuanjia) @ Bilibili and VoidLink contributors
+
+IMPORTANT COMPLIANCE NOTICE REGARDING PREBUILT BINARIES:
+Several inherited upstream prebuilt binaries (FFmpeg in libs/FFmpeg, SDL2 in
+libs/SDL2, Opus in libs/opus, and OpenSSL.xcframework via OpenSSL-Package) are
+NOT yet built from source by this fork's CI and are explicitly marked
+[UNVERIFIED] below and in docs/DEPENDENCIES.md. Inclusion of their license texts
+and copyright notices in this file satisfies notice preservation requirements
+only and does NOT mean GPLv3 / LGPLv2.1 Corresponding Source verification is
+complete for those prebuilt binaries.
+
+Full texts of long licenses referenced below are provided verbatim in the
+licenses/ directory (and bundled alongside this file in the IPA):
+  - LICENSE.txt                                    (GNU GPL v3.0)
+  - licenses/LGPL-2.1.txt                          (GNU LGPL v2.1)
+  - licenses/Apache-2.0.txt                        (Apache License 2.0)
+  - licenses/Swift-Runtime-Library-Exception.txt   (Swift Runtime Library Exception)
+
+
+================================================================================
+PART I: THIRD-PARTY COMPONENTS INCLUDED IN THE iOS IPA
+================================================================================
+
+--------------------------------------------------------------------------------
+1. Moonlight Common (voidlink-c / moonlight-common-c)
+--------------------------------------------------------------------------------
+Repository: https://github.com/TrueZhuangJia/voidlink-c.git
+Upstream:   https://github.com/moonlight-stream/moonlight-common-c
+Commit:     efed38d070d0a271e56190b3525173b56ef3d102
+Status:     Verified (Git submodule, built from source by CI)
+License:    GPL-3.0-or-later (full text in LICENSE.txt)
+
+Copyright (c) Moonlight Game Streaming Project and contributors.
+Copyright (c) True砖家 (True Zhuanjia) and VoidLink contributors.
+
+--------------------------------------------------------------------------------
+2. ENet (Moonlight fork)
+--------------------------------------------------------------------------------
+Repository: https://github.com/cgutman/enet.git
+Upstream:   https://github.com/lsalzman/enet
+Commit:     115a10baa1d7f291ff5b870765610fd3b4a6e43c
+Status:     Verified (nested Git submodule, built from source by CI)
+License:    MIT
+
+Copyright (c) 2002-2020 Lee Salzman
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+3. nanors (including bundled deps/obl)
+--------------------------------------------------------------------------------
+Upstream:   https://github.com/sleepybishop/nanors
+Source:     Embedded in moonlight-common/moonlight-common-c/nanors (efed38d0)
+Status:     Verified (built from source by CI)
+License:    MIT
+
+MIT License
+
+Copyright (c) 2021 Joseph Calderon
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+4. SIMDe (SIMD Everywhere / simde-no-tests)
+--------------------------------------------------------------------------------
+Repository: https://github.com/simd-everywhere/simde-no-tests.git
+Upstream:   https://github.com/simd-everywhere/simde
+Commit:     595b743dcebc05756244a66dcd78e9d64c07b3b7
+Status:     Verified (nested Git submodule, header-only, built from source by CI)
+License:    MIT
+
+Copyright (c) 2017 Evan Nemerson <evan@nemerson.com>
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+5. X1Kit
+--------------------------------------------------------------------------------
+Repository: https://github.com/cgutman/X1Kit.git
+Upstream:   https://github.com/adrian-carpenter/X1Kit
+Commit:     6e842ae9d5a21916d7c9693c7385d1ac672bc4fa
+Status:     Verified (Git submodule, built from source by CI)
+License:    MIT
+
+MIT License
+
+Copyright (c) 2019 Adrian Carpenter
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+6. Dear ImGui (including modified Metal backend ImGui/imgui_impl_metal.{h,mm})
+--------------------------------------------------------------------------------
+Repository: https://github.com/ocornut/imgui.git
+Commit:     d99ab9f90355adb3197f81eef9060b44d1076ae0 (1.92.1 WIP)
+Status:     Verified (Git submodule + local Metal backend, built from source by CI)
+License:    MIT
+
+The MIT License (MIT)
+
+Copyright (c) 2014-2025 Omar Cornut
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+7. Moonlight Audio Haptics SDK (authored_haptics_engine.cpp)
+--------------------------------------------------------------------------------
+Repository: https://github.com/TrueZhuangJia/moonlight-audio-haptics.git
+Version:    0.7.0 (Commit: 21aae5018e36397d45b3dffff4005c952592ec0b)
+Status:     Verified (Git submodule, built from source by CI)
+License:    Apache-2.0 (full text in licenses/Apache-2.0.txt)
+
+Only src/core/authored_haptics_engine.cpp and include/moonlight_haptics/
+authored_haptics.h are compiled into the VoidLink iOS IPA. Other components
+present in the submodule tree (libfvad and AOSP HapticGenerator adaptation) are
+NOT compiled into the iOS IPA; see Part II.
+
+--------------------------------------------------------------------------------
+8. SVGKit (SVGKit & SVGKitSwift)
+--------------------------------------------------------------------------------
+Repository: https://github.com/SVGKit/SVGKit.git
+Version:    3.0.0 (Commit: 58152b9f7c85eab239160b36ffdfd364aa43d666)
+Status:     Verified (SwiftPM source dependency, built from source by CI)
+License:    MIT
+
+Copyright (c) 2010-2011 Matt Rajca, 2011-2025 various authors
+Parts Copyright (c) Tipbit Inc
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+9. CocoaLumberjack (transitive SwiftPM dependency of SVGKit)
+--------------------------------------------------------------------------------
+Repository: https://github.com/CocoaLumberjack/CocoaLumberjack.git
+Version:    3.9.0 (Commit: a9ed4b6f9bdedce7d77046f43adfb8ce1fd54114)
+Status:     Verified (SwiftPM source dependency, built from source by CI)
+License:    BSD-3-Clause
+
+BSD 3-Clause License
+
+Copyright (c) 2010-2026, Deusty, LLC.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of Deusty nor the names of its contributors may be used
+   to endorse or promote products derived from this software without specific
+   prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+--------------------------------------------------------------------------------
+10. SWRevealViewController
+--------------------------------------------------------------------------------
+Upstream:   https://github.com/John-Lluch/SWRevealViewController
+Version:    2.3.0 (vendored in VoidLink/ViewControllers/, modified by True砖家)
+Status:     Verified (vendored source, built from source by CI)
+License:    MIT
+
+Copyright (c) 2013 Joan Lluch <joan.lluch@sweetwilliamsl.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Early code inspired on a similar class by Philip Kluz (Philip.Kluz@zuui.org).
+
+--------------------------------------------------------------------------------
+11. Swift Collections (DequeModule & InternalCollectionsUtilities)
+--------------------------------------------------------------------------------
+Upstream:   https://github.com/apple/swift-collections
+Source:     Vendored in VoidLink/ThirdParty/SwiftCollections/ (commit 65577202)
+Status:     [UNVERIFIED upstream tag/commit]; complete source is in repository
+            and compiled from source by CI.
+License:    Apache-2.0 WITH Swift-exception
+            (full texts in licenses/Apache-2.0.txt and
+             licenses/Swift-Runtime-Library-Exception.txt)
+
+Copyright (c) 2021 - 2024 Apple Inc. and the Swift project authors.
+Licensed under Apache License v2.0 with Runtime Library Exception.
+
+--------------------------------------------------------------------------------
+12. FFmpeg (libavcodec, libavformat, libavutil)  [UNVERIFIED PREBUILT BINARY]
+--------------------------------------------------------------------------------
+Upstream:   https://git.ffmpeg.org/ffmpeg.git
+Version:    N-112686-g3f890fbfd9 (headers & binary strings)
+Status:     [UNVERIFIED] Prebuilt static libraries in libs/FFmpeg/lib/iOS/.
+            Embedded configure flags show LGPL-2.1-or-later without
+            --enable-gpl or --enable-nonfree, but exact moonlight-mobile-deps
+            patchset/script commit has not been independently rebuilt or
+            verified. See docs/DEPENDENCIES.md.
+License:    LGPL-2.1-or-later (full text in licenses/LGPL-2.1.txt)
+            Note: Statically linked into a GPL-3.0 application; under LGPL-2.1
+            Section 3 / GPL-3.0 Section 6, exact Corresponding Source is
+            required for public binary redistribution.
+
+Copyright (c) 2000-2023 Fabrice Bellard and the FFmpeg developers.
+
+--------------------------------------------------------------------------------
+13. SDL2 (Simple DirectMedia Layer 2)            [UNVERIFIED PREBUILT BINARY]
+--------------------------------------------------------------------------------
+Upstream:   https://github.com/libsdl-org/SDL
+Version:    Headers indicate 2.31.0 development snapshot (SDL_REVISION "")
+Status:     [UNVERIFIED] Prebuilt static library in libs/SDL2/lib/iOS/libSDL2.a.
+            Exact Git commit SHA, patches, and build flags are unrecorded.
+            Statically linked into a GPL-3.0 executable (GPL-3.0 Section 6
+            Corresponding Source obligation applies). See docs/DEPENDENCIES.md.
+License:    Zlib
+
+Simple DirectMedia Layer
+Copyright (C) 1997-2024 Sam Lantinga <slouken@libsdl.org>
+
+This software is provided 'as-is', without any express or implied
+warranty.  In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would be
+   appreciated but is not required.
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+3. This notice may not be removed or altered from any source distribution.
+
+--------------------------------------------------------------------------------
+14. libopus (Opus Interactive Audio Codec)       [UNVERIFIED PREBUILT BINARY]
+--------------------------------------------------------------------------------
+Upstream:   https://gitlab.xiph.org/xiph/opus (https://opus-codec.org/)
+Version:    Binary strings indicate opus-1.4 (note: BuildScripts/build-libopus.sh
+            is outdated and references 1.3.1)
+Status:     [UNVERIFIED] Prebuilt static library in libs/opus/lib/iOS/libopus.a.
+            Exact moonlight-mobile-deps commit, configure flags, and absence of
+            patches have not been independently rebuilt or verified.
+            Statically linked into a GPL-3.0 executable. See docs/DEPENDENCIES.md.
+License:    BSD-3-Clause
+
+Copyright (c) 2001-2023 Xiph.Org Foundation, Skype Limited, Octasic,
+Jean-Marc Valin, Timothy B. Terriberry, CSIRO, Gregory Maxwell, Mark Borgerding,
+Erik de Castro Lopo, and contributors.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+- Redistributions of source code must retain the above copyright
+  notice, this list of conditions and the following disclaimer.
+
+- Redistributions in binary form must reproduce the above copyright
+  notice, this list of conditions and the following disclaimer in the
+  documentation and/or other materials provided with the distribution.
+
+- Neither the name of Internet Society, IETF or IETF Trust, nor the
+  names of specific contributors, may be used to endorse or promote
+  products derived from this software without specific prior written
+  permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
+OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+--------------------------------------------------------------------------------
+15. OpenSSL / OpenSSL-Package                    [UNVERIFIED PREBUILT BINARY]
+--------------------------------------------------------------------------------
+Wrapper:    https://github.com/krzyzanowskim/OpenSSL-Package.git
+            Version 3.3.2000 (Commit: b9eb055fdf73e595cb4b9f665d13dc85975bf80a)
+Upstream:   https://github.com/openssl/openssl (reported OpenSSL 3.3.2)
+Status:     [UNVERIFIED] Distributed as a precompiled dynamic XCFramework
+            (Frameworks/OpenSSL.framework) downloaded by SwiftPM rather than
+            compiled from source by this repository's CI. See docs/DEPENDENCIES.md.
+License:    Apache-2.0 (full text in licenses/Apache-2.0.txt)
+
+Copyright 1998-2024 The OpenSSL Project Authors. All Rights Reserved.
+OpenSSL-Package Copyright (c) Marcin Krzyżanowski.
+
+
+================================================================================
+PART II: COMPONENTS IN REPOSITORY / SPM GRAPH NOT COMPILED INTO THE iOS IPA
+================================================================================
+
+The following third-party components exist in the source repository, submodules,
+or Package.resolved, but are NOT compiled into or distributed inside the iOS
+IPA built by .github/workflows/build.yml:
+
+1. apple/swift-log (1.8.0, bc386b95f2a16ccd0150a8235e7c69eab2b866ca)
+   - License: Apache-2.0 (licenses/Apache-2.0.txt)
+   - Reason: Resolved in Package.resolved as a manifest-level dependency of
+     CocoaLumberjack (for CocoaLumberjackSwiftLogBackend), which VoidLink and
+     SVGKit do not import or link.
+
+2. libfvad / WebRTC VAD (third_party/moonlight-audio-haptics/third_party/libfvad)
+   - Source: https://github.com/dpirch/libfvad (commit 532ab666)
+   - License: BSD-3-Clause + WebRTC PATENTS grant (see submodule files
+     third_party/libfvad/LICENSE and third_party/libfvad/PATENTS)
+   - Reason: Not compiled into the VoidLink Xcode target.
+
+3. Android Open Source Project HapticGenerator adaptation
+   (third_party/moonlight-audio-haptics/src/dsp/aosp_haptic_envelope.*)
+   - Copyright (C) 2020 The Android Open Source Project
+   - License: Apache-2.0 (licenses/Apache-2.0.txt)
+   - Reason: Not compiled into the VoidLink Xcode target.
+
+4. Roboto / Roboto Condensed Fonts (VoidLink/Font/Roboto/*.ttf)
+   - Source: https://github.com/googlefonts/roboto (Christian Robertson / Google)
+   - License: Apache-2.0 (licenses/Apache-2.0.txt)
+   - Reason: Not referenced in VoidLink.xcodeproj/project.pbxproj or Info.plist.
+
+5. GLFW (third_party/imgui/examples/libs/glfw)
+   - License: Zlib (see third_party/imgui/examples/libs/glfw/COPYING.txt)
+   - Reason: Example directory only; not compiled or linked.
+
+6. BuildScripts/build-libopus.sh
+   - Copyright 2012 Mike Tigas; based on work by Felix Schulze (Copyright 2010)
+   - License: Apache-2.0 (licenses/Apache-2.0.txt)
+   - Reason: Obsolete build script (Opus 1.3.1); not executed by CI or packaged.
+
+
+================================================================================
+PART III: REMOVED THIRD-PARTY COMPONENTS
+================================================================================
+
+1. EasyTier (previously Integrations/EasyTier/)
+   - Completely removed in commit c011f2db (2026-12-14).
+   - No EasyTier source code, static archives, frameworks, or resources are
+     present in the repository or packaged into the IPA (enforced by CI checks).

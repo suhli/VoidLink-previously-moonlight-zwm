@@ -107,7 +107,7 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
-      - name: Record source and submodule commits
+      - name: Record source, submodule, and SPM commits
         id: source
         shell: bash
         run: |
@@ -123,9 +123,33 @@ jobs:
             exit 1
           fi
 
+          package_resolved="VoidLink.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+          if [[ ! -f "$package_resolved" ]]; then
+            echo "::error::Missing SwiftPM lockfile: ${package_resolved}"
+            exit 1
+          fi
+
+          spm_pins="$(python3 - "$package_resolved" <<'PY'
+          import json, sys
+          with open(sys.argv[1], 'r', encoding='utf-8') as f:
+              data = json.load(f)
+          pins = data.get('pins', [])
+          if not pins:
+              sys.exit('No pins found in Package.resolved')
+          for pin in sorted(pins, key=lambda p: p.get('identity', '')):
+              state = pin.get('state', {})
+              ver = state.get('version') or state.get('branch') or 'unversioned'
+              rev = state.get('revision', 'unknown')
+              loc = pin.get('location', 'unknown')
+              print(f"{pin.get('identity', 'unknown')} @ {ver} ({rev}) — {loc}")
+          PY
+          )"
+
           echo "Checked out commit: ${commit_sha} (${GITHUB_REF_NAME})"
           echo "Submodules:"
           echo "$submodule_status"
+          echo "Resolved SwiftPM packages:"
+          echo "$spm_pins"
 
           {
             echo "commit_sha=${commit_sha}"
@@ -136,6 +160,12 @@ jobs:
             echo "submodule_status<<EOF_SUBMODULES"
             echo "$submodule_status"
             echo "EOF_SUBMODULES"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "spm_pins<<EOF_SPM_PINS"
+            echo "$spm_pins"
+            echo "EOF_SPM_PINS"
           } >> "$GITHUB_OUTPUT"
 
       - name: Verify tag and release do not already exist
@@ -300,6 +330,23 @@ jobs:
 
           ditto "$archive_app" "$staged_app"
 
+          # Bundle GPLv3 LICENSE and third-party license/copyright notices into the app bundle.
+          required_license_files=(
+            "LICENSE.txt"
+            "THIRD-PARTY-NOTICES.txt"
+            "licenses/LGPL-2.1.txt"
+            "licenses/Apache-2.0.txt"
+            "licenses/Swift-Runtime-Library-Exception.txt"
+          )
+          mkdir -p "${staged_app}/licenses"
+          for rel_license in "${required_license_files[@]}"; do
+            if [[ ! -s "$rel_license" ]]; then
+              echo "::error::Required license/notice file missing or empty: ${rel_license}"
+              exit 1
+            fi
+            cp "$rel_license" "${staged_app}/${rel_license}"
+          done
+
           info_plist="${staged_app}/Info.plist"
           if [[ ! -f "$info_plist" ]]; then
             echo "::error::Missing Info.plist in ${staged_app}"
@@ -395,6 +442,12 @@ jobs:
             echo "::error::Packaged IPA is missing Payload/VoidLink.app/Info.plist"
             exit 1
           fi
+          for rel_license in "${required_license_files[@]}"; do
+            if ! unzip -l "$ipa_path" | grep -q "Payload/VoidLink.app/${rel_license}"; then
+              echo "::error::Packaged IPA is missing Payload/VoidLink.app/${rel_license}"
+              exit 1
+            fi
+          done
           if unzip -l "$ipa_path" | grep -qE '(_CodeSignature|embedded\.mobileprovision|CodeResources)'; then
             echo "::error::Packaged IPA unexpectedly contains signature or provisioning profile entries."
             exit 1
@@ -440,6 +493,7 @@ jobs:
           SHA256_HASH: ${{ steps.package.outputs.sha256 }}
           BUILD_COMMIT_SHA: ${{ steps.source.outputs.commit_sha }}
           SUBMODULE_STATUS: ${{ steps.source.outputs.submodule_status }}
+          SPM_PINS: ${{ steps.source.outputs.spm_pins }}
           XCODE_SUMMARY: ${{ steps.xcode.outputs.xcode_summary }}
           IOS_SDK_VERSION: ${{ steps.xcode.outputs.ios_sdk_version }}
         run: |
@@ -458,32 +512,64 @@ jobs:
           notes_file="$PWD/build/release/release-notes.md"
           cat > "$notes_file" <<EOF
           > **Unofficial Fork Build / 非官方 Fork 构建**
-          > This release is built from an independently maintained fork of [The-Fried-Fish/VoidLink-previously-moonlight-zwm](https://github.com/The-Fried-Fish/VoidLink-previously-moonlight-zwm). It is **not** an official App Store or TestFlight release.
+          > This release is built from an independently maintained unofficial fork of [The-Fried-Fish/VoidLink-previously-moonlight-zwm](https://github.com/The-Fried-Fish/VoidLink-previously-moonlight-zwm) with no affiliation or endorsement from upstream authors. It is **not** an official App Store or TestFlight release.
 
           ## Build Information
 
           - **Version**: \`${VERSION}\` (\`CFBundleShortVersionString\`: \`${MARKETING_VERSION}\`, \`CFBundleVersion\`: \`${BUILD_VERSION}\`)
-          - **Source Commit**: \`${BUILD_COMMIT_SHA}\` (ref: \`${GITHUB_REF_NAME}\`)
+          - **Source Commit**: [\`${BUILD_COMMIT_SHA}\`](https://github.com/${GH_REPO}/tree/${BUILD_COMMIT_SHA}) (ref: \`${GITHUB_REF_NAME}\`)
+          - **Build Workflow / Instructions**: [\`.github/workflows/build.yml\`](https://github.com/${GH_REPO}/blob/${BUILD_COMMIT_SHA}/.github/workflows/build.yml)
           - **Toolchain**: \`${XCODE_SUMMARY}\` / iOS SDK \`${IOS_SDK_VERSION}\`
           - **Architecture**: \`arm64\` (\`iphoneos\`, \`Release\`)
           - **Artifact**: \`${IPA_NAME}\`
           - **SHA256**: \`${SHA256_HASH}\`
 
-          ### Submodule Commits
+          ## Corresponding Source & Build Instructions
+
+          > **Note**: GitHub's auto-generated *Source code (zip/tar.gz)* archives do **not** include Git submodules, SwiftPM source checkouts, or upstream source archives for inherited prebuilt binaries.
+
+          To obtain the exact repository source tree including all locked recursive submodules:
+
+          \`\`\`bash
+          git clone --recursive https://github.com/${GH_REPO}.git
+          cd VoidLink-previously-moonlight-zwm
+          git checkout ${BUILD_COMMIT_SHA}
+          git submodule update --init --recursive
+          \`\`\`
+
+          ### Locked Submodule Commits
 
           \`\`\`text
           ${SUBMODULE_STATUS}
           \`\`\`
 
+          ### Resolved SwiftPM Dependencies (\`Package.resolved\`)
+
+          \`\`\`text
+          ${SPM_PINS}
+          \`\`\`
+
+          ### Documentation & Third-Party Licenses (Pinned to This Commit)
+
+          - **Changelog**: [CHANGELOG.md](https://github.com/${GH_REPO}/blob/${BUILD_COMMIT_SHA}/CHANGELOG.md)
+          - **Dependency & Provenance Audit**: [docs/DEPENDENCIES.md](https://github.com/${GH_REPO}/blob/${BUILD_COMMIT_SHA}/docs/DEPENDENCIES.md)
+          - **Third-Party Notices**: [THIRD-PARTY-NOTICES.txt](https://github.com/${GH_REPO}/blob/${BUILD_COMMIT_SHA}/THIRD-PARTY-NOTICES.txt) (also bundled inside \`Payload/VoidLink.app/\`)
+          - **Full License Texts**: [LICENSE.txt](https://github.com/${GH_REPO}/blob/${BUILD_COMMIT_SHA}/LICENSE.txt) & [licenses/](https://github.com/${GH_REPO}/tree/${BUILD_COMMIT_SHA}/licenses) (also bundled inside \`Payload/VoidLink.app/\`)
+
+          ### Inherited Prebuilt Binary Provenance Caveat
+
+          - This build links inherited upstream prebuilt binaries (\`libs/FFmpeg\`, \`libs/SDL2\`, \`libs/opus\`) and SwiftPM prebuilt \`OpenSSL.xcframework\` (\`OpenSSL-Package 3.3.2000\`), which are currently **not** compiled from source by this CI workflow and remain marked \`Unverified\` in [docs/DEPENDENCIES.md](https://github.com/${GH_REPO}/blob/${BUILD_COMMIT_SHA}/docs/DEPENDENCIES.md).
+          - Upstream source references for those libraries (FFmpeg \`3f890fbfd9\`, SDL2, Opus \`1.4\`, OpenSSL \`3.3.2\`) and remaining GPLv3 / LGPLv2.1 Corresponding Source obligations are documented in [docs/DEPENDENCIES.md](https://github.com/${GH_REPO}/blob/${BUILD_COMMIT_SHA}/docs/DEPENDENCIES.md).
+
           ## Unsigned IPA Notice
 
-          - This IPA is **unsigned** and contains no code signature or provisioning profile.
+          - This IPA is **unsigned** and contains no code signature or provisioning profile (inherited upstream signatures from prebuilt embedded frameworks such as \`OpenSSL.framework\` are stripped during packaging).
           - To install on iOS / iPadOS, sign it yourself using your own Apple Developer certificate or sideloading tool (such as AltStore, SideStore, Sideloadly, or TrollStore where supported).
 
           ## License & Copyright
 
           - Licensed under the **GNU General Public License v3.0 (GPL-3.0)** (see [LICENSE.txt](https://github.com/${GH_REPO}/blob/${BUILD_COMMIT_SHA}/LICENSE.txt)).
-          - Original project copyright belongs to **Moonlight Game Streaming Project**, **True砖家 (True Zhuanjia) @ Bilibili**, and all upstream VoidLink / moonlight-iOS contributors.
+          - Original project copyright belongs to **Moonlight Game Streaming Project (moonlight-iOS)**, **True砖家 (True Zhuanjia) @ Bilibili**, and all upstream VoidLink / moonlight-iOS contributors.
           EOF
 
           release_args=(

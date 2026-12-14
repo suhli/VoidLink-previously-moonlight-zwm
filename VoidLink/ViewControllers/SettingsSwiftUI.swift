@@ -5,6 +5,9 @@
 //  Created by True砖家 on 2026/9/5.
 //  Copyright © 2026 True砖家 on Bilibili. All rights reserved.
 //
+//  Modified in unofficial fork (suhli/VoidLink-previously-moonlight-zwm) on 2026-12-14:
+//  add Show Interactive Guides Automatically setting toggle. Licensed under GPL-3.0 (see LICENSE.txt).
+//
 
 import Combine
 #if !os(tvOS)

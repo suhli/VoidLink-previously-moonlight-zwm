@@ -8,6 +8,9 @@
 //  Modified by True砖家 since 2024.6.26
 //  Copyright © 2024 True砖家 @ Bilibili. All rights reserved.
 //
+//  Modified in unofficial fork (suhli/VoidLink-previously-moonlight-zwm) on 2026-12-14:
+//  expose onboarding suppression handling for stream frame. Licensed under GPL-3.0 (see LICENSE.txt).
+//
 
 #import "Connection.h"
 #import "FloatBuffer.h"

@@ -5,6 +5,9 @@
 //  Created by Diego Waxemberg on 10/19/14.
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.
 //
+//  Modified in unofficial fork (suhli/VoidLink-previously-moonlight-zwm) on 2026-12-14:
+//  remove EasyTier critical activity lifecycle hooks. Licensed under GPL-3.0 (see LICENSE.txt).
+//
 
 #import "PairManager.h"
 #import "CryptoManager.h"

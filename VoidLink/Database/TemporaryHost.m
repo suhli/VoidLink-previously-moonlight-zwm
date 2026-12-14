@@ -8,6 +8,9 @@
 //  Modified by True砖家 since 2024.8.3
 //  Copyright © 2024 True砖家 @ Bilibili. All rights reserved.
 //
+//  Modified in unofficial fork (suhli/VoidLink-previously-moonlight-zwm) on 2026-12-14:
+//  remove EasyTier virtualIP and address filtering. Licensed under GPL-3.0 (see LICENSE.txt).
+//
 
 #import "TemporaryHost.h"
 #import "TemporaryApp.h"

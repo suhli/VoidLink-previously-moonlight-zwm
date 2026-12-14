@@ -5,6 +5,9 @@
 //  Created by Diego Waxemberg on 10/16/14.
 //  Copyright (c) 2014 Moonlight Stream. All rights reserved.
 //
+//  Modified in unofficial fork (suhli/VoidLink-previously-moonlight-zwm) on 2026-12-14:
+//  remove EasyTier HTTPS port mapping lookup. Licensed under GPL-3.0 (see LICENSE.txt).
+//
 
 #import "HttpManager.h"
 #import "VoidLink-Swift.h"

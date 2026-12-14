@@ -5,6 +5,9 @@
 //  Created by True砖家 on 2025.5.18
 //  Copyright © 2025 True砖家 @ Bilibili. All rights reserved.
 //
+//  Modified in unofficial fork (suhli/VoidLink-previously-moonlight-zwm) on 2026-12-14:
+//  respect global onboarding toggle and remove EasyTier transport status observer. Licensed under GPL-3.0 (see LICENSE.txt).
+//
 
 import UIKit
 

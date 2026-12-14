@@ -5,6 +5,9 @@
 //  Created by True砖家 on 2026.11.28
 //  Copyright © 2026 True砖家 @ Bilibili. All rights reserved.
 //
+//  Modified in unofficial fork (suhli/VoidLink-previously-moonlight-zwm) on 2026-12-14:
+//  add global automatic interactive guides preference and immediate End Guide termination. Licensed under GPL-3.0 (see LICENSE.txt).
+//
 
 
 import UIKit

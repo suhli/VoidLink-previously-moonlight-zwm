@@ -8,6 +8,9 @@
  // Modified by True砖家 since 2025.9
  // Copyright © 2025 True砖家 on Bilibili. All rights reserved.
 //
+//  Modified in unofficial fork (suhli/VoidLink-previously-moonlight-zwm) on 2026-12-14:
+//  remove EasyTier transport mapping, diagnostics, and lifecycle hooks. Licensed under GPL-3.0 (see LICENSE.txt).
+//
 
 #import "Connection.h"
 #import "Plot.h"

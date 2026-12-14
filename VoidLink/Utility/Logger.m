@@ -5,6 +5,9 @@
 //  Created by Diego Waxemberg on 2/10/15.
 //  Copyright (c) 2015 Moonlight Stream. All rights reserved.
 //
+//  Modified in unofficial fork (suhli/VoidLink-previously-moonlight-zwm) on 2026-12-14:
+//  remove EasyTier stability log hook and restore NSLogv. Licensed under GPL-3.0 (see LICENSE.txt).
+//
 
 #import "Logger.h"
 
