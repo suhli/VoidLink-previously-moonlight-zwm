@@ -2139,7 +2139,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     @objc func snapProposedCenter(_ proposedCenter: CGPoint, forWidget widget: OnScreenWidgetView) -> CGPoint {
         let canvas = effectiveEditorCanvasBounds
         layoutOSC.canvasBounds = canvas
-        let peers = layoutOSC.snapPeerRectsExcludingWidget(widget, excludingLayer: nil)
+        let peers = layoutOSC.snapPeerRects(excludingWidget: widget, excludingLayer: nil)
         return GridSnapRuntimeCoordinator.shared.snapDraggedWidget(
             proposedCenter: proposedCenter,
             widgetSize: widget.bounds.size,

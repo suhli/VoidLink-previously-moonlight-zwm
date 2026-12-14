@@ -42,7 +42,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void) touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event;
 - (void)updateGuidelinesForOnScreenWidget:(OnScreenWidgetView* )widget;
 - (NSArray<NSValue *> *)snapPeerRectsExcludingWidget:(nullable OnScreenWidgetView *)excludedWidget
-                                       excludingLayer:(nullable CALayer *)excludedLayer;
+                                       excludingLayer:(nullable CALayer *)excludedLayer
+    NS_SWIFT_NAME(snapPeerRects(excludingWidget:excludingLayer:));
 - (void)showGuidelinesAtCenter:(CGPoint)center
                 verticalGuideX:(CGFloat)verticalGuideX
               horizontalGuideY:(CGFloat)horizontalGuideY

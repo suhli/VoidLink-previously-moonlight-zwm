@@ -38685,6 +38685,461 @@
           }
         }
       }
+    },
+    "Active Radius" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Active Radius" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "活动半径" } }
+      }
+    },
+    "Allow Continuous Auto-Tap" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Allow Continuous Auto-Tap" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "允许持续连点" } }
+      }
+    },
+    "Allow Long-Press Lock" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Allow Long-Press Lock" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "允许长按锁定" } }
+      }
+    },
+    "Close" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Close" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "关闭" } }
+      }
+    },
+    "Configure" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Configure" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "配置" } }
+      }
+    },
+    "Continuous Tap Count" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Continuous Tap Count" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "连点次数" } }
+      }
+    },
+    "Custom Spacing" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Custom Spacing" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "自定义间距" } }
+      }
+    },
+    "Deadzone" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Deadzone" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "死区" } }
+      }
+    },
+    "Detail Configuration" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Detail Configuration" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "详细配置" } }
+      }
+    },
+    "Direction Consistency Threshold" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Direction Consistency Threshold" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "方向与距离一致性阈值" } }
+      }
+    },
+    "Double-Tap for L3 / R3" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Double-Tap for L3 / R3" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "双击触发 L3 / R3" } }
+      }
+    },
+    "Dynamic Follow" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Dynamic Follow" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "动态跟随原点" } }
+      }
+    },
+    "Enable Floating Joystick" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Enable Floating Joystick" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "启用自由摇杆模式" } }
+      }
+    },
+    "Enable Grid Snap" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Enable Grid Snap" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "启用网格吸附" } }
+      }
+    },
+    "Fixed Origin" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Fixed Origin" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "固定初始原点" } }
+      }
+    },
+    "Floating Joystick Mode" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Floating Joystick Mode" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "自由摇杆模式" } }
+      }
+    },
+    "Gesture Bindings" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Gesture Bindings" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "手势按键映射" } }
+      }
+    },
+    "Gesture Mapping" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Gesture Mapping" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "多指手势映射" } }
+      }
+    },
+    "Gestures" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Gestures" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "手势" } }
+      }
+    },
+    "Grid" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Grid" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "网格" } }
+      }
+    },
+    "Grid & Snapping" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Grid & Snapping" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "网格与吸附" } }
+      }
+    },
+    "Grid Spacing (pt)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Grid Spacing (pt)" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "网格间距 (pt)" } }
+      }
+    },
+    "Hold Trigger: %dms" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Hold Trigger: %dms" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "长按触发时间：%dms" } }
+      }
+    },
+    "Hold Until End" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Hold Until End" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "持续按住直到结束" } }
+      }
+    },
+    "Indicator Opacity" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Indicator Opacity" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "指示器透明度" } }
+      }
+    },
+    "Indicator Size" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Indicator Size" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "指示器大小" } }
+      }
+    },
+    "Invert X Axis" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Invert X Axis" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "反转 X 轴" } }
+      }
+    },
+    "Invert Y Axis" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Invert Y Axis" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "反转 Y 轴" } }
+      }
+    },
+    "Key Pulse Duration" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Key Pulse Duration" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "按键脉冲持续时间" } }
+      }
+    },
+    "Left / Right Split Ratio" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Left / Right Split Ratio" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "左右区域分界比例" } }
+      }
+    },
+    "Left Joystick" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Left Joystick" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "左摇杆" } }
+      }
+    },
+    "Left Stick" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Left Stick" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "左摇杆区" } }
+      }
+    },
+    "Left Zone Floating Joystick" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Left Zone Floating Joystick" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "左半区启用自由摇杆" } }
+      }
+    },
+    "Max Adjacent Finger Spacing" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Max Adjacent Finger Spacing" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "相邻手指最大水平间距" } }
+      }
+    },
+    "Max Initial Vertical Deviation" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Max Initial Vertical Deviation" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "初始位置最大垂直偏差" } }
+      }
+    },
+    "Max Multi-Finger Arrival Diff" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Max Multi-Finger Arrival Diff" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "多指按下最大时间差" } }
+      }
+    },
+    "Max Press Displacement" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Max Press Displacement" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "按下手势允许最大位移" } }
+      }
+    },
+    "Max Swipe Horizontal Drift" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Max Swipe Horizontal Drift" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "下滑过程最大水平偏移" } }
+      }
+    },
+    "Min Swipe-Down Distance" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Min Swipe-Down Distance" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "手势最小下滑距离" } }
+      }
+    },
+    "Note: Bound press gesture matches soft-keyboard tap finger count (%d). Mapped gesture takes priority when side-by-side." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Note: Bound press gesture matches soft-keyboard tap finger count (%d). Mapped gesture takes priority when side-by-side." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "提示：已绑定的按下手势与唤出软键盘的手指数量（%d 指）相同，并排触发时将优先执行映射手势。" } }
+      }
+    },
+    "Origin & Visuals" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Origin & Visuals" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "原点与视觉指示" } }
+      }
+    },
+    "Press Confirmation Time" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Press Confirmation Time" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "按下手势识别时间" } }
+      }
+    },
+    "Recognition Parameters" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Recognition Parameters" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "手势识别参数" } }
+      }
+    },
+    "Reset Defaults" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Reset Defaults" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "恢复默认" } }
+      }
+    },
+    "Right Joystick" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Right Joystick" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "右摇杆" } }
+      }
+    },
+    "Right Stick" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Right Stick" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "右摇杆区" } }
+      }
+    },
+    "Right Zone Floating Joystick" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Right Zone Floating Joystick" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "右半区启用自由摇杆" } }
+      }
+    },
+    "Sensitivity" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Sensitivity" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "灵敏度" } }
+      }
+    },
+    "Show Grid" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Show Grid" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "显示网格" } }
+      }
+    },
+    "Show Joystick Indicator" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Show Joystick Indicator" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "显示摇杆指示器" } }
+      }
+    },
+    "Smart Alignment Guides" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Smart Alignment Guides" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "智能对齐辅助线" } }
+      }
+    },
+    "Snap Component Center" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Snap Component Center" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "组件中心吸附" } }
+      }
+    },
+    "Snap Component Edges" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Snap Component Edges" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "组件边缘吸附" } }
+      }
+    },
+    "Snap Component Size" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Snap Component Size" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "组件尺寸吸附" } }
+      }
+    },
+    "Snap Distance Threshold" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Snap Distance Threshold" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "吸附距离阈值" } }
+      }
+    },
+    "Snap Haptic Feedback" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Snap Haptic Feedback" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "吸附触觉反馈" } }
+      }
+    },
+    "Stick" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Stick" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "摇杆" } }
+      }
+    },
+    "Tap Hold: %dms" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Tap Hold: %dms" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "连点按下时长：%dms" } }
+      }
+    },
+    "Tap Interval: %dms" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Tap Interval: %dms" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "连点间隔：%dms" } }
+      }
+    },
+    "Tap Once (Pulse)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Tap Once (Pulse)" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "触发一次（脉冲）" } }
+      }
+    },
+    "Three-Finger Side-by-Side Press" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Three-Finger Side-by-Side Press" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "三指并排同时按下" } }
+      }
+    },
+    "Three-Finger Side-by-Side Swipe Down" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Three-Finger Side-by-Side Swipe Down" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "三指并排向下滑动" } }
+      }
+    },
+    "Two-Finger Side-by-Side Press" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Two-Finger Side-by-Side Press" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "双指并排同时按下" } }
+      }
+    },
+    "Two-Finger Side-by-Side Swipe Down" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Two-Finger Side-by-Side Swipe Down" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "双指并排向下滑动" } }
+      }
+    },
+    "Unbound" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Unbound" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "未绑定" } }
+      }
     }
   },
   "version" : "1.1"

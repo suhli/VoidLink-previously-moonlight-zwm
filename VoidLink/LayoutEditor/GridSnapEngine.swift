@@ -760,6 +760,7 @@ public final class GridSnapRuntimeCoordinator: NSObject {
         lastHorizontalIsSmart = false
     }
 
+    @objc(snapDraggedWidgetWithProposedCenter:widgetSize:canvasBounds:peerRects:)
     public func snapDraggedWidget(
         proposedCenter: CGPoint,
         widgetSize: CGSize,
