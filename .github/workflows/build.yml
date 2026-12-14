@@ -1,30 +1,456 @@
-name: Build VoidLink IPA
+name: Build & Release Unsigned IPA
 
 on:
-  push:
-    branches: [ "feat/frame_pacing_metal" ]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 3.5.23 or 3.5.23.1, without leading "v")'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-release-unsigned-ipa-${{ inputs.version }}
+  cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build VoidLink IPA
-    runs-on: macos-latest
+  build-and-release:
+    name: Build & Release Unsigned IPA
+    runs-on: macos-26
+    timeout-minutes: 60
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v3
-
-      - name: Checkout submodules
-        run: "git submodule update --init --recursive"
-
-      - name: Build VoidLink
+      - name: Validate version and derive Info.plist values
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          xcodebuild -verbose -scheme VoidLink -sdk iphoneos -configuration Debug archive -archivePath $PWD/build/VoidLink.xcarchive CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED="NO" CODE_SIGN_ENTITLEMENTS="" CODE_SIGNING_ALLOWED="NO"
-          mkdir -p ./build/IPA && mkdir -p ./build/IPA/Payload
-          cp -r ./build/VoidLink.xcarchive/Products/Applications/VoidLink.app ./build/IPA/Payload/VoidLink.app
-          cd ./build/IPA && zip -r ../../build/VoidLink.ipa ./Payload/* && cd ../..
+          set -euo pipefail
 
-      - name: Upload VoidLink IPA to Artifacts
+          version="$INPUT_VERSION"
+          if [[ -z "$version" ]]; then
+            echo "::error::Input 'version' must not be empty."
+            exit 1
+          fi
+
+          # Allow 2-, 3-, or 4-part dot-separated numeric versions (e.g. 3.5, 3.5.23, 3.5.23.1).
+          # Disallow whitespace, leading zeros on multi-digit segments, 'v' prefix, or any special characters.
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,2}))?)?$ ]]; then
+            echo "::error::Invalid version '$version'. Expected numeric version like 3.5.23 or 3.5.23.1 (4th segment must be 0-999)."
+            exit 1
+          fi
+
+          IFS='.' read -r -a parts <<< "$version"
+          part_count="${#parts[@]}"
+          major="${parts[0]}"
+          minor="${parts[1]}"
+
+          # iOS Info.plist requires CFBundleShortVersionString (MARKETING_VERSION) and
+          # CFBundleVersion (CURRENT_PROJECT_VERSION) to have at most 3 numeric segments.
+          if [[ "$part_count" -eq 2 ]]; then
+            marketing_version="${major}.${minor}"
+            build_version="${major}.${minor}.0"
+          elif [[ "$part_count" -eq 3 ]]; then
+            patch="${parts[2]}"
+            marketing_version="${major}.${minor}.${patch}"
+            build_version="${major}.${minor}.$((10#${patch} * 1000))"
+          else
+            patch="${parts[2]}"
+            revision="${parts[3]}"
+            marketing_version="${major}.${minor}.${patch}"
+            build_version="${major}.${minor}.$((10#${patch} * 1000 + 10#${revision}))"
+          fi
+
+          if [[ "${#build_version}" -gt 18 ]] || [[ ! "$build_version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+            echo "::error::Derived CURRENT_PROJECT_VERSION '$build_version' violates iOS CFBundleVersion rules."
+            exit 1
+          fi
+
+          tag="v${version}"
+          ipa_name="VoidLink-${version}-unsigned.ipa"
+          sha256_name="${ipa_name}.sha256"
+
+          echo "Release version:          ${version}"
+          echo "Release tag:              ${tag}"
+          echo "MARKETING_VERSION:        ${marketing_version}"
+          echo "CURRENT_PROJECT_VERSION:  ${build_version}"
+          echo "IPA filename:             ${ipa_name}"
+
+          {
+            echo "version=${version}"
+            echo "tag=${tag}"
+            echo "marketing_version=${marketing_version}"
+            echo "build_version=${build_version}"
+            echo "ipa_name=${ipa_name}"
+            echo "sha256_name=${sha256_name}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository and locked submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Record source and submodule commits
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          commit_sha="$(git rev-parse HEAD)"
+          short_sha="$(git rev-parse --short=8 HEAD)"
+          submodule_status="$(git submodule status --recursive)"
+
+          if [[ -z "$submodule_status" ]] || echo "$submodule_status" | grep -qE '^[-+U]'; then
+            echo "::error::Submodules are missing, uninitialized, modified, or conflicted:"
+            echo "$submodule_status"
+            exit 1
+          fi
+
+          echo "Checked out commit: ${commit_sha} (${GITHUB_REF_NAME})"
+          echo "Submodules:"
+          echo "$submodule_status"
+
+          {
+            echo "commit_sha=${commit_sha}"
+            echo "short_sha=${short_sha}"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "submodule_status<<EOF_SUBMODULES"
+            echo "$submodule_status"
+            echo "EOF_SUBMODULES"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Verify tag and release do not already exist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+
+          if git ls-remote --exit-code --tags origin "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "::error::Tag '${RELEASE_TAG}' already exists on origin. Refusing to overwrite or move an existing tag."
+            exit 1
+          fi
+
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "::error::GitHub Release '${RELEASE_TAG}' already exists. Refusing to overwrite an existing release."
+            exit 1
+          fi
+
+          echo "Confirmed tag and release '${RELEASE_TAG}' do not exist."
+
+      - name: Select compatible Xcode 26.x
+        id: xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          selected_xcode=""
+          selected_version=""
+          selected_is_beta=1
+
+          shopt -s nullglob
+          for app in /Applications/Xcode*.app; do
+            plist="${app}/Contents/Info.plist"
+            [[ -f "$plist" ]] || continue
+            ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist" 2>/dev/null || true)"
+            [[ "$ver" =~ ^26(\.|$) ]] || continue
+
+            is_beta=0
+            app_lower="$(printf '%s' "$app" | tr '[:upper:]' '[:lower:]')"
+            if [[ "$app_lower" == *beta* ]] || [[ "$app_lower" == *rc* ]]; then
+              is_beta=1
+            fi
+
+            if [[ -z "$selected_xcode" ]]; then
+              selected_xcode="$app"
+              selected_version="$ver"
+              selected_is_beta="$is_beta"
+            elif [[ "$selected_is_beta" -eq 1 && "$is_beta" -eq 0 ]]; then
+              selected_xcode="$app"
+              selected_version="$ver"
+              selected_is_beta=0
+            elif [[ "$selected_is_beta" -eq "$is_beta" ]]; then
+              highest="$(printf '%s\n%s\n' "$selected_version" "$ver" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)"
+              if [[ "$highest" == "$ver" && "$ver" != "$selected_version" ]]; then
+                selected_xcode="$app"
+                selected_version="$ver"
+              fi
+            fi
+          done
+          shopt -u nullglob
+
+          if [[ -n "$selected_xcode" ]]; then
+            sudo xcode-select -s "${selected_xcode}/Contents/Developer"
+          fi
+
+          xcode_version_output="$(xcodebuild -version)"
+          echo "$xcode_version_output"
+          xcode_ver_line="$(echo "$xcode_version_output" | sed -n '1p')"
+          xcode_build_line="$(echo "$xcode_version_output" | sed -n '2p')"
+          ios_sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iOS SDK version: ${ios_sdk_version}"
+
+          xcode_major="$(echo "$xcode_ver_line" | sed -E 's/^Xcode ([0-9]+).*/\1/')"
+          if [[ -z "$xcode_major" || "$xcode_major" -lt 26 ]]; then
+            echo "::error::VoidLink requires Xcode 26+ (iOS 26 SDK), found '${xcode_ver_line}'."
+            ls -ld /Applications/Xcode*.app || true
+            exit 1
+          fi
+
+          {
+            echo "xcode_summary=${xcode_ver_line} (${xcode_build_line})"
+            echo "ios_sdk_version=${ios_sdk_version}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Verify shared scheme and resolve Swift packages
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          scheme_file="VoidLink.xcodeproj/xcshareddata/xcschemes/VoidLink.xcscheme"
+          if [[ ! -f "$scheme_file" ]]; then
+            echo "::error::Shared scheme missing: ${scheme_file}"
+            exit 1
+          fi
+
+          xcodebuild -list -project VoidLink.xcodeproj
+
+          xcodebuild -resolvePackageDependencies \
+            -project VoidLink.xcodeproj \
+            -scheme VoidLink \
+            -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
+            -onlyUsePackageVersionsFromResolvedFile
+
+      - name: Build Unsigned Release Archive (iOS arm64)
+        shell: bash
+        env:
+          MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
+          BUILD_VERSION: ${{ steps.version.outputs.build_version }}
+        run: |
+          set -euo pipefail
+
+          xcodebuild archive \
+            -project VoidLink.xcodeproj \
+            -scheme VoidLink \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/build/VoidLink.xcarchive" \
+            -derivedDataPath "$PWD/build/DerivedData" \
+            -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            MARKETING_VERSION="${MARKETING_VERSION}" \
+            CURRENT_PROJECT_VERSION="${BUILD_VERSION}" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="" \
+            EXPANDED_CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_ENTITLEMENTS="" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE="" \
+            PROVISIONING_PROFILE_SPECIFIER=""
+
+      - name: Package Unsigned IPA, verify bundle, and generate SHA256
+        id: package
+        shell: bash
+        env:
+          MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
+          BUILD_VERSION: ${{ steps.version.outputs.build_version }}
+          IPA_NAME: ${{ steps.version.outputs.ipa_name }}
+          SHA256_NAME: ${{ steps.version.outputs.sha256_name }}
+        run: |
+          set -euo pipefail
+
+          archive_app="$PWD/build/VoidLink.xcarchive/Products/Applications/VoidLink.app"
+          if [[ ! -d "$archive_app" ]]; then
+            echo "::error::Built app bundle not found at ${archive_app}"
+            exit 1
+          fi
+
+          staging_dir="$PWD/build/ipa-staging"
+          release_dir="$PWD/build/release"
+          staged_app="${staging_dir}/Payload/VoidLink.app"
+          rm -rf "$staging_dir" "$release_dir"
+          mkdir -p "${staging_dir}/Payload" "$release_dir"
+
+          ditto "$archive_app" "$staged_app"
+
+          info_plist="${staged_app}/Info.plist"
+          if [[ ! -f "$info_plist" ]]; then
+            echo "::error::Missing Info.plist in ${staged_app}"
+            exit 1
+          fi
+
+          actual_short_ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info_plist")"
+          actual_build_ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$info_plist")"
+          executable_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info_plist")"
+
+          echo "Verified Info.plist: CFBundleShortVersionString=${actual_short_ver}, CFBundleVersion=${actual_build_ver}, CFBundleExecutable=${executable_name}"
+
+          if [[ "$actual_short_ver" != "$MARKETING_VERSION" ]]; then
+            echo "::error::Unexpected CFBundleShortVersionString '${actual_short_ver}' (expected '${MARKETING_VERSION}')"
+            exit 1
+          fi
+          if [[ "$actual_build_ver" != "$BUILD_VERSION" ]]; then
+            echo "::error::Unexpected CFBundleVersion '${actual_build_ver}' (expected '${BUILD_VERSION}')"
+            exit 1
+          fi
+
+          main_binary="${staged_app}/${executable_name}"
+          if [[ ! -f "$main_binary" ]]; then
+            echo "::error::Missing app executable at ${main_binary}"
+            exit 1
+          fi
+          main_archs="$(lipo -archs "$main_binary")"
+          echo "Main binary archs: ${main_archs}"
+          if [[ "$main_archs" != "arm64" ]]; then
+            echo "::error::Expected arm64 device binary, found '${main_archs}'"
+            exit 1
+          fi
+
+          easytier_fw="${staged_app}/Frameworks/VoidLinkEasyTierPayload.framework"
+          easytier_bin="${easytier_fw}/VoidLinkEasyTierPayload"
+          if [[ ! -f "$easytier_bin" ]]; then
+            echo "::error::Missing embedded EasyTier framework binary at ${easytier_bin}"
+            exit 1
+          fi
+          easytier_archs="$(lipo -archs "$easytier_bin")"
+          echo "EasyTier framework archs: ${easytier_archs}"
+          if [[ "$easytier_archs" != "arm64" ]]; then
+            echo "::error::Expected arm64 EasyTier framework binary, found '${easytier_archs}'"
+            exit 1
+          fi
+
+          # Ensure no unexpected code signatures or provisioning profiles exist in the bundle.
+          unexpected_files="$(find "$staged_app" \( -name '_CodeSignature' -o -name 'embedded.mobileprovision' -o -name 'CodeResources' \))"
+          if [[ -n "$unexpected_files" ]]; then
+            echo "::error::Found unexpected signature or provisioning profile artifacts:"
+            echo "$unexpected_files"
+            exit 1
+          fi
+
+          if codesign -dv "$staged_app" >/dev/null 2>&1; then
+            echo "::error::VoidLink.app unexpectedly has a code signature."
+            codesign -dvv "$staged_app" || true
+            exit 1
+          fi
+          if codesign -dv "$easytier_fw" >/dev/null 2>&1; then
+            echo "::error::VoidLinkEasyTierPayload.framework unexpectedly has a code signature."
+            codesign -dvv "$easytier_fw" || true
+            exit 1
+          fi
+
+          ipa_path="${release_dir}/${IPA_NAME}"
+          (
+            cd "$staging_dir"
+            zip -qry "$ipa_path" Payload
+          )
+
+          # Sanity-check IPA archive contents.
+          if ! unzip -l "$ipa_path" | grep -q 'Payload/VoidLink.app/Info.plist'; then
+            echo "::error::Packaged IPA is missing Payload/VoidLink.app/Info.plist"
+            exit 1
+          fi
+          if unzip -l "$ipa_path" | grep -qE '(_CodeSignature|embedded\.mobileprovision|CodeResources)'; then
+            echo "::error::Packaged IPA unexpectedly contains signature or provisioning profile entries."
+            exit 1
+          fi
+
+          (
+            cd "$release_dir"
+            shasum -a 256 "$IPA_NAME" > "$SHA256_NAME"
+            shasum -a 256 -c "$SHA256_NAME"
+          )
+
+          sha256_hash="$(awk '{print $1}' "${release_dir}/${SHA256_NAME}")"
+          echo "SHA256: ${sha256_hash}"
+          echo "sha256=${sha256_hash}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Unsigned IPA artifact (short retention)
         uses: actions/upload-artifact@v4
         with:
-          name: VoidLink.ipa
-          path: build/VoidLink.ipa
+          name: VoidLink-${{ steps.version.outputs.version }}-unsigned-ipa
+          path: |
+            build/release/${{ steps.version.outputs.ipa_name }}
+            build/release/${{ steps.version.outputs.sha256_name }}
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
+          BUILD_VERSION: ${{ steps.version.outputs.build_version }}
+          IPA_NAME: ${{ steps.version.outputs.ipa_name }}
+          SHA256_NAME: ${{ steps.version.outputs.sha256_name }}
+          SHA256_HASH: ${{ steps.package.outputs.sha256 }}
+          BUILD_COMMIT_SHA: ${{ steps.source.outputs.commit_sha }}
+          SUBMODULE_STATUS: ${{ steps.source.outputs.submodule_status }}
+          XCODE_SUMMARY: ${{ steps.xcode.outputs.xcode_summary }}
+          IOS_SDK_VERSION: ${{ steps.xcode.outputs.ios_sdk_version }}
+        run: |
+          set -euo pipefail
+
+          # Re-check right before publishing to guard against concurrent runs.
+          if git ls-remote --exit-code --tags origin "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "::error::Tag '${RELEASE_TAG}' already exists on origin. Refusing to overwrite or move an existing tag."
+            exit 1
+          fi
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "::error::GitHub Release '${RELEASE_TAG}' already exists. Refusing to overwrite an existing release."
+            exit 1
+          fi
+
+          notes_file="$PWD/build/release/release-notes.md"
+          cat > "$notes_file" <<EOF
+          > **Unofficial Fork Build / 非官方 Fork 构建**
+          > This release is built from an independently maintained fork of [The-Fried-Fish/VoidLink-previously-moonlight-zwm](https://github.com/The-Fried-Fish/VoidLink-previously-moonlight-zwm). It is **not** an official App Store or TestFlight release.
+
+          ## Build Information
+
+          - **Version**: \`${VERSION}\` (\`CFBundleShortVersionString\`: \`${MARKETING_VERSION}\`, \`CFBundleVersion\`: \`${BUILD_VERSION}\`)
+          - **Source Commit**: \`${BUILD_COMMIT_SHA}\` (ref: \`${GITHUB_REF_NAME}\`)
+          - **Toolchain**: \`${XCODE_SUMMARY}\` / iOS SDK \`${IOS_SDK_VERSION}\`
+          - **Architecture**: \`arm64\` (\`iphoneos\`, \`Release\`)
+          - **Artifact**: \`${IPA_NAME}\`
+          - **SHA256**: \`${SHA256_HASH}\`
+
+          ### Submodule Commits
+
+          \`\`\`text
+          ${SUBMODULE_STATUS}
+          \`\`\`
+
+          ## Unsigned IPA Notice
+
+          - This IPA is **unsigned** and contains no code signature or provisioning profile.
+          - To install on iOS / iPadOS, sign it yourself using your own Apple Developer certificate or sideloading tool (such as AltStore, SideStore, Sideloadly, or TrollStore where supported).
+
+          ## License & Copyright
+
+          - Licensed under the **GNU General Public License v3.0 (GPL-3.0)** (see [LICENSE.txt](https://github.com/${GH_REPO}/blob/${BUILD_COMMIT_SHA}/LICENSE.txt)).
+          - Original project copyright belongs to **Moonlight Game Streaming Project**, **True砖家 (True Zhuanjia) @ Bilibili**, and all upstream VoidLink / moonlight-iOS contributors.
+          EOF
+
+          gh release create "${RELEASE_TAG}" \
+            "build/release/${IPA_NAME}" \
+            "build/release/${SHA256_NAME}" \
+            --target "${BUILD_COMMIT_SHA}" \
+            --title "VoidLink ${VERSION}" \
+            --notes-file "$notes_file"

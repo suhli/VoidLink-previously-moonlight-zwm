@@ -6,6 +6,7 @@
 - **相比上游的主要变更**：
   - **可选的交互式教程引导**：在 `设置 > 其他` 新增「自动显示教程引导」（`Show Interactive Guides Automatically`）全局开关（默认开启，使用独立于 App 与引导版本的 `UserDefaults` Key 持久化），关闭后禁用所有自动触发的交互式教程引导及相关副作用（如串流手柄覆盖层抑制），同时保留布局编辑器手动重启教程入口。
   - **支持随时立即结束引导**：为所有交互式引导模块（主机卡片、串流边缘手势与屏幕控件、放大镜、布局编辑器）提供始终可用的即时「终止向导」（`End Guide`）入口，无需等待倒计时或完成练习/额外步骤，结束时完整清理遮罩、手势拦截、计时器、`CADisplayLink`、Probe 及临时控件状态，仅记录当前版本引导已结束，不影响全局开关。
+  - **Unsigned IPA 自动构建与发布**：新增共享 Xcode Scheme（`VoidLink.xcscheme`）并调整 `.github/workflows/build.yml` 为手动触发工作流 **Build & Release Unsigned IPA**，输入版本号（如 `3.5.23` 或 `3.5.23.1`）即可在 `macos-26` + Xcode 26 上构建 iOS/iPadOS `arm64` Release 未签名 IPA，自动校验无签名/无描述文件后生成 SHA256 并发布至 GitHub Releases（需用户自行签名或侧载安装，不向 App Store / TestFlight 发布）。
 
 This repository is an independently maintained fork of [The-Fried-Fish/VoidLink-previously-moonlight-zwm](https://github.com/The-Fried-Fish/VoidLink-previously-moonlight-zwm) (based on the `Integration` branch).
 
@@ -13,6 +14,7 @@ This repository is an independently maintained fork of [The-Fried-Fish/VoidLink-
 - **Changes Relative to Upstream**:
   - **Optional Interactive Guides**: Added a version-independent global toggle **Show Interactive Guides Automatically** under `Settings > Others` (enabled by default, persisted in `UserDefaults`). Disabling it suppresses all automatic interactive guides and related side effects (such as gamepad overlay suppression), while preserving manual guide restart in the layout editor.
   - **Immediate Guide Termination**: Added an always-available **End Guide** action across all interactive onboarding modules (`HostCardOnboarding`, `StreamViewOnboarding`, `MagnifierOnboarding`, and `LayoutEditorOnboarding`) to exit immediately without waiting for countdowns or completing exercises/extra steps, with full cleanup of overlays, timers, display links, probes, and temporary states without disabling the global toggle.
+  - **Unsigned IPA Build & Release CI**: Added a shared Xcode scheme (`VoidLink.xcscheme`) and updated `.github/workflows/build.yml` to a manual `workflow_dispatch` workflow (**Build & Release Unsigned IPA**) on `macos-26` / Xcode 26. Providing a version (e.g. `3.5.23` or `3.5.23.1`) builds an unsigned iOS/iPadOS `arm64` Release IPA, verifies no unexpected signatures or provisioning profiles are present, generates a SHA256 checksum, and publishes both to GitHub Releases (self-signing/sideloading required; no App Store or TestFlight distribution).
 
 ---
 
