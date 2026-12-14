@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 3.5.23 or 3.5.23.1, without leading "v")'
+        description: 'Release version (e.g. 3.5.23, 3.5.23.1, or 3.5.23-cus.rc1, without leading "v")'
         required: true
         type: string
 
@@ -36,20 +36,31 @@ jobs:
             exit 1
           fi
 
-          # Allow 2-, 3-, or 4-part dot-separated numeric versions (e.g. 3.5, 3.5.23, 3.5.23.1).
-          # Disallow whitespace, leading zeros on multi-digit segments, 'v' prefix, or any special characters.
-          if [[ ! "$version" =~ ^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,2}))?)?$ ]]; then
-            echo "::error::Invalid version '$version'. Expected numeric version like 3.5.23 or 3.5.23.1 (4th segment must be 0-999)."
+          # Allow 2-, 3-, or 4-part dot-separated numeric core with an optional SemVer-style
+          # prerelease suffix (e.g. 3.5, 3.5.23, 3.5.23.1, 3.5.23-cus.rc1, 3.5.23.1-beta.2).
+          # Disallow whitespace, leading zeros on multi-digit numeric segments, 'v' prefix,
+          # consecutive/trailing dots, slashes, or any shell metacharacters.
+          version_regex='^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,2}))?)?(-[0-9A-Za-z][0-9A-Za-z-]*(\.[0-9A-Za-z][0-9A-Za-z-]*)*)?$'
+          if [[ "${#version}" -gt 64 ]] || [[ ! "$version" =~ $version_regex ]]; then
+            echo "::error::Invalid version '$version'. Expected version like 3.5.23, 3.5.23.1, or 3.5.23-cus.rc1 (4th numeric segment must be 0-999)."
             exit 1
           fi
 
-          IFS='.' read -r -a parts <<< "$version"
+          numeric_core="${version%%-*}"
+          prerelease=""
+          is_prerelease="false"
+          if [[ "$version" == *-* ]]; then
+            prerelease="${version#*-}"
+            is_prerelease="true"
+          fi
+
+          IFS='.' read -r -a parts <<< "$numeric_core"
           part_count="${#parts[@]}"
           major="${parts[0]}"
           minor="${parts[1]}"
 
           # iOS Info.plist requires CFBundleShortVersionString (MARKETING_VERSION) and
-          # CFBundleVersion (CURRENT_PROJECT_VERSION) to have at most 3 numeric segments.
+          # CFBundleVersion (CURRENT_PROJECT_VERSION) to contain at most 3 numeric segments.
           if [[ "$part_count" -eq 2 ]]; then
             marketing_version="${major}.${minor}"
             build_version="${major}.${minor}.0"
@@ -75,6 +86,7 @@ jobs:
 
           echo "Release version:          ${version}"
           echo "Release tag:              ${tag}"
+          echo "Pre-release:              ${is_prerelease}${prerelease:+ (${prerelease})}"
           echo "MARKETING_VERSION:        ${marketing_version}"
           echo "CURRENT_PROJECT_VERSION:  ${build_version}"
           echo "IPA filename:             ${ipa_name}"
@@ -82,6 +94,7 @@ jobs:
           {
             echo "version=${version}"
             echo "tag=${tag}"
+            echo "is_prerelease=${is_prerelease}"
             echo "marketing_version=${marketing_version}"
             echo "build_version=${build_version}"
             echo "ipa_name=${ipa_name}"
@@ -406,6 +419,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ steps.version.outputs.version }}
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          IS_PRERELEASE: ${{ steps.version.outputs.is_prerelease }}
           MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
           BUILD_VERSION: ${{ steps.version.outputs.build_version }}
           IPA_NAME: ${{ steps.version.outputs.ipa_name }}
@@ -459,9 +473,16 @@ jobs:
           - Original project copyright belongs to **Moonlight Game Streaming Project**, **True砖家 (True Zhuanjia) @ Bilibili**, and all upstream VoidLink / moonlight-iOS contributors.
           EOF
 
-          gh release create "${RELEASE_TAG}" \
-            "build/release/${IPA_NAME}" \
-            "build/release/${SHA256_NAME}" \
-            --target "${BUILD_COMMIT_SHA}" \
-            --title "VoidLink ${VERSION}" \
+          release_args=(
+            "${RELEASE_TAG}"
+            "build/release/${IPA_NAME}"
+            "build/release/${SHA256_NAME}"
+            --target "${BUILD_COMMIT_SHA}"
+            --title "VoidLink ${VERSION}"
             --notes-file "$notes_file"
+          )
+          if [[ "$IS_PRERELEASE" == "true" ]]; then
+            release_args+=(--prerelease)
+          fi
+
+          gh release create "${release_args[@]}"
