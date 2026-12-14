@@ -2,7 +2,13 @@
 
 ## 中文说明
 
-本仓库是由独立维护者从上游项目 [The-Fried-Fish/VoidLink-previously-moonlight-zwm](https://github.com/The-Fried-Fish/VoidLink-previously-moonlight-zwm)（基于上游 `Integration` 分支提交 `201ecd73`）Fork 而来的**非官方独立维护版本**。本 Fork 与上游 VoidLink 作者及 Moonlight 项目之间**不存在官方合作、授权或背书关系**。
+> **使用与安装声明**
+> 本仓库仅用于**个人定制开发与自用**，**不会**上架或分发至 App Store 或 TestFlight。
+> 如需日常安装和使用 VoidLink，请移步原仓库的官方渠道购买下载，以支持原作者的持续开发与维护：
+> - 上游仓库：[The-Fried-Fish/VoidLink-previously-moonlight-zwm](https://github.com/The-Fried-Fish/VoidLink-previously-moonlight-zwm)
+> - 官方 App Store 渠道：[VoidLink on App Store](https://apps.apple.com/cn/app/voidlink/id6747717070)
+
+本仓库是从上游项目 [The-Fried-Fish/VoidLink-previously-moonlight-zwm](https://github.com/The-Fried-Fish/VoidLink-previously-moonlight-zwm)（基于上游 `Integration` 分支提交 `201ecd73`）Fork 而来的**非官方个人维护版本**。本 Fork 与上游 VoidLink 作者及 Moonlight 项目之间**不存在官方合作、授权或背书关系**。
 
 - **许可证与版权归属**：
   - 本项目继续遵循 **GNU General Public License v3.0（GPL-3.0）** 发布，完整许可文本见 [LICENSE.txt](LICENSE.txt)。
@@ -10,25 +16,31 @@
 - **开发分支**：
   - 本 Fork 的自定义改动与维护工作在 **`dev`** 分支进行（不同于上游仓库的 `Integration` 分支）。
 - **发行物性质（重要）**：
-  - 本仓库 GitHub Releases 提供的产物为本 Fork 自行通过 GitHub Actions 构建的 **Unsigned IPA（未签名安装包）**，需用户自行签名或侧载安装，**并非**官方 App Store 或 TestFlight 版本。
-  - 如需官方签名版，请通过上游 VoidLink 的官方 App Store 渠道获取：[VoidLink on App Store](https://apps.apple.com/cn/app/voidlink/id6747717070)。
+  - 本仓库仅供个人定制开发与自签测试使用，**不会**向 App Store 或 TestFlight 分发。GitHub Releases 仅作为个人构建归档提供 **Unsigned IPA（未签名安装包）**，并非官方发行版本。
+  - 普通用户如需安装使用，请通过上游官方 App Store 渠道获取：[VoidLink on App Store](https://apps.apple.com/cn/app/voidlink/id6747717070)，以支持原作者。
 - **相比上游的主要变更**（完整提交记录见 [CHANGELOG.md](CHANGELOG.md)）：
   - **可选的交互式教程引导**：在 `设置 > 其他` 新增「自动显示教程引导」（`Show Interactive Guides Automatically`）全局开关（默认开启，使用独立于 App 与引导版本的 `UserDefaults` Key 持久化），关闭后禁用所有自动触发的交互式教程引导及相关副作用（如串流手柄覆盖层抑制），同时保留布局编辑器手动重启教程入口。
   - **支持随时立即结束引导**：为所有交互式引导模块（主机卡片、串流边缘手势与屏幕控件、放大镜、布局编辑器）提供始终可用的即时「终止向导」（`End Guide`）入口，无需等待倒计时或完成练习/额外步骤，结束时完整清理遮罩、手势拦截、计时器、`CADisplayLink`、Probe 及临时控件状态，仅记录当前版本引导已结束，不影响全局开关。
   - **移除内置 EasyTier 集成**：彻底移除 `Integrations/EasyTier/` 预编译 Rust 静态库、动态 Payload 打包脚本及全部业务/UI/相机权限/本地化集成，保留局域网发现、手动 IP/域名直连、USB 直连以及 Tailscale/Headscale/ZeroTier 等外部系统级虚拟网络支持。详见 [docs/UPSTREAM_SYNC.md](docs/UPSTREAM_SYNC.md)。
-  - **Unsigned IPA 自动构建与发布**：新增共享 Xcode Scheme（`VoidLink.xcscheme`）并调整 `.github/workflows/build.yml` 为手动触发工作流 **Build & Release Unsigned IPA**，支持标准版本号及 SemVer 预发布后缀（如 `3.5.23`、`3.5.23.1`、`3.5.23-cus.rc1`），在 `macos-26` + Xcode 26 上构建 iOS/iPadOS `arm64` Release 未签名 IPA，剥离嵌入 Framework 的历史签名、校验无签名/无描述文件/无 EasyTier 残留并打包许可证声明，生成 SHA256 后发布至 GitHub Releases（不向 App Store / TestFlight 发布）。
+  - **Unsigned IPA 自动构建与全源码依赖编译**：新增共享 Xcode Scheme（`VoidLink.xcscheme`）、原生依赖源码构建脚本 [BuildScripts/build-ios-deps.sh](BuildScripts/build-ios-deps.sh) 并调整 `.github/workflows/build.yml` 为手动触发工作流 **Build & Release Unsigned IPA**，支持版本号（如 `3.5.23`、`3.5.23.1`、`3.5.23-cus.rc1`）及 `discard_cache`（是否舍弃原生依赖构建缓存并重新从源码编译）参数，在 `macos-26` + Xcode 26 上从官方校验源码构建 FFmpeg 6.1.2、SDL2 2.32.10、Opus 1.4 与 OpenSSL 3.3.2，产出 iOS/iPadOS `arm64` Release 未签名 IPA，打包许可证声明并校验无签名/无描述文件/无 EasyTier 残留后发布至 GitHub Releases（不向 App Store / TestFlight 发布）。
 - **合规文档与第三方依赖溯源**：
   - 修改记录：[CHANGELOG.md](CHANGELOG.md)
-  - 第三方依赖与预编译二进制溯源审查：[docs/DEPENDENCIES.md](docs/DEPENDENCIES.md)
+  - 第三方依赖与构建溯源审查：[docs/DEPENDENCIES.md](docs/DEPENDENCIES.md)
   - 第三方许可证与版权声明汇总：[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)（含 [licenses/](licenses/) 完整许可文本）
   - 上游同步维护说明：[docs/UPSTREAM_SYNC.md](docs/UPSTREAM_SYNC.md)
-  - > **合规提示**：本仓库继承自上游的部分预编译二进制（`libs/FFmpeg`、`libs/SDL2`、`libs/opus` 及 SPM 预编译 `OpenSSL.xcframework`）尚未完成源码级独立重建与完整 Corresponding Source 校验，详见 [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md)。在完成这些二进制的源码重建或对应源码核实前，请勿将本仓库构建的二进制产物视为已完全满足 GPLv3 / LGPLv2.1 公开分发义务。
+  - > **说明**：CI 构建已从官方校验源码包完整编译 `FFmpeg`、`SDL2`、`Opus`、`OpenSSL` 四项原生依赖并移除预编译 SPM `OpenSSL-Package`，所有进入 IPA 的组件均有可追溯源码与构建脚本（详见 [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md)）。
 
 ---
 
 ## English Notice
 
-This repository is an **unofficial, independently maintained fork** of [The-Fried-Fish/VoidLink-previously-moonlight-zwm](https://github.com/The-Fried-Fish/VoidLink-previously-moonlight-zwm) (forked from upstream `Integration` at commit `201ecd73`). This fork is **not affiliated with, authorized by, or endorsed by** the upstream VoidLink authors or the Moonlight project.
+> **Usage & Installation Notice**
+> This repository is maintained strictly for **personal customized development and self-use**, and will **never** be distributed on the App Store or TestFlight.
+> If you would like to install and use VoidLink, please obtain it through the upstream project's official channel to support the original author's ongoing work:
+> - Upstream Repository: [The-Fried-Fish/VoidLink-previously-moonlight-zwm](https://github.com/The-Fried-Fish/VoidLink-previously-moonlight-zwm)
+> - Official App Store Channel: [VoidLink on App Store](https://apps.apple.com/app/voidlink/id6747717070)
+
+This repository is an **unofficial, personally maintained fork** of [The-Fried-Fish/VoidLink-previously-moonlight-zwm](https://github.com/The-Fried-Fish/VoidLink-previously-moonlight-zwm) (forked from upstream `Integration` at commit `201ecd73`). This fork is **not affiliated with, authorized by, or endorsed by** the upstream VoidLink authors or the Moonlight project.
 
 - **License & Copyright Attribution**:
   - This project remains licensed under the **GNU General Public License v3.0 (GPL-3.0)**; see [LICENSE.txt](LICENSE.txt).
@@ -36,19 +48,19 @@ This repository is an **unofficial, independently maintained fork** of [The-Frie
 - **Development Branch**:
   - Maintenance and custom changes in this fork live on the **`dev`** branch (unlike upstream's `Integration` branch).
 - **Distribution Notice (Important)**:
-  - GitHub Releases in this repository provide **self-built unsigned IPAs** generated via GitHub Actions (requiring self-signing or sideloading). They are **NOT** official App Store or TestFlight builds.
-  - For official signed releases, please use upstream VoidLink's official App Store channel: [VoidLink on App Store](https://apps.apple.com/app/voidlink/id6747717070).
+  - This fork is solely for personal customized development and self-signed testing and will **not** be published to the App Store or TestFlight. Any GitHub Releases here are unofficial **self-built unsigned IPAs** archived for personal use.
+  - To install VoidLink for everyday use and support the original author, please use the official upstream App Store channel: [VoidLink on App Store](https://apps.apple.com/app/voidlink/id6747717070).
 - **Changes Relative to Upstream** (full history in [CHANGELOG.md](CHANGELOG.md)):
   - **Optional Interactive Guides**: Added a version-independent global toggle **Show Interactive Guides Automatically** under `Settings > Others` (enabled by default, persisted in `UserDefaults`). Disabling it suppresses all automatic interactive guides and related side effects (such as gamepad overlay suppression), while preserving manual guide restart in the layout editor.
   - **Immediate Guide Termination**: Added an always-available **End Guide** action across all interactive onboarding modules (`HostCardOnboarding`, `StreamViewOnboarding`, `MagnifierOnboarding`, and `LayoutEditorOnboarding`) to exit immediately without waiting for countdowns or completing exercises/extra steps, with full cleanup of overlays, timers, display links, probes, and temporary states without disabling the global toggle.
   - **Built-in EasyTier Integration Removed**: Completely removed `Integrations/EasyTier/` (prebuilt Rust static archives, dynamic payload packaging scripts, Swift/ObjC integration, UI, camera permission, and EasyTier-only localization strings) to reduce binary footprint and licensing risk while keeping LAN discovery, direct IP/domain, USB wired streaming, and external system VPNs (Tailscale/Headscale/ZeroTier) intact. See [docs/UPSTREAM_SYNC.md](docs/UPSTREAM_SYNC.md).
-  - **Unsigned IPA Build & Release CI**: Added a shared Xcode scheme (`VoidLink.xcscheme`) and updated `.github/workflows/build.yml` to a manual `workflow_dispatch` workflow (**Build & Release Unsigned IPA**) on `macos-26` / Xcode 26. Providing a version (e.g. `3.5.23`, `3.5.23.1`, or `3.5.23-cus.rc1`) builds an unsigned iOS/iPadOS `arm64` Release IPA, strips inherited signatures from prebuilt embedded frameworks, verifies no signatures, provisioning profiles, or EasyTier artifacts are present, bundles license notices, generates a SHA256 checksum, and publishes to GitHub Releases (no App Store or TestFlight distribution).
+  - **Unsigned IPA & Source-Built Native Dependencies CI**: Added a shared Xcode scheme (`VoidLink.xcscheme`), a reproducible source build script ([BuildScripts/build-ios-deps.sh](BuildScripts/build-ios-deps.sh)), and updated `.github/workflows/build.yml` (**Build & Release Unsigned IPA**) on `macos-26` / Xcode 26. Providing a `version` (e.g. `3.5.23`, `3.5.23.1`, or `3.5.23-cus.rc1`) and optional `discard_cache` toggle builds FFmpeg 6.1.2, SDL2 2.32.10, Opus 1.4, and OpenSSL 3.3.2 from SHA256-verified official upstream source tarballs (cached with `actions/cache`), builds an unsigned iOS/iPadOS `arm64` Release IPA, bundles license notices, verifies no signatures, provisioning profiles, or EasyTier artifacts are present, generates a SHA256 checksum, and publishes to GitHub Releases (no App Store or TestFlight distribution).
 - **Compliance & Dependency Documentation**:
   - Change History: [CHANGELOG.md](CHANGELOG.md)
-  - Third-Party Dependency & Prebuilt Binary Provenance Audit: [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md)
+  - Third-Party Dependency & Provenance Audit: [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md)
   - Third-Party Licenses & Notices: [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) (and full texts in [licenses/](licenses/))
   - Upstream Sync Guide: [docs/UPSTREAM_SYNC.md](docs/UPSTREAM_SYNC.md)
-  - > **Compliance Notice**: Several prebuilt binaries inherited from upstream (`libs/FFmpeg`, `libs/SDL2`, `libs/opus`, and the prebuilt SPM `OpenSSL.xcframework`) have not yet been rebuilt from source or fully verified for GPLv3 / LGPLv2.1 Corresponding Source completeness. See [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) for details; public binary redistribution should remain paused until those gaps are resolved.
+  - > **Note**: CI builds `FFmpeg`, `SDL2`, `Opus`, and `OpenSSL` directly from SHA256-verified official upstream source archives (replacing the prebuilt SPM `OpenSSL-Package` binary target). See [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) for full provenance and local build instructions.
 
 ---
 

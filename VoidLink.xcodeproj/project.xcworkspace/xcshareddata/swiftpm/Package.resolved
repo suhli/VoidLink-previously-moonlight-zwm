@@ -1,5 +1,4 @@
 {
-  "originHash" : "e94ebe1474e0617ad20ae9e9174e1ffaae01078e61eb8849c2a3a3f2e5f710cb",
   "pins" : [
     {
       "identity" : "cocoalumberjack",
@@ -8,15 +7,6 @@
       "state" : {
         "revision" : "a9ed4b6f9bdedce7d77046f43adfb8ce1fd54114",
         "version" : "3.9.0"
-      }
-    },
-    {
-      "identity" : "openssl-package",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/krzyzanowskim/OpenSSL-Package.git",
-      "state" : {
-        "revision" : "b9eb055fdf73e595cb4b9f665d13dc85975bf80a",
-        "version" : "3.3.2000"
       }
     },
     {
@@ -38,5 +28,5 @@
       }
     }
   ],
-  "version" : 3
+  "version" : 2
 }

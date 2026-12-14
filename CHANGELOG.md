@@ -19,11 +19,13 @@ Dates below reflect the actual Git commit timestamps recorded in this repository
   - Reworked `.github/workflows/build.yml` to a manual `workflow_dispatch` workflow (**Build & Release Unsigned IPA**) targeting `macos-26` / Xcode 26 (`iphoneos`, `arm64`, `Release`, unsigned), validating version inputs, mapping 2/3/4-part versions to valid iOS `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` values, packaging `VoidLink-<version>-unsigned.ipa` + SHA256, and creating GitHub Releases tagged `v<version>` pinned to the exact built commit SHA without overwriting existing tags/releases.
 - **2026-12-14 (`c011f2db`) — Upstream Sync Maintenance Documentation**:
   - Added `docs/UPSTREAM_SYNC.md` documenting removed EasyTier modules, original integration entry points, high-conflict files for future `upstream/Integration` merges, and anti-regression verification commands.
-- **2026-12-14 (Compliance & Provenance Update)**:
-  - Added `CHANGELOG.md` tracking all fork changes since upstream commit `201ecd73`.
-  - Added `docs/DEPENDENCIES.md` auditing all direct, transitive, submodule, SPM, vendored, and prebuilt dependencies, including binary provenance tracing and GPLv3 / LGPLv2.1 compliance gap analysis.
-  - Added `THIRD-PARTY-NOTICES.txt` and `licenses/` containing complete license texts, copyright notices, and attribution statements.
+- **2026-12-14 (`25eb279b`) — Compliance & Provenance Documentation**:
+  - Added `CHANGELOG.md`, `docs/DEPENDENCIES.md`, `THIRD-PARTY-NOTICES.txt`, and verbatim `licenses/` (`LGPL-2.1.txt`, `Apache-2.0.txt`, `Swift-Runtime-Library-Exception.txt`).
   - Added GPLv3 Section 5(a) modification notices with dates to the 23 source files modified by this fork.
+- **2026-12-14 (Source-Built Native Dependencies & CI Cache Toggle)**:
+  - Added `BuildScripts/build-ios-deps.sh` to build `FFmpeg 6.1.2` (`LGPL-2.1-or-later`), `SDL2 2.32.10` (`Zlib`), `Opus 1.4` (`BSD-3-Clause`), and `OpenSSL 3.3.2` (`Apache-2.0`) for iOS `arm64` directly from SHA256-verified official upstream source tarballs.
+  - Replaced the prebuilt SwiftPM `OpenSSL-Package` binary target in `VoidLink.xcodeproj`, `moonlight-common.xcodeproj`, and `Package.resolved` with locally source-built static `libs/OpenSSL/lib/iOS/lib{ssl,crypto}.a`.
+  - Integrated `BuildScripts/build-ios-deps.sh` and `actions/cache` into `.github/workflows/build.yml`, adding a manual boolean `discard_cache` input to force clean source rebuilds on demand.
 
 ### Changed
 - **2026-12-14 (`85a52319`) — SemVer Prerelease Version Support in CI**:
@@ -55,3 +57,4 @@ Dates below reflect the actual Git commit timestamps recorded in this repository
 | `2026-12-14` | `c011f2db` | `chore: remove built-in EasyTier integration and dependencies` |
 | `2026-12-14` | `85a52319` | `ci: support SemVer prerelease suffixes in release version input` |
 | `2026-12-14` | `15eba854` | `ci: strip inherited signatures from prebuilt embedded frameworks before IPA packaging` |
+| `2026-12-14` | `25eb279b` | `docs(compliance): add dependency audit, third-party notices, changelog, and CI license bundling` |

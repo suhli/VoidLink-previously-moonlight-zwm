@@ -11,14 +11,14 @@ Original upstream project copyright belongs to:
   - Moonlight Game Streaming Project (moonlight-iOS / moonlight-common-c)
   - True砖家 (True Zhuanjia) @ Bilibili and VoidLink contributors
 
-IMPORTANT COMPLIANCE NOTICE REGARDING PREBUILT BINARIES:
-Several inherited upstream prebuilt binaries (FFmpeg in libs/FFmpeg, SDL2 in
-libs/SDL2, Opus in libs/opus, and OpenSSL.xcframework via OpenSSL-Package) are
-NOT yet built from source by this fork's CI and are explicitly marked
-[UNVERIFIED] below and in docs/DEPENDENCIES.md. Inclusion of their license texts
-and copyright notices in this file satisfies notice preservation requirements
-only and does NOT mean GPLv3 / LGPLv2.1 Corresponding Source verification is
-complete for those prebuilt binaries.
+SOURCE-BUILT NATIVE DEPENDENCIES IN CI:
+The CI workflow (.github/workflows/build.yml) builds FFmpeg 6.1.2, SDL2 2.32.10,
+Opus 1.4, and OpenSSL 3.3.2 for iOS arm64 directly from SHA256-verified official
+upstream source archives via BuildScripts/build-ios-deps.sh (cached by
+actions/cache, with a manual discard_cache option to force a clean rebuild),
+replacing the inherited prebuilt libraries in libs/ before Xcode archiving and
+removing the prebuilt SwiftPM OpenSSL-Package binary target. See
+docs/DEPENDENCIES.md for full provenance details.
 
 Full texts of long licenses referenced below are provided verbatim in the
 licenses/ directory (and bundled alongside this file in the IPA):
@@ -319,35 +319,31 @@ Copyright (c) 2021 - 2024 Apple Inc. and the Swift project authors.
 Licensed under Apache License v2.0 with Runtime Library Exception.
 
 --------------------------------------------------------------------------------
-12. FFmpeg (libavcodec, libavformat, libavutil)  [UNVERIFIED PREBUILT BINARY]
+12. FFmpeg (libavcodec, libavformat, libavutil)
 --------------------------------------------------------------------------------
 Upstream:   https://git.ffmpeg.org/ffmpeg.git
-Version:    N-112686-g3f890fbfd9 (headers & binary strings)
-Status:     [UNVERIFIED] Prebuilt static libraries in libs/FFmpeg/lib/iOS/.
-            Embedded configure flags show LGPL-2.1-or-later without
-            --enable-gpl or --enable-nonfree, but exact moonlight-mobile-deps
-            patchset/script commit has not been independently rebuilt or
-            verified. See docs/DEPENDENCIES.md.
+Release:    https://ffmpeg.org/releases/ffmpeg-6.1.2.tar.xz
+            (SHA256: 3b624649725ecdc565c903ca6643d41f33bd49239922e45c9b1442c63dca4e38)
+Status:     Verified in CI (built from official source tarball via
+            BuildScripts/build-ios-deps.sh with --disable-all --enable-avcodec
+            --enable-avformat --enable-muxer=flv --enable-decoder=av1; verified
+            LGPL-2.1-or-later without --enable-gpl or --enable-nonfree)
 License:    LGPL-2.1-or-later (full text in licenses/LGPL-2.1.txt)
-            Note: Statically linked into a GPL-3.0 application; under LGPL-2.1
-            Section 3 / GPL-3.0 Section 6, exact Corresponding Source is
-            required for public binary redistribution.
 
-Copyright (c) 2000-2023 Fabrice Bellard and the FFmpeg developers.
+Copyright (c) 2000-2024 Fabrice Bellard and the FFmpeg developers.
 
 --------------------------------------------------------------------------------
-13. SDL2 (Simple DirectMedia Layer 2)            [UNVERIFIED PREBUILT BINARY]
+13. SDL2 (Simple DirectMedia Layer 2)
 --------------------------------------------------------------------------------
 Upstream:   https://github.com/libsdl-org/SDL
-Version:    Headers indicate 2.31.0 development snapshot (SDL_REVISION "")
-Status:     [UNVERIFIED] Prebuilt static library in libs/SDL2/lib/iOS/libSDL2.a.
-            Exact Git commit SHA, patches, and build flags are unrecorded.
-            Statically linked into a GPL-3.0 executable (GPL-3.0 Section 6
-            Corresponding Source obligation applies). See docs/DEPENDENCIES.md.
+Release:    https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz
+            (SHA256: 5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165)
+Status:     Verified in CI (built from official source tarball via
+            BuildScripts/build-ios-deps.sh)
 License:    Zlib
 
 Simple DirectMedia Layer
-Copyright (C) 1997-2024 Sam Lantinga <slouken@libsdl.org>
+Copyright (C) 1997-2025 Sam Lantinga <slouken@libsdl.org>
 
 This software is provided 'as-is', without any express or implied
 warranty.  In no event will the authors be held liable for any damages
@@ -366,15 +362,13 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 
 --------------------------------------------------------------------------------
-14. libopus (Opus Interactive Audio Codec)       [UNVERIFIED PREBUILT BINARY]
+14. libopus (Opus Interactive Audio Codec)
 --------------------------------------------------------------------------------
 Upstream:   https://gitlab.xiph.org/xiph/opus (https://opus-codec.org/)
-Version:    Binary strings indicate opus-1.4 (note: BuildScripts/build-libopus.sh
-            is outdated and references 1.3.1)
-Status:     [UNVERIFIED] Prebuilt static library in libs/opus/lib/iOS/libopus.a.
-            Exact moonlight-mobile-deps commit, configure flags, and absence of
-            patches have not been independently rebuilt or verified.
-            Statically linked into a GPL-3.0 executable. See docs/DEPENDENCIES.md.
+Release:    https://downloads.xiph.org/releases/opus/opus-1.4.tar.gz
+            (SHA256: c9b32b4253be5ae63d1ff16eea06b94b5f0f2951b7a02aceef58e3a3ce49c51f)
+Status:     Verified in CI (built from official source tarball via
+            BuildScripts/build-ios-deps.sh)
 License:    BSD-3-Clause
 
 Copyright (c) 2001-2023 Xiph.Org Foundation, Skype Limited, Octasic,
@@ -410,18 +404,17 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 --------------------------------------------------------------------------------
-15. OpenSSL / OpenSSL-Package                    [UNVERIFIED PREBUILT BINARY]
+15. OpenSSL
 --------------------------------------------------------------------------------
-Wrapper:    https://github.com/krzyzanowskim/OpenSSL-Package.git
-            Version 3.3.2000 (Commit: b9eb055fdf73e595cb4b9f665d13dc85975bf80a)
-Upstream:   https://github.com/openssl/openssl (reported OpenSSL 3.3.2)
-Status:     [UNVERIFIED] Distributed as a precompiled dynamic XCFramework
-            (Frameworks/OpenSSL.framework) downloaded by SwiftPM rather than
-            compiled from source by this repository's CI. See docs/DEPENDENCIES.md.
+Upstream:   https://github.com/openssl/openssl
+Release:    https://github.com/openssl/openssl/releases/download/openssl-3.3.2/openssl-3.3.2.tar.gz
+            (SHA256: 2e8a40b01979afe8be0bbfb3de5dc1c6709fedb46d6c89c10da114ab5fc3d281)
+Status:     Verified in CI (built as static libssl.a + libcrypto.a from
+            official source tarball via BuildScripts/build-ios-deps.sh;
+            third-party prebuilt SwiftPM OpenSSL-Package removed)
 License:    Apache-2.0 (full text in licenses/Apache-2.0.txt)
 
 Copyright 1998-2024 The OpenSSL Project Authors. All Rights Reserved.
-OpenSSL-Package Copyright (c) Marcin Krzyżanowski.
 
 
 ================================================================================

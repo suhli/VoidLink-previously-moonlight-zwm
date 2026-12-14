@@ -237,7 +237,6 @@
 		A703000000000000000005 /* libavutil.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 98882A092AF60F9000C5A11C /* libavutil.a */; };
 		A703000000000000000008 /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FB290CF319B2C406004C83CF /* CoreGraphics.framework */; };
 		A703000000000000000009 /* CoreData.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FB290CF719B2C406004C83CF /* CoreData.framework */; };
-		A70300000000000000000A /* OpenSSL in Frameworks */ = {isa = PBXBuildFile; productRef = F74BEF9B2C1A705600224667 /* OpenSSL */; };
 		A70300000000000000000B /* libavformat.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 98882A0B2AF60F9000C5A11C /* libavformat.a */; };
 		A70300000000000000000C /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FB290CF519B2C406004C83CF /* UIKit.framework */; };
 		A70300000000000000000D /* StoreKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 18780CC62F10D66000B90483 /* StoreKit.framework */; };
@@ -276,7 +275,6 @@
 		F5C11000000000000000000B /* FoundationClipboardProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5C110000000000000000001 /* FoundationClipboardProtocol.swift */; };
 		F5C11000000000000000000C /* FoundationClipboardHTTP.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5C110000000000000000002 /* FoundationClipboardHTTP.swift */; };
 		F5C11000000000000000000D /* ClipboardHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5C110000000000000000003 /* ClipboardHelper.swift */; };
-		F74BEF9C2C1A705600224667 /* OpenSSL in Frameworks */ = {isa = PBXBuildFile; productRef = F74BEF9B2C1A705600224667 /* OpenSSL */; };
 		FB1A674D2131E65900507771 /* KeyboardSupport.m in Sources */ = {isa = PBXBuildFile; fileRef = FB1A674C2131E65900507771 /* KeyboardSupport.m */; };
 		FB1D599A1BBCCD7E00F482CA /* AppCollectionView.m in Sources */ = {isa = PBXBuildFile; fileRef = FB1D59991BBCCD7E00F482CA /* AppCollectionView.m */; };
 		FB290CF219B2C406004C83CF /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FB290CF119B2C406004C83CF /* Foundation.framework */; };
@@ -695,7 +693,6 @@
 				A703000000000000000005 /* libavutil.a in Frameworks */,
 				A703000000000000000008 /* CoreGraphics.framework in Frameworks */,
 				A703000000000000000009 /* CoreData.framework in Frameworks */,
-				A70300000000000000000A /* OpenSSL in Frameworks */,
 				A70300000000000000000B /* libavformat.a in Frameworks */,
 				A70300000000000000000C /* UIKit.framework in Frameworks */,
 				A70300000000000000000D /* StoreKit.framework in Frameworks */,
@@ -720,7 +717,6 @@
 				FB290CF419B2C406004C83CF /* CoreGraphics.framework in Frameworks */,
 				FB290CF819B2C406004C83CF /* CoreData.framework in Frameworks */,
 				98181BED2791281100E43572 /* CoreMotion.framework in Frameworks */,
-				F74BEF9C2C1A705600224667 /* OpenSSL in Frameworks */,
 				98882A072AF60F7200C5A11C /* libavformat.a in Frameworks */,
 				FB290CF619B2C406004C83CF /* UIKit.framework in Frameworks */,
 				18780CC72F10D66000B90483 /* StoreKit.framework in Frameworks */,
@@ -1301,7 +1297,6 @@
 			packageProductDependencies = (
 				18A0EE262EFB9B5A00BA853A /* SVGKitSwift */,
 				18A0EE242EFB9B5A00BA853A /* SVGKit */,
-				F74BEF9B2C1A705600224667 /* OpenSSL */,
 			);
 			productName = "VoidLink TV";
 			productReference = A7000000000000000002 /* VoidLink TV.app */;
@@ -1376,7 +1371,6 @@
 			);
 			mainGroup = FB290CE519B2C406004C83CF;
 			packageReferences = (
-				F74BEF9A2C1A705600224667 /* XCRemoteSwiftPackageReference "OpenSSL-Package" */,
 				18A0EE232EFB9B5A00BA853A /* XCRemoteSwiftPackageReference "SVGKit" */,
 			);
 			productRefGroup = FB290CEF19B2C406004C83CF /* Products */;
@@ -1930,6 +1924,7 @@
 					"$(PROJECT_DIR)/libs/FFmpeg/include",
 					"$(PROJECT_DIR)/libs/SDL2/include",
 					"$(PROJECT_DIR)/libs/opus/include/opus",
+					"$(PROJECT_DIR)/libs/OpenSSL/include",
 					"$(PROJECT_DIR)/VoidLink/Input/CustomOSC",
 					"$(PROJECT_DIR)/VoidLink/ViewControllers/CustomOSCViewControl",
 					"$(PROJECT_DIR)/VoidLink/ViewControllers/CustomOSCViewControl/Cells",
@@ -1959,8 +1954,16 @@
 					"$(PROJECT_DIR)/libs/FFmpeg/lib/tvOS-Sim",
 				);
 				MARKETING_VERSION = 0.0.1;
-				"OTHER_LDFLAGS[sdk=appletvos*]" = "$(PROJECT_DIR)/libs/opus/lib/tvOS/libopus.a";
-				"OTHER_LDFLAGS[sdk=appletvsimulator*]" = "$(PROJECT_DIR)/libs/opus/lib/tvOS-Sim/libopus.a";
+				"OTHER_LDFLAGS[sdk=appletvos*]" = (
+					"$(PROJECT_DIR)/libs/opus/lib/tvOS/libopus.a",
+					"$(PROJECT_DIR)/libs/OpenSSL/lib/tvOS/libssl.a",
+					"$(PROJECT_DIR)/libs/OpenSSL/lib/tvOS/libcrypto.a",
+				);
+				"OTHER_LDFLAGS[sdk=appletvsimulator*]" = (
+					"$(PROJECT_DIR)/libs/opus/lib/tvOS-Sim/libopus.a",
+					"$(PROJECT_DIR)/libs/OpenSSL/lib/tvOS-Sim/libssl.a",
+					"$(PROJECT_DIR)/libs/OpenSSL/lib/tvOS-Sim/libcrypto.a",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(VOIDLINK_TV_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE = "";
@@ -2004,6 +2007,7 @@
 					"$(PROJECT_DIR)/libs/FFmpeg/include",
 					"$(PROJECT_DIR)/libs/SDL2/include",
 					"$(PROJECT_DIR)/libs/opus/include/opus",
+					"$(PROJECT_DIR)/libs/OpenSSL/include",
 					"$(PROJECT_DIR)/VoidLink/Input/CustomOSC",
 					"$(PROJECT_DIR)/VoidLink/ViewControllers/CustomOSCViewControl",
 					"$(PROJECT_DIR)/VoidLink/ViewControllers/CustomOSCViewControl/Cells",
@@ -2033,8 +2037,16 @@
 					"$(PROJECT_DIR)/libs/FFmpeg/lib/tvOS-Sim",
 				);
 				MARKETING_VERSION = 0.0.1;
-				"OTHER_LDFLAGS[sdk=appletvos*]" = "$(PROJECT_DIR)/libs/opus/lib/tvOS/libopus.a";
-				"OTHER_LDFLAGS[sdk=appletvsimulator*]" = "$(PROJECT_DIR)/libs/opus/lib/tvOS-Sim/libopus.a";
+				"OTHER_LDFLAGS[sdk=appletvos*]" = (
+					"$(PROJECT_DIR)/libs/opus/lib/tvOS/libopus.a",
+					"$(PROJECT_DIR)/libs/OpenSSL/lib/tvOS/libssl.a",
+					"$(PROJECT_DIR)/libs/OpenSSL/lib/tvOS/libcrypto.a",
+				);
+				"OTHER_LDFLAGS[sdk=appletvsimulator*]" = (
+					"$(PROJECT_DIR)/libs/opus/lib/tvOS-Sim/libopus.a",
+					"$(PROJECT_DIR)/libs/OpenSSL/lib/tvOS-Sim/libssl.a",
+					"$(PROJECT_DIR)/libs/OpenSSL/lib/tvOS-Sim/libcrypto.a",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(VOIDLINK_TV_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE = "";
@@ -2244,6 +2256,7 @@
 					"$(PROJECT_DIR)/libs/FFmpeg/include",
 					"$(PROJECT_DIR)/libs/SDL2/include",
 					"$(PROJECT_DIR)/libs/opus/include/opus",
+					"$(PROJECT_DIR)/libs/OpenSSL/include",
 					"$(PROJECT_DIR)/Limelight/Input/CustomOSC",
 					"$(PROJECT_DIR)/Limelight/ViewControllers/CustomOSCViewControl",
 					"$(PROJECT_DIR)/Limelight/ViewControllers/CustomOSCViewControl/Cells",
@@ -2279,8 +2292,16 @@
 					"$(PROJECT_DIR)/libs/FFmpeg/lib/iOS-Sim",
 				);
 				MARKETING_VERSION = 0.0.1;
-				"OTHER_LDFLAGS[sdk=iphoneos*]" = "$(PROJECT_DIR)/libs/opus/lib/iOS/libopus.a";
-				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = "$(PROJECT_DIR)/libs/opus/lib/iOS-Sim/libopus.a";
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
+					"$(PROJECT_DIR)/libs/opus/lib/iOS/libopus.a",
+					"$(PROJECT_DIR)/libs/OpenSSL/lib/iOS/libssl.a",
+					"$(PROJECT_DIR)/libs/OpenSSL/lib/iOS/libcrypto.a",
+				);
+				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = (
+					"$(PROJECT_DIR)/libs/opus/lib/iOS-Sim/libopus.a",
+					"$(PROJECT_DIR)/libs/OpenSSL/lib/iOS-Sim/libssl.a",
+					"$(PROJECT_DIR)/libs/OpenSSL/lib/iOS-Sim/libcrypto.a",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.voidlink.tf.debug10.iOS;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE = "";
@@ -2317,6 +2338,7 @@
 					"$(PROJECT_DIR)/libs/FFmpeg/include",
 					"$(PROJECT_DIR)/libs/SDL2/include",
 					"$(PROJECT_DIR)/libs/opus/include/opus",
+					"$(PROJECT_DIR)/libs/OpenSSL/include",
 					"$(PROJECT_DIR)/Limelight/Input/CustomOSC",
 					"$(PROJECT_DIR)/Limelight/ViewControllers/CustomOSCViewControl",
 					"$(PROJECT_DIR)/Limelight/ViewControllers/CustomOSCViewControl/Cells",
@@ -2352,8 +2374,16 @@
 					"$(PROJECT_DIR)/libs/FFmpeg/lib/iOS-Sim",
 				);
 				MARKETING_VERSION = 0.0.1;
-				"OTHER_LDFLAGS[sdk=iphoneos*]" = "$(PROJECT_DIR)/libs/opus/lib/iOS/libopus.a";
-				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = "$(PROJECT_DIR)/libs/opus/lib/iOS-Sim/libopus.a";
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = (
+					"$(PROJECT_DIR)/libs/opus/lib/iOS/libopus.a",
+					"$(PROJECT_DIR)/libs/OpenSSL/lib/iOS/libssl.a",
+					"$(PROJECT_DIR)/libs/OpenSSL/lib/iOS/libcrypto.a",
+				);
+				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = (
+					"$(PROJECT_DIR)/libs/opus/lib/iOS-Sim/libopus.a",
+					"$(PROJECT_DIR)/libs/OpenSSL/lib/iOS-Sim/libssl.a",
+					"$(PROJECT_DIR)/libs/OpenSSL/lib/iOS-Sim/libcrypto.a",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.voidlink.tf.iOS;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE = "";
@@ -2427,14 +2457,6 @@
 				minimumVersion = 3.0.0;
 			};
 		};
-		F74BEF9A2C1A705600224667 /* XCRemoteSwiftPackageReference "OpenSSL-Package" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/krzyzanowskim/OpenSSL-Package.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 3.1.5004;
-			};
-		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -2447,11 +2469,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 18A0EE232EFB9B5A00BA853A /* XCRemoteSwiftPackageReference "SVGKit" */;
 			productName = SVGKitSwift;
-		};
-		F74BEF9B2C1A705600224667 /* OpenSSL */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = F74BEF9A2C1A705600224667 /* XCRemoteSwiftPackageReference "OpenSSL-Package" */;
-			productName = OpenSSL;
 		};
 /* End XCSwiftPackageProductDependency section */
 

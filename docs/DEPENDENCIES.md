@@ -2,13 +2,15 @@
 
 本文档基于当前仓库 `dev` 分支的 Xcode 工程配置（`VoidLink.xcodeproj/project.pbxproj`、`moonlight-common/moonlight-common.xcodeproj/project.pbxproj`）、`Package.resolved`、`.gitmodules`、头文件、构建脚本、Git 历史以及预编译静态库中的实际元数据，审查所有直接依赖、传递依赖、内嵌源码与预编译二进制。
 
-> **合规风险与发布建议（重要）**
+> **构建溯源状态更新（重要）**
 >
-> 本项目整体遵循 **GNU GPLv3**（见仓库根目录 `LICENSE.txt`）。根据 GPLv3 第 6 条，公开发布可执行二进制产物（如 `VoidLink-<version>-unsigned.ipa`）时，必须同步提供全部非系统库组件的完整 **Corresponding Source（对应源码）** 及构建脚本，而不仅限于主仓库或 GitHub 自动生成的 Source ZIP。
+> 自 `BuildScripts/build-ios-deps.sh` 接入 `.github/workflows/build.yml` 起，**CI 打包的最终 iOS `arm64` IPA 已全部改为从官方 SHA256 校验源码包构建**以下 4 项原生依赖（通过 `actions/cache` 缓存，支持手动输入 `discard_cache=true` 丢弃缓存强制全量源码重编）：
+> - **FFmpeg `6.1.2`**（`LGPL-2.1-or-later`，无 `--enable-gpl`/`--enable-nonfree`）
+> - **SDL2 `2.32.10`**（`Zlib`，含 7.1 声道修复）
+> - **Opus `1.4`**（`BSD-3-Clause`，无 `OPUS_FLOAT_APPROX`）
+> - **OpenSSL `3.3.2`**（`Apache-2.0`，静态库 `libssl.a` + `libcrypto.a`，已彻底移除第三方预编译 SPM `OpenSSL-Package`）
 >
-> 经核查，本仓库继承自上游的 4 项预编译二进制依赖——**`libs/FFmpeg`**、**`libs/SDL2`**、**`libs/opus`** 以及 SPM 拉取的预编译 **`OpenSSL.xcframework`**——当前均未由本仓库 CI 从源码构建，且存在不同程度的对应源码/补丁/构建脚本无法完整复现的问题（均已标记为 **`Unverified`**）。
->
-> **在通过源码重建替换这些预编译二进制、或完整核实并随发行提供其准确对应源码之前，不得声称本项目的二进制发行已完全合规，建议暂停面向公众的二进制 IPA 公开发布（仅限个人本地研究/自签测试）。**
+> 仓库 `libs/{FFmpeg,SDL2,opus}` 目录中仍保留继承自上游的历史静态库（为减少与 `upstream/Integration` 合并冲突），但在 CI 构建期间会被 `BuildScripts/build-ios-deps.sh --install-only` 用源码构建产物完整覆盖并做 SHA256 一致性校验，**历史预编译二进制不再进入 CI 产出的 IPA**。下文同时保留对历史预编译二进制的审计记录以供溯源参考。
 
 ---
 
@@ -16,10 +18,10 @@
 
 | 依赖名称 | 引入方式 | 实际版本 / Commit | SPDX 许可 | 进入 iOS IPA | 链接/分发形式 | CI 源码构建 | 溯源状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| **FFmpeg** (`libavcodec`, `libavformat`, `libavutil`) | 预编译静态库 (`libs/FFmpeg`) | `N-112686-g3f890fbfd9` (`avutil 58.31.100` / `avcodec 60.32.102` / `avformat 60.17.100`) | `LGPL-2.1-or-later` | 是 | 静态链接进 `VoidLink` | 否 | **`Unverified`**（部分溯源） |
-| **SDL2** (`libSDL2.a`) | 预编译静态库 (`libs/SDL2`) | 头文件 `2.31.0`（开发快照，`SDL_REVISION ""`） | `Zlib` | 是 | 静态链接进 `VoidLink` | 否 | **`Unverified`** |
-| **Opus** (`libopus.a`) | 预编译静态库 (`libs/opus`) | 二进制内嵌 `opus-1.4` | `BSD-3-Clause` | 是 | 静态链接进 `VoidLink` | 否 | **`Unverified`**（部分溯源） |
-| **OpenSSL / OpenSSL-Package** | SPM 二进制 Target (`Package.resolved`) | 包 `3.3.2000` (`b9eb055f`)；上游报告为 OpenSSL `3.3.2` | `Apache-2.0` | 是 | 动态 Framework (`Frameworks/OpenSSL.framework`) | 否 | **`Unverified`**（预编译二进制） |
+| **FFmpeg** (`libavcodec`, `libavformat`, `libavutil`) | CI 官方源码构建 (`BuildScripts/build-ios-deps.sh`) | `6.1.2` (`ffmpeg-6.1.2.tar.xz`) | `LGPL-2.1-or-later` | 是 | 静态链接进 `VoidLink` | **是**（可缓存） | **`Verified`**（CI 源码构建） |
+| **SDL2** (`libSDL2.a`) | CI 官方源码构建 (`BuildScripts/build-ios-deps.sh`) | `2.32.10` (`SDL2-2.32.10.tar.gz`) | `Zlib` | 是 | 静态链接进 `VoidLink` | **是**（可缓存） | **`Verified`**（CI 源码构建） |
+| **Opus** (`libopus.a`) | CI 官方源码构建 (`BuildScripts/build-ios-deps.sh`) | `1.4` (`opus-1.4.tar.gz`) | `BSD-3-Clause` | 是 | 静态链接进 `VoidLink` | **是**（可缓存） | **`Verified`**（CI 源码构建） |
+| **OpenSSL** (`libssl.a`, `libcrypto.a`) | CI 官方源码构建 (`BuildScripts/build-ios-deps.sh`) | `3.3.2` (`openssl-3.3.2.tar.gz`) | `Apache-2.0` | 是 | 静态链接进 `VoidLink`（已移除 SPM `OpenSSL-Package`） | **是**（可缓存） | **`Verified`**（CI 源码构建） |
 | **Moonlight Common (`voidlink-c`)** | Git Submodule | `efed38d070d0a271e56190b3525173b56ef3d102` | `GPL-3.0-or-later` | 是 | 静态库 `libmoonlight-common.a` | 是 | `Verified` |
 | **ENet** | 嵌套 Submodule (`moonlight-common-c/enet`) | `115a10baa1d7f291ff5b870765610fd3b4a6e43c` | `MIT` | 是 | 编译进 `libmoonlight-common.a` | 是 | `Verified` |
 | **nanors**（含 `deps/obl`） | 内嵌于 `voidlink-c` 子模块源码 | 随 `voidlink-c` `efed38d0` | `MIT` | 是 | 经 `rswrapper.c` 编译进 `libmoonlight-common.a` | 是 | `Verified` |

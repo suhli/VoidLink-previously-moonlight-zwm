@@ -7,6 +7,11 @@ on:
         description: 'Release version (e.g. 3.5.23, 3.5.23.1, or 3.5.23-cus.rc1, without leading "v")'
         required: true
         type: string
+      discard_cache:
+        description: 'Discard cached native dependencies (FFmpeg, SDL2, Opus, OpenSSL) and rebuild from source'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -253,6 +258,73 @@ jobs:
             echo "ios_sdk_version=${ios_sdk_version}"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Compute native dependency cache key
+        id: deps_key
+        shell: bash
+        env:
+          IOS_SDK_VERSION: ${{ steps.xcode.outputs.ios_sdk_version }}
+          DISCARD_CACHE: ${{ inputs.discard_cache }}
+        run: |
+          set -euo pipefail
+
+          script_hash="$(shasum -a 256 BuildScripts/build-ios-deps.sh | awk '{print $1}' | cut -c1-16)"
+          cache_key="ios-arm64-deps-v1-sdk-${IOS_SDK_VERSION}-${script_hash}"
+          echo "Native dependency cache key: ${cache_key}"
+          echo "Discard cache requested:     ${DISCARD_CACHE}"
+          echo "key=${cache_key}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached source-built native dependencies
+        id: deps_cache
+        if: ${{ !inputs.discard_cache }}
+        uses: actions/cache/restore@v4
+        with:
+          path: build/deps-ios-arm64
+          key: ${{ steps.deps_key.outputs.key }}
+
+      - name: Build native dependencies from official sources (FFmpeg, SDL2, Opus, OpenSSL)
+        if: ${{ inputs.discard_cache || steps.deps_cache.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash BuildScripts/build-ios-deps.sh
+
+      - name: Save source-built native dependencies to cache
+        if: ${{ !inputs.discard_cache && steps.deps_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: build/deps-ios-arm64
+          key: ${{ steps.deps_key.outputs.key }}
+
+      - name: Install source-built native dependencies into libs/ and record manifest
+        id: deps
+        shell: bash
+        env:
+          DISCARD_CACHE: ${{ inputs.discard_cache }}
+          CACHE_HIT: ${{ steps.deps_cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+
+          bash BuildScripts/build-ios-deps.sh --install-only
+
+          if [[ "$DISCARD_CACHE" == "true" ]]; then
+            source_mode="rebuilt from official source (discard_cache=true)"
+          elif [[ "$CACHE_HIT" == "true" ]]; then
+            source_mode="restored from CI cache (previously built from official source)"
+          else
+            source_mode="rebuilt from official source (cache miss)"
+          fi
+
+          manifest_content="$(cat build/deps-ios-arm64/manifest.txt)"
+          echo "Native dependencies mode: ${source_mode}"
+          echo "$manifest_content"
+
+          echo "source_mode=${source_mode}" >> "$GITHUB_OUTPUT"
+          {
+            echo "manifest<<EOF_DEPS_MANIFEST"
+            echo "$manifest_content"
+            echo "EOF_DEPS_MANIFEST"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Verify shared scheme and resolve Swift packages
         shell: bash
         run: |
@@ -494,6 +566,8 @@ jobs:
           BUILD_COMMIT_SHA: ${{ steps.source.outputs.commit_sha }}
           SUBMODULE_STATUS: ${{ steps.source.outputs.submodule_status }}
           SPM_PINS: ${{ steps.source.outputs.spm_pins }}
+          DEPS_MODE: ${{ steps.deps.outputs.source_mode }}
+          DEPS_MANIFEST: ${{ steps.deps.outputs.manifest }}
           XCODE_SUMMARY: ${{ steps.xcode.outputs.xcode_summary }}
           IOS_SDK_VERSION: ${{ steps.xcode.outputs.ios_sdk_version }}
         run: |
@@ -518,7 +592,8 @@ jobs:
 
           - **Version**: \`${VERSION}\` (\`CFBundleShortVersionString\`: \`${MARKETING_VERSION}\`, \`CFBundleVersion\`: \`${BUILD_VERSION}\`)
           - **Source Commit**: [\`${BUILD_COMMIT_SHA}\`](https://github.com/${GH_REPO}/tree/${BUILD_COMMIT_SHA}) (ref: \`${GITHUB_REF_NAME}\`)
-          - **Build Workflow / Instructions**: [\`.github/workflows/build.yml\`](https://github.com/${GH_REPO}/blob/${BUILD_COMMIT_SHA}/.github/workflows/build.yml)
+          - **Build Workflow**: [\`.github/workflows/build.yml\`](https://github.com/${GH_REPO}/blob/${BUILD_COMMIT_SHA}/.github/workflows/build.yml)
+          - **Native Dependency Build Script**: [\`BuildScripts/build-ios-deps.sh\`](https://github.com/${GH_REPO}/blob/${BUILD_COMMIT_SHA}/BuildScripts/build-ios-deps.sh) (${DEPS_MODE})
           - **Toolchain**: \`${XCODE_SUMMARY}\` / iOS SDK \`${IOS_SDK_VERSION}\`
           - **Architecture**: \`arm64\` (\`iphoneos\`, \`Release\`)
           - **Artifact**: \`${IPA_NAME}\`
@@ -526,15 +601,16 @@ jobs:
 
           ## Corresponding Source & Build Instructions
 
-          > **Note**: GitHub's auto-generated *Source code (zip/tar.gz)* archives do **not** include Git submodules, SwiftPM source checkouts, or upstream source archives for inherited prebuilt binaries.
+          > **Note**: GitHub's auto-generated *Source code (zip/tar.gz)* archives do **not** include Git submodules, SwiftPM checkouts, or upstream source tarballs downloaded by \`BuildScripts/build-ios-deps.sh\`.
 
-          To obtain the exact repository source tree including all locked recursive submodules:
+          To reproduce this build from source (including recursive submodules and all four native C/C++ libraries):
 
           \`\`\`bash
           git clone --recursive https://github.com/${GH_REPO}.git
           cd VoidLink-previously-moonlight-zwm
           git checkout ${BUILD_COMMIT_SHA}
           git submodule update --init --recursive
+          bash BuildScripts/build-ios-deps.sh --install-to-repo
           \`\`\`
 
           ### Locked Submodule Commits
@@ -543,10 +619,16 @@ jobs:
           ${SUBMODULE_STATUS}
           \`\`\`
 
-          ### Resolved SwiftPM Dependencies (\`Package.resolved\`)
+          ### Resolved SwiftPM Source Dependencies (\`Package.resolved\`)
 
           \`\`\`text
           ${SPM_PINS}
+          \`\`\`
+
+          ### Source-Built Native Dependencies (FFmpeg, SDL2, Opus, OpenSSL)
+
+          \`\`\`text
+          ${DEPS_MANIFEST}
           \`\`\`
 
           ### Documentation & Third-Party Licenses (Pinned to This Commit)
@@ -556,14 +638,9 @@ jobs:
           - **Third-Party Notices**: [THIRD-PARTY-NOTICES.txt](https://github.com/${GH_REPO}/blob/${BUILD_COMMIT_SHA}/THIRD-PARTY-NOTICES.txt) (also bundled inside \`Payload/VoidLink.app/\`)
           - **Full License Texts**: [LICENSE.txt](https://github.com/${GH_REPO}/blob/${BUILD_COMMIT_SHA}/LICENSE.txt) & [licenses/](https://github.com/${GH_REPO}/tree/${BUILD_COMMIT_SHA}/licenses) (also bundled inside \`Payload/VoidLink.app/\`)
 
-          ### Inherited Prebuilt Binary Provenance Caveat
-
-          - This build links inherited upstream prebuilt binaries (\`libs/FFmpeg\`, \`libs/SDL2\`, \`libs/opus\`) and SwiftPM prebuilt \`OpenSSL.xcframework\` (\`OpenSSL-Package 3.3.2000\`), which are currently **not** compiled from source by this CI workflow and remain marked \`Unverified\` in [docs/DEPENDENCIES.md](https://github.com/${GH_REPO}/blob/${BUILD_COMMIT_SHA}/docs/DEPENDENCIES.md).
-          - Upstream source references for those libraries (FFmpeg \`3f890fbfd9\`, SDL2, Opus \`1.4\`, OpenSSL \`3.3.2\`) and remaining GPLv3 / LGPLv2.1 Corresponding Source obligations are documented in [docs/DEPENDENCIES.md](https://github.com/${GH_REPO}/blob/${BUILD_COMMIT_SHA}/docs/DEPENDENCIES.md).
-
           ## Unsigned IPA Notice
 
-          - This IPA is **unsigned** and contains no code signature or provisioning profile (inherited upstream signatures from prebuilt embedded frameworks such as \`OpenSSL.framework\` are stripped during packaging).
+          - This IPA is **unsigned** and contains no code signature or provisioning profile.
           - To install on iOS / iPadOS, sign it yourself using your own Apple Developer certificate or sideloading tool (such as AltStore, SideStore, Sideloadly, or TrollStore where supported).
 
           ## License & Copyright
