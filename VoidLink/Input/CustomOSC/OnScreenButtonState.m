@@ -15,6 +15,18 @@
 @implementation OnScreenButtonState
 
 
+- (instancetype)init {
+    if ((self = [super init])) {
+        _longPressLockEnabled = NO;
+        _continuousAutoTapEnabled = NO;
+        _longPressTriggerDurationMs = 450;
+        _continuousAutoTapIntervalMs = 100;
+        _continuousAutoTapHoldDurationMs = 25;
+        _continuousAutoTapRepeatCount = 0;
+    }
+    return self;
+}
+
 - (id) initWithButtonName:(NSString*)name buttonType:(uint8_t)buttonType andPosition:(CGPoint)position {
     if ((self = [self init])) {
         self.name = name;
@@ -80,6 +92,12 @@
     [encoder encodeFloat:self.sprintKeyThreshold forKey:@"sprintKeyThreshold"];
     [encoder encodeInt:self.walkKeyActionType forKey:@"walkKeyActionType"];
     [encoder encodeFloat:self.walkKeyThreshold forKey:@"walkKeyThreshold"];
+    [encoder encodeBool:self.longPressLockEnabled forKey:@"longPressLockEnabled"];
+    [encoder encodeBool:self.continuousAutoTapEnabled forKey:@"continuousAutoTapEnabled"];
+    [encoder encodeInt:self.longPressTriggerDurationMs forKey:@"longPressTriggerDurationMs"];
+    [encoder encodeInt:self.continuousAutoTapIntervalMs forKey:@"continuousAutoTapIntervalMs"];
+    [encoder encodeInt:self.continuousAutoTapHoldDurationMs forKey:@"continuousAutoTapHoldDurationMs"];
+    [encoder encodeInt64:self.continuousAutoTapRepeatCount forKey:@"continuousAutoTapRepeatCount"];
 }
 
 - (id) initWithCoder:(NSCoder*)decoder {
@@ -141,6 +159,12 @@
         self.sprintKeyThreshold = [decoder containsValueForKey:@"sprintKeyThreshold"] ? [decoder decodeFloatForKey:@"sprintKeyThreshold"] : 0.6;
         self.walkKeyActionType = [decoder containsValueForKey:@"walkKeyActionType"] ? [decoder decodeIntForKey:@"walkKeyActionType"] : WalkSprintKeyActionTypeHold;
         self.walkKeyThreshold = [decoder containsValueForKey:@"walkKeyThreshold"] ? [decoder decodeFloatForKey:@"walkKeyThreshold"] : 0.08;
+        self.longPressLockEnabled = [decoder containsValueForKey:@"longPressLockEnabled"] ? [decoder decodeBoolForKey:@"longPressLockEnabled"] : NO;
+        self.continuousAutoTapEnabled = [decoder containsValueForKey:@"continuousAutoTapEnabled"] ? [decoder decodeBoolForKey:@"continuousAutoTapEnabled"] : NO;
+        self.longPressTriggerDurationMs = [decoder containsValueForKey:@"longPressTriggerDurationMs"] ? (uint16_t)[decoder decodeIntForKey:@"longPressTriggerDurationMs"] : 450;
+        self.continuousAutoTapIntervalMs = [decoder containsValueForKey:@"continuousAutoTapIntervalMs"] ? (uint16_t)[decoder decodeIntForKey:@"continuousAutoTapIntervalMs"] : 100;
+        self.continuousAutoTapHoldDurationMs = [decoder containsValueForKey:@"continuousAutoTapHoldDurationMs"] ? (uint16_t)[decoder decodeIntForKey:@"continuousAutoTapHoldDurationMs"] : 25;
+        self.continuousAutoTapRepeatCount = [decoder containsValueForKey:@"continuousAutoTapRepeatCount"] ? (uint32_t)[decoder decodeInt64ForKey:@"continuousAutoTapRepeatCount"] : 0;
 
         // Legacy joystick archives have no style identifier. Migrate their visual/input
         // defaults here so every loader receives the same complete broken-ring template.

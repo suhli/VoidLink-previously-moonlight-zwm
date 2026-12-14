@@ -74,6 +74,13 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) uint8_t sprintKeyActionType;
 @property (nonatomic, assign) CGFloat sprintKeyThreshold;
 
+@property (nonatomic, assign) BOOL longPressLockEnabled;
+@property (nonatomic, assign) BOOL continuousAutoTapEnabled;
+@property (nonatomic, assign) uint16_t longPressTriggerDurationMs;
+@property (nonatomic, assign) uint16_t continuousAutoTapIntervalMs;
+@property (nonatomic, assign) uint16_t continuousAutoTapHoldDurationMs;
+@property (nonatomic, assign) uint32_t continuousAutoTapRepeatCount;
+
 
 // @property (nonatomic, assign) BOOL hasValidPosition;
 

@@ -55,6 +55,18 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     private var blankTapMoved = false
     private var slidersUndoWired = false
 
+    // Phase 3: Long-press lock & continuous auto-tap detail panel controls
+    private var activationConfigStack: UIStackView?
+    private let longPressLockSwitch = UISwitch()
+    private let continuousAutoTapSwitch = UISwitch()
+    private let longPressDurationLabel = UILabel()
+    private let longPressDurationSlider = UISlider()
+    private let continuousIntervalLabel = UILabel()
+    private let continuousIntervalSlider = UISlider()
+    private let continuousHoldLabel = UILabel()
+    private let continuousHoldSlider = UISlider()
+    private let continuousRepeatsField = UITextField()
+
     private struct PinchResizeSession {
         let initialSize: CGSize
         let initialCenter: CGPoint
@@ -1347,6 +1359,8 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         loadWidgetAlphas()
         loadWidgetWidths()
         autoTapStack.isHidden = !widgetView.hasAutoTap
+        setupActivationConfigStackIfNeeded()
+        refreshActivationConfigSection(for: widgetView)
         autoTapField.text = widgetView.getAutoTapIntervalStr()
         autoTapField.textColor = .white
         autoTapField.keyboardType = .numbersAndPunctuation
@@ -1432,6 +1446,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         widgetViewSelected = false
         selectedWidget = nil
         autoTapStack.isHidden = true
+        activationConfigStack?.isHidden = true
         stickIndicatorOffsetStack.isHidden = true
         sensitivityXStack.isHidden = true
         sensitivityYStack.isHidden = true
@@ -1612,6 +1627,12 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         newWidget.sprintKeyThreshold = widget.sprintKeyThreshold
         newWidget.walkKeyActionType = widget.walkKeyActionType
         newWidget.walkKeyThreshold = widget.walkKeyThreshold
+        newWidget.longPressLockEnabled = widget.longPressLockEnabled
+        newWidget.continuousAutoTapEnabled = widget.continuousAutoTapEnabled
+        newWidget.longPressTriggerDurationMs = widget.longPressTriggerDurationMs
+        newWidget.continuousAutoTapIntervalMs = widget.continuousAutoTapIntervalMs
+        newWidget.continuousAutoTapHoldDurationMs = widget.continuousAutoTapHoldDurationMs
+        newWidget.continuousAutoTapRepeatCount = widget.continuousAutoTapRepeatCount
 
         guard newWidget.widgetType == widget.widgetType else { return }
         view.insertSubview(newWidget, belowSubview: widgetPanelStack)
@@ -2238,6 +2259,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         autoTapField.delegate = self
         autoTapRepeatsField.delegate = self
         autoTapStack.isHidden = true
+        activationConfigStack?.isHidden = true
         
         sensitivityXSlider.addTarget(self, action: #selector(sensitivityXSliderMoved(_:)), for: .valueChanged)
         sensitivityXLabel.text = LocalizationHelper.localizedString(forKey: "SensitivityX")
@@ -2448,6 +2470,22 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
                 selectedWidget?.autoTapRepeats = repeats
             }
             else {selectedWidget?.autoTapRepeats = 0}
+        }
+        if textField == continuousRepeatsField {
+            textField.resignFirstResponder()
+            layoutUndoManager.recordBeforeChange(captureLayoutSnapshot(actionName: "continuousAutoTapRepeats"))
+            let trimmed = (textField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || trimmed == "∞" || trimmed == "0" {
+                selectedWidget?.continuousAutoTapRepeatCount = 0
+                textField.text = "∞"
+            } else if let repeats = UInt32(trimmed) {
+                selectedWidget?.continuousAutoTapRepeatCount = repeats
+                textField.text = "\(repeats)"
+            } else {
+                selectedWidget?.continuousAutoTapRepeatCount = 0
+                textField.text = "∞"
+            }
+            updateUndoButtonState()
         }
         return true
     }
@@ -3135,6 +3173,185 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         blankTapStartLocation = nil
         blankTapMoved = false
         widgetPanelMovedByTouch = false
+    }
+
+    // MARK: - Phase 3: Long-Press Lock & Continuous Auto-Tap Config Controls
+
+    private func setupActivationConfigStackIfNeeded() {
+        guard activationConfigStack == nil else { return }
+
+        let container = UIStackView()
+        container.axis = .vertical
+        container.spacing = 6
+        container.isHidden = true
+
+        func makeToggleRow(_ title: String, toggle: UISwitch, action: Selector) -> UIStackView {
+            let row = UIStackView()
+            row.axis = .horizontal
+            row.alignment = .center
+            row.spacing = 8
+            let label = UILabel()
+            label.text = title
+            label.font = .systemFont(ofSize: 14, weight: .medium)
+            label.textColor = .white
+            toggle.transform = CGAffineTransform(scaleX: 0.85, y: 0.85)
+            toggle.addTarget(self, action: action, for: .valueChanged)
+            row.addArrangedSubview(label)
+            row.addArrangedSubview(UIView())
+            row.addArrangedSubview(toggle)
+            return row
+        }
+
+        func makeSliderRow(label: UILabel, slider: UISlider, min: Float, max: Float, action: Selector) -> UIStackView {
+            let row = UIStackView()
+            row.axis = .horizontal
+            row.alignment = .center
+            row.spacing = 8
+            label.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+            label.textColor = .white
+            label.setContentHuggingPriority(.required, for: .horizontal)
+            slider.minimumValue = min
+            slider.maximumValue = max
+            slider.tintColor = .systemTeal
+            slider.addTarget(self, action: #selector(panelSliderDidBeginEditing(_:)), for: .touchDown)
+            slider.addTarget(self, action: action, for: .valueChanged)
+            slider.addTarget(self, action: #selector(panelSliderDidEndEditing(_:)), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+            row.addArrangedSubview(label)
+            row.addArrangedSubview(slider)
+            return row
+        }
+
+        container.addArrangedSubview(makeToggleRow(
+            LocalizationHelper.localizedString(forKey: "Allow Long-Press Lock"),
+            toggle: longPressLockSwitch,
+            action: #selector(longPressLockSwitchChanged(_:))
+        ))
+        container.addArrangedSubview(makeToggleRow(
+            LocalizationHelper.localizedString(forKey: "Allow Continuous Auto-Tap"),
+            toggle: continuousAutoTapSwitch,
+            action: #selector(continuousAutoTapSwitchChanged(_:))
+        ))
+        container.addArrangedSubview(makeSliderRow(
+            label: longPressDurationLabel,
+            slider: longPressDurationSlider,
+            min: 200,
+            max: 1500,
+            action: #selector(longPressDurationSliderChanged(_:))
+        ))
+        container.addArrangedSubview(makeSliderRow(
+            label: continuousIntervalLabel,
+            slider: continuousIntervalSlider,
+            min: 50,
+            max: 1000,
+            action: #selector(continuousIntervalSliderChanged(_:))
+        ))
+        container.addArrangedSubview(makeSliderRow(
+            label: continuousHoldLabel,
+            slider: continuousHoldSlider,
+            min: 10,
+            max: 300,
+            action: #selector(continuousHoldSliderChanged(_:))
+        ))
+
+        let repeatsRow = UIStackView()
+        repeatsRow.axis = .horizontal
+        repeatsRow.alignment = .center
+        repeatsRow.spacing = 8
+        let repeatsTitle = UILabel()
+        repeatsTitle.text = LocalizationHelper.localizedString(forKey: "Continuous Tap Count")
+        repeatsTitle.font = .systemFont(ofSize: 13)
+        repeatsTitle.textColor = .white
+        continuousRepeatsField.borderStyle = .roundedRect
+        continuousRepeatsField.backgroundColor = UIColor.white.withAlphaComponent(0.14)
+        continuousRepeatsField.textColor = .white
+        continuousRepeatsField.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+        continuousRepeatsField.textAlignment = .center
+        continuousRepeatsField.keyboardType = .numbersAndPunctuation
+        continuousRepeatsField.delegate = self
+        continuousRepeatsField.widthAnchor.constraint(equalToConstant: 72).isActive = true
+        repeatsRow.addArrangedSubview(repeatsTitle)
+        repeatsRow.addArrangedSubview(UIView())
+        repeatsRow.addArrangedSubview(continuousRepeatsField)
+        container.addArrangedSubview(repeatsRow)
+
+        if let autoTapIndex = widgetPanelStack.arrangedSubviews.firstIndex(of: autoTapStack) {
+            widgetPanelStack.insertArrangedSubview(container, at: autoTapIndex + 1)
+        } else {
+            widgetPanelStack.addArrangedSubview(container)
+        }
+        if isIPhone() {
+            container.transform = CGAffineTransform(scaleX: 0.83, y: 0.83)
+        }
+        activationConfigStack = container
+    }
+
+    private func refreshActivationConfigSection(for widgetView: OnScreenWidgetView) {
+        guard let container = activationConfigStack else { return }
+        let eligible = widgetView.supportsLongPressActivation && !bulkEditEnabled
+        container.isHidden = !eligible
+        guard eligible else { return }
+
+        longPressLockSwitch.isOn = widgetView.longPressLockEnabled
+        continuousAutoTapSwitch.isOn = widgetView.continuousAutoTapEnabled
+
+        let triggerMs = Float(max(200, min(1500, widgetView.longPressTriggerDurationMs)))
+        longPressDurationSlider.value = triggerMs
+        longPressDurationLabel.text = LocalizationHelper.localizedString(forKey: "Hold Trigger: %dms", Int(triggerMs))
+
+        let intervalMs = Float(max(50, min(1000, widgetView.continuousAutoTapIntervalMs)))
+        continuousIntervalSlider.value = intervalMs
+        continuousIntervalLabel.text = LocalizationHelper.localizedString(forKey: "Tap Interval: %dms", Int(intervalMs))
+
+        let maxHold = max(10, Int(intervalMs) - 10)
+        let holdMs = Float(max(10, min(maxHold, Int(widgetView.continuousAutoTapHoldDurationMs))))
+        continuousHoldSlider.maximumValue = Float(min(300, maxHold))
+        continuousHoldSlider.value = holdMs
+        continuousHoldLabel.text = LocalizationHelper.localizedString(forKey: "Tap Hold: %dms", Int(holdMs))
+
+        continuousRepeatsField.text = widgetView.continuousAutoTapRepeatCount == 0 ? "∞" : "\(widgetView.continuousAutoTapRepeatCount)"
+    }
+
+    @objc private func longPressLockSwitchChanged(_ sender: UISwitch) {
+        guard let selectedWidget else { return }
+        layoutUndoManager.recordBeforeChange(captureLayoutSnapshot(actionName: "toggleLongPressLock"))
+        selectedWidget.longPressLockEnabled = sender.isOn
+        updateUndoButtonState()
+    }
+
+    @objc private func continuousAutoTapSwitchChanged(_ sender: UISwitch) {
+        guard let selectedWidget else { return }
+        layoutUndoManager.recordBeforeChange(captureLayoutSnapshot(actionName: "toggleContinuousAutoTap"))
+        selectedWidget.continuousAutoTapEnabled = sender.isOn
+        updateUndoButtonState()
+    }
+
+    @objc private func longPressDurationSliderChanged(_ sender: UISlider) {
+        guard let selectedWidget else { return }
+        let ms = UInt16((sender.value / 10).rounded() * 10)
+        selectedWidget.longPressTriggerDurationMs = max(200, min(1500, ms))
+        longPressDurationLabel.text = LocalizationHelper.localizedString(forKey: "Hold Trigger: %dms", Int(selectedWidget.longPressTriggerDurationMs))
+    }
+
+    @objc private func continuousIntervalSliderChanged(_ sender: UISlider) {
+        guard let selectedWidget else { return }
+        let ms = UInt16((sender.value / 5).rounded() * 5)
+        selectedWidget.continuousAutoTapIntervalMs = max(50, min(1000, ms))
+        continuousIntervalLabel.text = LocalizationHelper.localizedString(forKey: "Tap Interval: %dms", Int(selectedWidget.continuousAutoTapIntervalMs))
+        let maxHold = UInt16(max(10, Int(selectedWidget.continuousAutoTapIntervalMs) - 10))
+        continuousHoldSlider.maximumValue = Float(min(300, Int(maxHold)))
+        if selectedWidget.continuousAutoTapHoldDurationMs > maxHold {
+            selectedWidget.continuousAutoTapHoldDurationMs = maxHold
+            continuousHoldSlider.value = Float(maxHold)
+            continuousHoldLabel.text = LocalizationHelper.localizedString(forKey: "Tap Hold: %dms", Int(maxHold))
+        }
+    }
+
+    @objc private func continuousHoldSliderChanged(_ sender: UISlider) {
+        guard let selectedWidget else { return }
+        let maxHold = UInt16(max(10, Int(selectedWidget.continuousAutoTapIntervalMs) - 10))
+        let ms = UInt16((sender.value / 5).rounded() * 5)
+        selectedWidget.continuousAutoTapHoldDurationMs = max(10, min(maxHold, ms))
+        continuousHoldLabel.text = LocalizationHelper.localizedString(forKey: "Tap Hold: %dms", Int(selectedWidget.continuousAutoTapHoldDurationMs))
     }
 
     // MARK: - Phase 2: Selection, Pinch Resize, Long-Press Quick Bar & Unified Undo

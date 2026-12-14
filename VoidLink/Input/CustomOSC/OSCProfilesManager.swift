@@ -560,6 +560,12 @@ class OSCProfilesManager: NSObject {
         buttonState.componentSizeFactor = normalizeComponentSizeFactor(with: widgetView)
         buttonState.touchPointAnchored = widgetView.touchPointAnchored
         buttonState.stickIndicatorOffset = widgetView.stickIndicatorOffset
+        buttonState.longPressLockEnabled = widgetView.longPressLockEnabled
+        buttonState.continuousAutoTapEnabled = widgetView.continuousAutoTapEnabled
+        buttonState.longPressTriggerDurationMs = widgetView.longPressTriggerDurationMs
+        buttonState.continuousAutoTapIntervalMs = widgetView.continuousAutoTapIntervalMs
+        buttonState.continuousAutoTapHoldDurationMs = widgetView.continuousAutoTapHoldDurationMs
+        buttonState.continuousAutoTapRepeatCount = widgetView.continuousAutoTapRepeatCount
         return buttonState
     }
 

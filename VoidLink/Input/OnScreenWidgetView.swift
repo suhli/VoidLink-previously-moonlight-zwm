@@ -597,6 +597,76 @@ protocol MagnifierOnboardingProbe: AnyObject {
     //autoTapTimer
     @objc public var autoTapInterval: Int = 49;
     @objc public var autoTapRepeats: UInt32 = 0;
+    @objc public var longPressLockEnabled: Bool = false { didSet { syncButtonActivationConfig() } }
+    @objc public var continuousAutoTapEnabled: Bool = false { didSet { syncButtonActivationConfig() } }
+    @objc public var longPressTriggerDurationMs: UInt16 = 450 { didSet { syncButtonActivationConfig() } }
+    @objc public var continuousAutoTapIntervalMs: UInt16 = 100 { didSet { syncButtonActivationConfig() } }
+    @objc public var continuousAutoTapHoldDurationMs: UInt16 = 25 { didSet { syncButtonActivationConfig() } }
+    @objc public var continuousAutoTapRepeatCount: UInt32 = 0 { didSet { syncButtonActivationConfig() } }
+
+    @objc public var supportsLongPressActivation: Bool {
+        widgetType == .button
+            && functionalButtonString.isEmpty
+            && motionControlButtonString.isEmpty
+            && !containsShortcutAction
+            && touchPadString.isEmpty
+            && !resolvedActivationLogicalKeys.isEmpty
+    }
+
+    private var resolvedActivationLogicalKeys: [LogicalInputKey] {
+        comboButtonStrings.compactMap { VirtualInputStateManager.logicalKey(forCommandToken: $0) }
+    }
+
+    private var widgetInputOwnerId: String {
+        "widget:\(sequence)"
+    }
+
+    private var buttonActivationController: ButtonActivationController?
+    private var activationConsumedCurrentTouch: Bool = false
+    private var activationTouchInProgress: Bool = false
+
+    private func currentActivationConfig() -> ButtonActivationConfig {
+        ButtonActivationConfig(
+            longPressLockEnabled: longPressLockEnabled,
+            continuousAutoTapEnabled: continuousAutoTapEnabled,
+            longPressTriggerDurationMs: longPressTriggerDurationMs,
+            continuousAutoTapIntervalMs: continuousAutoTapIntervalMs,
+            continuousAutoTapHoldDurationMs: continuousAutoTapHoldDurationMs,
+            continuousAutoTapRepeatCount: continuousAutoTapRepeatCount
+        )
+    }
+
+    private func syncButtonActivationConfig() {
+        buttonActivationController?.config = currentActivationConfig()
+    }
+
+    private func ensureActivationController() -> ButtonActivationController {
+        if let existing = buttonActivationController {
+            existing.config = currentActivationConfig()
+            return existing
+        }
+        let ctrl = ButtonActivationController(
+            ownerId: widgetInputOwnerId,
+            hostWidget: self,
+            config: currentActivationConfig()
+        )
+        ctrl.onVisualStateChanged = { [weak self] mode in
+            guard let self else { return }
+            if mode == .locked {
+                self.buttonDownVisualEffect()
+            } else if mode == .idle {
+                self.buttonUpVisualEffect()
+            }
+        }
+        buttonActivationController = ctrl
+        return ctrl
+    }
+
+    @objc public func stopLongPressAndAutoTapModes() {
+        buttonActivationController?.stopAllActiveModes(releaseInputs: true)
+        activationConsumedCurrentTouch = false
+        activationTouchInProgress = false
+    }
     private var autoTapCount: UInt32 = 0;
     private var autoTapTimer: SafeTimer?
     
@@ -3176,19 +3246,25 @@ protocol MagnifierOnboardingProbe: AnyObject {
     }
 
     private func performButtonStringDown(_ realButtonString: String) {
-        if CommandManager.oscButtonMappings.keys.contains(realButtonString) {
-            self.sendOscButtonDownEvent(oscString: realButtonString)
-            if !ControllerUtil.gamepadArrivalReported {ControllerUtil.gamepadArrivalReported = true}
-        }
-        if CommandManager.keyboardButtonMappings.keys.contains(realButtonString) {
-            LiSendKeyboardEvent(CommandManager.keyboardButtonMappings[realButtonString]!,Int8(KEY_ACTION_DOWN), 0)
-        }
         if CommandManager.mouseButtonMappings.keys.contains(realButtonString), self.functionalButtonString != "ABSTCHDRAG" {
             let button = Int32(CommandManager.mouseButtonMappings[realButtonString]!)
             if abs(button) == 0xFF {
-                LiSendScrollEvent(button>0 ? 3 : -3)
+                LiSendScrollEvent(button > 0 ? 3 : -3)
+                return
             }
-            else {LiSendMouseButtonEvent(CChar(BUTTON_ACTION_PRESS), button)}
+        }
+        if let key = VirtualInputStateManager.logicalKey(forCommandToken: realButtonString) {
+            if case .mouseButton = key, self.functionalButtonString == "ABSTCHDRAG" {
+                return
+            }
+            let kind: InputSourceKind = self.comboButtonStrings.count > 1 ? .comboWidget : .normalTouch
+            let source = InputSourceToken(kind: kind, ownerId: self.widgetInputOwnerId)
+            VirtualInputStateManager.shared.press(key, source: source)
+            return
+        }
+        if CommandManager.oscButtonMappings.keys.contains(realButtonString) {
+            self.sendOscButtonDownEvent(oscString: realButtonString)
+            if !ControllerUtil.gamepadArrivalReported { ControllerUtil.gamepadArrivalReported = true }
         }
     }
     
@@ -3233,14 +3309,14 @@ protocol MagnifierOnboardingProbe: AnyObject {
     }
 
     private func performButtonStringUp(_ buttonString: String) {
+        if let key = VirtualInputStateManager.logicalKey(forCommandToken: buttonString) {
+            let kind: InputSourceKind = self.comboButtonStrings.count > 1 ? .comboWidget : .normalTouch
+            let source = InputSourceToken(kind: kind, ownerId: self.widgetInputOwnerId)
+            VirtualInputStateManager.shared.release(key, source: source)
+            return
+        }
         if CommandManager.oscButtonMappings.keys.contains(buttonString) {
             self.sendOscButtonUpEvent(oscString: buttonString)
-        }
-        if CommandManager.keyboardButtonMappings.keys.contains(buttonString) {
-            LiSendKeyboardEvent(CommandManager.keyboardButtonMappings[buttonString]!,Int8(KEY_ACTION_UP), 0)
-        }
-        if CommandManager.mouseButtonMappings.keys.contains(buttonString) {
-            LiSendMouseButtonEvent(CChar(BUTTON_ACTION_RELEASE), Int32(CommandManager.mouseButtonMappings[buttonString]!))
         }
     }
     
@@ -3603,20 +3679,41 @@ protocol MagnifierOnboardingProbe: AnyObject {
                         
             // this will also deal with button events
             if self.widgetType == WidgetTypeEnum.button && !self.comboButtonStrings.isEmpty {
-                switch self.buttonMode {
-                case .tapToToggle:
-                    if(self.tapToToggleFlag) {self.handleTapDownOrSlidein()}
-                    else {self.handleFingerUpOrSlideout()}
-                    self.tapToToggleFlag = !self.tapToToggleFlag
-                case .slideToToggle where !self.isFolder:
-                    self.handleButtonSliding(touches: touches)
-                case .slideAndHold where !self.isFolder:
-                    self.handleButtonSliding(touches: touches)
-                default:
-                    self.handleTapDownOrSlidein()
+                if self.supportsLongPressActivation && (self.longPressLockEnabled || self.continuousAutoTapEnabled) {
+                    let activationCtrl = self.ensureActivationController()
+                    let consumedToCancel = activationCtrl.handleTouchBegan(
+                        touch: touches.first,
+                        keys: self.resolvedActivationLogicalKeys,
+                        containerView: self.superview
+                    )
+                    if consumedToCancel {
+                        self.activationConsumedCurrentTouch = true
+                        self.activationTouchInProgress = false
+                        self.buttonUpVisualEffect()
+                        return
+                    }
+                    self.activationConsumedCurrentTouch = false
+                    self.activationTouchInProgress = true
+                    self.buttonDownVisualEffect()
                     setLock.lock()
                     self.capturedTouches.union(touches)
                     setLock.unlock()
+                } else {
+                    switch self.buttonMode {
+                    case .tapToToggle:
+                        if(self.tapToToggleFlag) {self.handleTapDownOrSlidein()}
+                        else {self.handleFingerUpOrSlideout()}
+                        self.tapToToggleFlag = !self.tapToToggleFlag
+                    case .slideToToggle where !self.isFolder:
+                        self.handleButtonSliding(touches: touches)
+                    case .slideAndHold where !self.isFolder:
+                        self.handleButtonSliding(touches: touches)
+                    default:
+                        self.handleTapDownOrSlidein()
+                        setLock.lock()
+                        self.capturedTouches.union(touches)
+                        setLock.unlock()
+                    }
                 }
             }
             
@@ -3938,6 +4035,16 @@ protocol MagnifierOnboardingProbe: AnyObject {
         if OnScreenWidgetView.editMode {self.parentViewController?.touchesMoved(touches, with: event)}
 
         if !OnScreenWidgetView.editMode {
+            if self.activationConsumedCurrentTouch {
+                return
+            }
+            if self.activationTouchInProgress, let touch = touches.first {
+                let loc = touch.location(in: self.superview)
+                self.buttonActivationController?.handleTouchMoved(touch: touch, locationInContainer: loc)
+                if self.buttonActivationController?.isTargetOverlayVisible == true {
+                    return
+                }
+            }
             
             if !self.touchPadString.isEmpty{
                 handleTouchPadMoveEvent(touches, with: event)
@@ -4567,6 +4674,16 @@ protocol MagnifierOnboardingProbe: AnyObject {
     }
     
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if !OnScreenWidgetView.editMode && (self.activationTouchInProgress || self.activationConsumedCurrentTouch) {
+            self.buttonActivationController?.handleTouchEnded(touch: touches.first, locationInContainer: nil, cancelled: true)
+            self.activationTouchInProgress = false
+            self.activationConsumedCurrentTouch = false
+            self.buttonUpVisualEffect()
+            setLock.lock()
+            self.capturedTouches.minus(touches)
+            setLock.unlock()
+            return
+        }
         if widgetType == .touchPad, !Self.editMode || nativeMousepadGestureActive {
             switch touchPadString {
             case "MAGNIFIER":
@@ -4773,6 +4890,27 @@ protocol MagnifierOnboardingProbe: AnyObject {
             }
         }
                                 
+        if !OnScreenWidgetView.editMode && self.activationConsumedCurrentTouch {
+            self.activationConsumedCurrentTouch = false
+            setLock.lock()
+            self.capturedTouches.minus(touches)
+            setLock.unlock()
+            CATransaction.commit()
+            return
+        }
+        if !OnScreenWidgetView.editMode && self.activationTouchInProgress {
+            let loc = touches.first?.location(in: self.superview)
+            self.buttonActivationController?.handleTouchEnded(touch: touches.first, locationInContainer: loc, cancelled: false)
+            self.activationTouchInProgress = false
+            if self.buttonActivationController?.activeMode != .locked {
+                self.buttonUpVisualEffect()
+            }
+            setLock.lock()
+            self.capturedTouches.minus(touches)
+            setLock.unlock()
+            CATransaction.commit()
+            return
+        }
         if !OnScreenWidgetView.editMode && !self.pressCmdString.contains("+") && (!self.comboButtonStrings.isEmpty || !self.comboButtonStringsAfterRelease.isEmpty) { // if the command(keystring contains "+", it's a legacy multi-key command
             // print("self.comboButtonStrings \(self.comboButtonStrings),\(CACurrentMediaTime())")
             if self.buttonMode == .slideToToggle || self.buttonMode == .slideAndHold {
@@ -5705,6 +5843,12 @@ protocol MagnifierOnboardingProbe: AnyObject {
                 widgetView.sprintKeyThreshold = buttonState.sprintKeyThreshold
                 widgetView.walkKeyActionType = OnScreenWidgetView.WalkSprintKeyActionType(rawValue: buttonState.walkKeyActionType) ?? .hold
                 widgetView.walkKeyThreshold = buttonState.walkKeyThreshold
+                widgetView.longPressLockEnabled = buttonState.longPressLockEnabled
+                widgetView.continuousAutoTapEnabled = buttonState.continuousAutoTapEnabled
+                widgetView.longPressTriggerDurationMs = buttonState.longPressTriggerDurationMs
+                widgetView.continuousAutoTapIntervalMs = buttonState.continuousAutoTapIntervalMs
+                widgetView.continuousAutoTapHoldDurationMs = buttonState.continuousAutoTapHoldDurationMs
+                widgetView.continuousAutoTapRepeatCount = buttonState.continuousAutoTapRepeatCount
 
                 configure(widgetView, buttonState)
                 widgetView.resizeWidgetView()
@@ -5990,6 +6134,8 @@ protocol MagnifierOnboardingProbe: AnyObject {
             if self.motionControlButtonString == "MOTION" {}
             
             if self.widgetType == WidgetTypeEnum.button && !OnScreenWidgetView.editMode {
+                self.stopLongPressAndAutoTapModes()
+                VirtualInputStateManager.shared.releaseAll(forOwnerId: self.widgetInputOwnerId)
                 if ControllerUtil.gamepadArrivalReported {self.sendComboButtonsUpEvent(comboStrings: self.comboButtonStrings)}
                 self.functionalWidgetDelegate?.alterAbsTouchDragWith(mouseButton:BUTTON_LEFT)
             }

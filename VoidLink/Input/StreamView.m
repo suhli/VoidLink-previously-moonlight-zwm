@@ -869,6 +869,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 
 
 - (void) clearOnScreenWidgets{
+    [VirtualInputCleanupBridge releaseAllVirtualInputs];
     OnScreenWidgetView.isTweakingHighlight = false;
     [OnScreenWidgetView clearMappings];
     NSArray<UIView *> *containers = self.streamFrameVC.widgetCanvasView
@@ -1135,6 +1136,12 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
                     widgetView.sprintKeyThreshold = buttonState.sprintKeyThreshold;
                     widgetView.walkKeyActionType = buttonState.walkKeyActionType;
                     widgetView.walkKeyThreshold = buttonState.walkKeyThreshold;
+                    widgetView.longPressLockEnabled = buttonState.longPressLockEnabled;
+                    widgetView.continuousAutoTapEnabled = buttonState.continuousAutoTapEnabled;
+                    widgetView.longPressTriggerDurationMs = buttonState.longPressTriggerDurationMs;
+                    widgetView.continuousAutoTapIntervalMs = buttonState.continuousAutoTapIntervalMs;
+                    widgetView.continuousAutoTapHoldDurationMs = buttonState.continuousAutoTapHoldDurationMs;
+                    widgetView.continuousAutoTapRepeatCount = buttonState.continuousAutoTapRepeatCount;
                     
                     widgetView.hidden = !OnScreenWidgetView.enableFolderAnimation && widgetView.parentSequence != -1;
                     // Add the widgetView to the view controller's view
@@ -2254,6 +2261,7 @@ static CGFloat previousRollAngle = 0;
 #endif
 
 - (void)cleanUp{
+    [VirtualInputCleanupBridge releaseAllVirtualInputs];
 #if TARGET_OS_TV
     tvOSRemoteTextInputLoopActive = NO;
     [GamepadNavigationIllustrationHud setTvOSSystemTextInputActive:NO];
