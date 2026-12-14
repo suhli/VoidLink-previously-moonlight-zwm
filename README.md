@@ -1,3 +1,21 @@
+# Fork 声明 / Fork Notice
+
+本仓库是从上游项目 [The-Fried-Fish/VoidLink-previously-moonlight-zwm](https://github.com/The-Fried-Fish/VoidLink-previously-moonlight-zwm)（基于 `Integration` 分支）Fork 而来的独立维护版本。
+
+- **开发分支**：当前自定义改动在 `dev` 分支维护，并会定期合并上游变更。
+- **相比上游的主要变更**：
+  - **可选的交互式教程引导**：在 `设置 > 其他` 新增「自动显示教程引导」（`Show Interactive Guides Automatically`）全局开关（默认开启，使用独立于 App 与引导版本的 `UserDefaults` Key 持久化），关闭后禁用所有自动触发的交互式教程引导及相关副作用（如串流手柄覆盖层抑制），同时保留布局编辑器手动重启教程入口。
+  - **支持随时立即结束引导**：为所有交互式引导模块（主机卡片、串流边缘手势与屏幕控件、放大镜、布局编辑器）提供始终可用的即时「终止向导」（`End Guide`）入口，无需等待倒计时或完成练习/额外步骤，结束时完整清理遮罩、手势拦截、计时器、`CADisplayLink`、Probe 及临时控件状态，仅记录当前版本引导已结束，不影响全局开关。
+
+This repository is an independently maintained fork of [The-Fried-Fish/VoidLink-previously-moonlight-zwm](https://github.com/The-Fried-Fish/VoidLink-previously-moonlight-zwm) (based on the `Integration` branch).
+
+- **Development Branch**: Custom changes are maintained on the `dev` branch, with upstream changes merged periodically.
+- **Changes Relative to Upstream**:
+  - **Optional Interactive Guides**: Added a version-independent global toggle **Show Interactive Guides Automatically** under `Settings > Others` (enabled by default, persisted in `UserDefaults`). Disabling it suppresses all automatic interactive guides and related side effects (such as gamepad overlay suppression), while preserving manual guide restart in the layout editor.
+  - **Immediate Guide Termination**: Added an always-available **End Guide** action across all interactive onboarding modules (`HostCardOnboarding`, `StreamViewOnboarding`, `MagnifierOnboarding`, and `LayoutEditorOnboarding`) to exit immediately without waiting for countdowns or completing exercises/extra steps, with full cleanup of overlays, timers, display links, probes, and temporary states without disabling the global toggle.
+
+---
+
 # VoidLink 已上架App Store.
 # VoidLink is available on App Store
 ### [https://apps.apple.com/app/voidlink/id6747717070](https://apps.apple.com/cn/app/voidlink/id6747717070)
