@@ -17,6 +17,25 @@
 - (instancetype)init {
     if ((self = [super init])) {
         _layoutOrientation = OSCLayoutOrientationUnspecified;
+        _floatingJoystickEnabled = NO;
+        _floatingLeftJoystickEnabled = YES;
+        _floatingRightJoystickEnabled = YES;
+        _floatingJoystickSplitRatio = 0.5;
+        _floatingLeftStickRadius = 40.0;
+        _floatingRightStickRadius = 40.0;
+        _floatingLeftStickSensitivity = 1.0;
+        _floatingRightStickSensitivity = 1.0;
+        _floatingLeftStickDeadzone = 0.05;
+        _floatingRightStickDeadzone = 0.05;
+        _floatingLeftInvertX = NO;
+        _floatingLeftInvertY = NO;
+        _floatingRightInvertX = NO;
+        _floatingRightInvertY = NO;
+        _floatingJoystickDynamicOrigin = NO;
+        _floatingJoystickShowIndicator = YES;
+        _floatingJoystickIndicatorSize = 1.0;
+        _floatingJoystickIndicatorAlpha = 0.75;
+        _floatingJoystickDoubleTapL3R3 = NO;
     }
     return self;
 }
@@ -89,6 +108,25 @@
     [encoder encodeBool:self.pencilPausesNativeTouch forKey:@"pencilPausesNativeTouch"];
     [encoder encodeBool:self.disablePencilSlideGestures forKey:@"disablePencilSlideGestures"];
     [encoder encodeInt64:self.pencilAndHoverMode forKey:@"pencilHoverMode"];
+    [encoder encodeBool:self.floatingJoystickEnabled forKey:@"floatingJoystickEnabled"];
+    [encoder encodeBool:self.floatingLeftJoystickEnabled forKey:@"floatingLeftJoystickEnabled"];
+    [encoder encodeBool:self.floatingRightJoystickEnabled forKey:@"floatingRightJoystickEnabled"];
+    [encoder encodeDouble:self.floatingJoystickSplitRatio forKey:@"floatingJoystickSplitRatio"];
+    [encoder encodeDouble:self.floatingLeftStickRadius forKey:@"floatingLeftStickRadius"];
+    [encoder encodeDouble:self.floatingRightStickRadius forKey:@"floatingRightStickRadius"];
+    [encoder encodeDouble:self.floatingLeftStickSensitivity forKey:@"floatingLeftStickSensitivity"];
+    [encoder encodeDouble:self.floatingRightStickSensitivity forKey:@"floatingRightStickSensitivity"];
+    [encoder encodeDouble:self.floatingLeftStickDeadzone forKey:@"floatingLeftStickDeadzone"];
+    [encoder encodeDouble:self.floatingRightStickDeadzone forKey:@"floatingRightStickDeadzone"];
+    [encoder encodeBool:self.floatingLeftInvertX forKey:@"floatingLeftInvertX"];
+    [encoder encodeBool:self.floatingLeftInvertY forKey:@"floatingLeftInvertY"];
+    [encoder encodeBool:self.floatingRightInvertX forKey:@"floatingRightInvertX"];
+    [encoder encodeBool:self.floatingRightInvertY forKey:@"floatingRightInvertY"];
+    [encoder encodeBool:self.floatingJoystickDynamicOrigin forKey:@"floatingJoystickDynamicOrigin"];
+    [encoder encodeBool:self.floatingJoystickShowIndicator forKey:@"floatingJoystickShowIndicator"];
+    [encoder encodeDouble:self.floatingJoystickIndicatorSize forKey:@"floatingJoystickIndicatorSize"];
+    [encoder encodeDouble:self.floatingJoystickIndicatorAlpha forKey:@"floatingJoystickIndicatorAlpha"];
+    [encoder encodeBool:self.floatingJoystickDoubleTapL3R3 forKey:@"floatingJoystickDoubleTapL3R3"];
 }
 
 - (id) initWithCoder:(NSCoder*)decoder {
@@ -223,6 +261,26 @@
         self.pencilPausesNativeTouch = [decoder containsValueForKey:@"pencilPausesNativeTouch"] ? [decoder decodeBoolForKey:@"pencilPausesNativeTouch"] : false;
         self.disablePencilSlideGestures = [decoder containsValueForKey:@"disablePencilSlideGestures"] ? [decoder decodeBoolForKey:@"disablePencilSlideGestures"] : false;
         self.pencilAndHoverMode = [decoder containsValueForKey:@"pencilHoverMode"] ? [decoder decodeInt64ForKey:@"pencilHoverMode"] : pencilOnly;
+
+        self.floatingJoystickEnabled = [decoder containsValueForKey:@"floatingJoystickEnabled"] ? [decoder decodeBoolForKey:@"floatingJoystickEnabled"] : NO;
+        self.floatingLeftJoystickEnabled = [decoder containsValueForKey:@"floatingLeftJoystickEnabled"] ? [decoder decodeBoolForKey:@"floatingLeftJoystickEnabled"] : YES;
+        self.floatingRightJoystickEnabled = [decoder containsValueForKey:@"floatingRightJoystickEnabled"] ? [decoder decodeBoolForKey:@"floatingRightJoystickEnabled"] : YES;
+        self.floatingJoystickSplitRatio = [decoder containsValueForKey:@"floatingJoystickSplitRatio"] ? [decoder decodeDoubleForKey:@"floatingJoystickSplitRatio"] : 0.5;
+        self.floatingLeftStickRadius = [decoder containsValueForKey:@"floatingLeftStickRadius"] ? [decoder decodeDoubleForKey:@"floatingLeftStickRadius"] : 40.0;
+        self.floatingRightStickRadius = [decoder containsValueForKey:@"floatingRightStickRadius"] ? [decoder decodeDoubleForKey:@"floatingRightStickRadius"] : 40.0;
+        self.floatingLeftStickSensitivity = [decoder containsValueForKey:@"floatingLeftStickSensitivity"] ? [decoder decodeDoubleForKey:@"floatingLeftStickSensitivity"] : 1.0;
+        self.floatingRightStickSensitivity = [decoder containsValueForKey:@"floatingRightStickSensitivity"] ? [decoder decodeDoubleForKey:@"floatingRightStickSensitivity"] : 1.0;
+        self.floatingLeftStickDeadzone = [decoder containsValueForKey:@"floatingLeftStickDeadzone"] ? [decoder decodeDoubleForKey:@"floatingLeftStickDeadzone"] : 0.05;
+        self.floatingRightStickDeadzone = [decoder containsValueForKey:@"floatingRightStickDeadzone"] ? [decoder decodeDoubleForKey:@"floatingRightStickDeadzone"] : 0.05;
+        self.floatingLeftInvertX = [decoder containsValueForKey:@"floatingLeftInvertX"] ? [decoder decodeBoolForKey:@"floatingLeftInvertX"] : NO;
+        self.floatingLeftInvertY = [decoder containsValueForKey:@"floatingLeftInvertY"] ? [decoder decodeBoolForKey:@"floatingLeftInvertY"] : NO;
+        self.floatingRightInvertX = [decoder containsValueForKey:@"floatingRightInvertX"] ? [decoder decodeBoolForKey:@"floatingRightInvertX"] : NO;
+        self.floatingRightInvertY = [decoder containsValueForKey:@"floatingRightInvertY"] ? [decoder decodeBoolForKey:@"floatingRightInvertY"] : NO;
+        self.floatingJoystickDynamicOrigin = [decoder containsValueForKey:@"floatingJoystickDynamicOrigin"] ? [decoder decodeBoolForKey:@"floatingJoystickDynamicOrigin"] : NO;
+        self.floatingJoystickShowIndicator = [decoder containsValueForKey:@"floatingJoystickShowIndicator"] ? [decoder decodeBoolForKey:@"floatingJoystickShowIndicator"] : YES;
+        self.floatingJoystickIndicatorSize = [decoder containsValueForKey:@"floatingJoystickIndicatorSize"] ? [decoder decodeDoubleForKey:@"floatingJoystickIndicatorSize"] : 1.0;
+        self.floatingJoystickIndicatorAlpha = [decoder containsValueForKey:@"floatingJoystickIndicatorAlpha"] ? [decoder decodeDoubleForKey:@"floatingJoystickIndicatorAlpha"] : 0.75;
+        self.floatingJoystickDoubleTapL3R3 = [decoder containsValueForKey:@"floatingJoystickDoubleTapL3R3"] ? [decoder decodeBoolForKey:@"floatingJoystickDoubleTapL3R3"] : NO;
     }
     
     return self;
@@ -278,6 +336,25 @@
     copy.pencilPausesNativeTouch = self.pencilPausesNativeTouch;
     copy.disablePencilSlideGestures = self.disablePencilSlideGestures;
     copy.pencilAndHoverMode = self.pencilAndHoverMode;
+    copy.floatingJoystickEnabled = self.floatingJoystickEnabled;
+    copy.floatingLeftJoystickEnabled = self.floatingLeftJoystickEnabled;
+    copy.floatingRightJoystickEnabled = self.floatingRightJoystickEnabled;
+    copy.floatingJoystickSplitRatio = self.floatingJoystickSplitRatio;
+    copy.floatingLeftStickRadius = self.floatingLeftStickRadius;
+    copy.floatingRightStickRadius = self.floatingRightStickRadius;
+    copy.floatingLeftStickSensitivity = self.floatingLeftStickSensitivity;
+    copy.floatingRightStickSensitivity = self.floatingRightStickSensitivity;
+    copy.floatingLeftStickDeadzone = self.floatingLeftStickDeadzone;
+    copy.floatingRightStickDeadzone = self.floatingRightStickDeadzone;
+    copy.floatingLeftInvertX = self.floatingLeftInvertX;
+    copy.floatingLeftInvertY = self.floatingLeftInvertY;
+    copy.floatingRightInvertX = self.floatingRightInvertX;
+    copy.floatingRightInvertY = self.floatingRightInvertY;
+    copy.floatingJoystickDynamicOrigin = self.floatingJoystickDynamicOrigin;
+    copy.floatingJoystickShowIndicator = self.floatingJoystickShowIndicator;
+    copy.floatingJoystickIndicatorSize = self.floatingJoystickIndicatorSize;
+    copy.floatingJoystickIndicatorAlpha = self.floatingJoystickIndicatorAlpha;
+    copy.floatingJoystickDoubleTapL3R3 = self.floatingJoystickDoubleTapL3R3;
     return copy;
 }
 

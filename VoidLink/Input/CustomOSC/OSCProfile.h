@@ -95,6 +95,27 @@ typedef NS_ENUM(NSInteger, OSCLayoutOrientation) {
 @property (nonatomic, assign) bool disablePencilSlideGestures;
 @property (nonatomic, assign) PencilAndHoverMode pencilAndHoverMode;
 
+// Floating Joystick Mode (persisted per profile, disabled by default)
+@property (nonatomic, assign) BOOL floatingJoystickEnabled;
+@property (nonatomic, assign) BOOL floatingLeftJoystickEnabled;
+@property (nonatomic, assign) BOOL floatingRightJoystickEnabled;
+@property (nonatomic, assign) CGFloat floatingJoystickSplitRatio;
+@property (nonatomic, assign) CGFloat floatingLeftStickRadius;
+@property (nonatomic, assign) CGFloat floatingRightStickRadius;
+@property (nonatomic, assign) CGFloat floatingLeftStickSensitivity;
+@property (nonatomic, assign) CGFloat floatingRightStickSensitivity;
+@property (nonatomic, assign) CGFloat floatingLeftStickDeadzone;
+@property (nonatomic, assign) CGFloat floatingRightStickDeadzone;
+@property (nonatomic, assign) BOOL floatingLeftInvertX;
+@property (nonatomic, assign) BOOL floatingLeftInvertY;
+@property (nonatomic, assign) BOOL floatingRightInvertX;
+@property (nonatomic, assign) BOOL floatingRightInvertY;
+@property (nonatomic, assign) BOOL floatingJoystickDynamicOrigin;
+@property (nonatomic, assign) BOOL floatingJoystickShowIndicator;
+@property (nonatomic, assign) CGFloat floatingJoystickIndicatorSize;
+@property (nonatomic, assign) CGFloat floatingJoystickIndicatorAlpha;
+@property (nonatomic, assign) BOOL floatingJoystickDoubleTapL3R3;
+
 
 
 - (id) initWithName:(NSString*)name buttonStates:(NSMutableArray*)buttonStates isSelected:(BOOL)isSelected;

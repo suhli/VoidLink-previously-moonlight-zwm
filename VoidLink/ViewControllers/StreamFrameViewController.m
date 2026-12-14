@@ -356,6 +356,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 }
 
 - (void)bringUpToolboxMenu{
+    [_streamView resetTouchAndVirtualInputState];
     [self bringUpToolboxMenuWithoutWidgetLayoutTool:NO];
 }
 
@@ -798,6 +799,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 
 // key implementation of reconfiguring streamview after realtime setting menu is closed.
 - (void)reConfigStreamViewRealtimeAndReloadSettings:(BOOL)reloadSettings reloadOnscreenWidgets:(BOOL)reloadOnscreenWidgets{
+    [_streamView resetTouchAndVirtualInputState];
     //[self.view removeGestureRecognizer:]
     //first, remove all gesture recognizers:
     for (UIGestureRecognizer *recognizer in _streamView.gestureRecognizers) {
@@ -1329,6 +1331,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 #if TARGET_OS_TV
     return;
 #else
+    [_streamView resetTouchAndVirtualInputState];
     [_streamView saveStreamingGameProfileChanges];
     _streamView.widgetToolOpened = true;
     [self->_streamView disableOnScreenControls];
@@ -1348,6 +1351,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     controller.modalPresentationStyle = UIModalPresentationFullScreen;
     [self presentViewController:controller animated:YES completion:nil];
 #else
+    [_streamView resetTouchAndVirtualInputState];
     [_streamView saveStreamingGameProfileChanges];
     _streamView.widgetToolOpened = true;
     [self->_streamView disableOnScreenControls];
@@ -1969,6 +1973,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     PublicUtils.appDidEnterBackground = true;
     
     NSLog(@"applicationWillResignActive %f", CACurrentMediaTime());
+    [_streamView resetTouchAndVirtualInputState];
     [_streamView saveStreamingGameProfileChanges];
 
 #if !TARGET_OS_TV
@@ -2044,6 +2049,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 
 // This fires when the home button is pressed
 - (void)applicationDidEnterBackground:(UIApplication *)application {
+    [_streamView resetTouchAndVirtualInputState];
     [Connection resetSysAudioPlaybackCooldown];
     // NSLog(@"did enter background, %d, %@, %d", _settings.enablePIP, self.pipController, self.pipController.isPictureInPictureActive);
     
@@ -2086,6 +2092,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 }
 
 - (void)expandSettingsView{
+    [_streamView resetTouchAndVirtualInputState];
     [_streamView saveStreamingGameProfileChanges];
     [self.mainFrameViewcontroller expandSettingsView];
 }
@@ -2543,6 +2550,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 }
 
 - (void)gamepadPresenceChanged {
+    [_streamView resetTouchAndVirtualInputState];
     if(PublicUtils.iOS26Available) return;
 #if !TARGET_OS_TV
     if (@available(iOS 11.0, *)) {
@@ -2823,6 +2831,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
+    [_streamView resetTouchAndVirtualInputState];
 
     NSUInteger resizeGeneration = ++_viewResizeGeneration;
     // Keep the video container's current size during UIKit's rotation animation.

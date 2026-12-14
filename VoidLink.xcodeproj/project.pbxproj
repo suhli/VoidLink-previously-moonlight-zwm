@@ -326,6 +326,10 @@
 		E1A000040000000000000002 /* LayoutUndoManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000040000000000000001 /* LayoutUndoManager.swift */; };
 		E1A000050000000000000002 /* ButtonActivationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000050000000000000001 /* ButtonActivationController.swift */; };
 		E1A000050000000000000003 /* ButtonActivationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000050000000000000001 /* ButtonActivationController.swift */; };
+		E1A000060000000000000002 /* TouchOwnershipManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000060000000000000001 /* TouchOwnershipManager.swift */; };
+		E1A000060000000000000003 /* TouchOwnershipManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000060000000000000001 /* TouchOwnershipManager.swift */; };
+		E1A000070000000000000002 /* FloatingJoystickController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000070000000000000001 /* FloatingJoystickController.swift */; };
+		E1A000070000000000000003 /* FloatingJoystickController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000070000000000000001 /* FloatingJoystickController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -650,6 +654,8 @@
 		E1A000030000000000000001 /* WidgetQuickActionBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetQuickActionBar.swift; sourceTree = "<group>"; };
 		E1A000040000000000000001 /* LayoutUndoManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutUndoManager.swift; sourceTree = "<group>"; };
 		E1A000050000000000000001 /* ButtonActivationController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ButtonActivationController.swift; sourceTree = "<group>"; };
+		E1A000060000000000000001 /* TouchOwnershipManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TouchOwnershipManager.swift; sourceTree = "<group>"; };
+		E1A000070000000000000001 /* FloatingJoystickController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingJoystickController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -1024,6 +1030,8 @@
 			children = (
 				84351B052C29ACAF00A77989 /* CustomOSC */,
 				E1A000050000000000000001 /* ButtonActivationController.swift */,
+				E1A000060000000000000001 /* TouchOwnershipManager.swift */,
+				E1A000070000000000000001 /* FloatingJoystickController.swift */,
 				A76B00022FFCC00100000002 /* GameSirG8MFiRumbler.swift */,
 				B76B00022FFCC00100000002 /* KishiV3ProXLRumbler.swift */,
 				FB89460A19F646E200339C8A /* ControllerSupport.h */,
@@ -1494,6 +1502,8 @@
 				C0DE12380000000000000003 /* IMEHelper.swift in Sources */,
 				E1A000010000000000000003 /* GridSnapEngine.swift in Sources */,
 				E1A000050000000000000003 /* ButtonActivationController.swift in Sources */,
+				E1A000060000000000000003 /* TouchOwnershipManager.swift in Sources */,
+				E1A000070000000000000003 /* FloatingJoystickController.swift in Sources */,
 				E82000000000000000000005 /* FoundationSunUtils.swift in Sources */,
 				D7319C4B31AF000100000003 /* HostSettingsSwiftUI.swift in Sources */,
 				A70100000000000000000001 /* SettingsSwiftUI.swift in Sources */,
@@ -1634,6 +1644,8 @@
 				E1A000030000000000000002 /* WidgetQuickActionBar.swift in Sources */,
 				E1A000040000000000000002 /* LayoutUndoManager.swift in Sources */,
 				E1A000050000000000000002 /* ButtonActivationController.swift in Sources */,
+				E1A000060000000000000002 /* TouchOwnershipManager.swift in Sources */,
+				E1A000070000000000000002 /* FloatingJoystickController.swift in Sources */,
 				F5C11000000000000000000B /* FoundationClipboardProtocol.swift in Sources */,
 				F5C11000000000000000000C /* FoundationClipboardHTTP.swift in Sources */,
 				F5C11000000000000000000D /* ClipboardHelper.swift in Sources */,

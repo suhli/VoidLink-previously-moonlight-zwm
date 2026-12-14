@@ -70,6 +70,7 @@ NS_INLINE StreamInputGeometry StreamInputGeometryMake(CGRect bounds, CGFloat asp
 ;
 
 - (void)cleanUp;
+- (void)resetTouchAndVirtualInputState;
 
 - (void) reloadLegacyWidgets:(OSCProfile* )profile;
 - (void) setOnScreenControls;

@@ -88,6 +88,8 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     NSDictionary<NSString *, NSNumber *> *dictCodes;
 #if !TARGET_OS_TV
     CustomTapGestureRecognizer *keyboardToggleRecognizer;
+    TouchOwnershipManager *touchOwnershipManager;
+    FloatingJoystickController *floatingJoystickController;
 #endif
     UIPanGestureRecognizer *discreteMouseWheelRecognizer;
     UIPanGestureRecognizer *continuousMouseWheelRecognizer;
@@ -299,7 +301,30 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     if ([sessionTouchHandler isKindOfClass:[RelativeTouchHandler class]]) {
         [(RelativeTouchHandler*)sessionTouchHandler reset];
     }
+    if (!touchOwnershipManager) {
+        touchOwnershipManager = [[TouchOwnershipManager alloc] init];
+    }
+    if (!floatingJoystickController) {
+        floatingJoystickController = [[FloatingJoystickController alloc] init];
+    }
+    [touchOwnershipManager resetAll];
+    [floatingJoystickController configureWithProfile:profile
+                                    overlayContainer:self->_streamFrameTopLayerView
+                                       motionHandler:[MotionHandler sharedWithProfile:profile]];
+    [touchOwnershipManager updateConfigurationWithProfile:profile
+                                         hasBoundGestures:NO
+                                       maxCoarrivalWindow:0.10
+                                     maxHorizontalSpacing:80.0
+                                     maxVerticalDeviation:45.0];
+
     touchMode = profile.touchMode;
+    if (profile.floatingJoystickEnabled) {
+        // Floating Joystick mode disables blank-area mouse simulation and native touch.
+        self->touchHandler = nil;
+        sessionTouchHandler = nil;
+        keyboardToggleRecognizer.immediateTriggering = false;
+        return;
+    }
     switch (touchMode) {
         case TouchModeNative:
             keyboardToggleRecognizer.immediateTriggering = false;
@@ -1296,6 +1321,13 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
         [self.streamFrameVC bringFloatingKeyboardButtonToFront];
 #endif
         [self updateTouchHandlerWithProfile:profile];
+#if !TARGET_OS_TV
+        if (!OnScreenWidgetView.editMode) {
+            NSArray<OnScreenWidgetView *> *allWidgets = OnScreenWidgetView.mapping.allValues;
+            [self->floatingJoystickController applyMutualExclusionWithWidgets:allWidgets
+                                                             onScreenControls:self->_onScreenControls];
+        }
+#endif
         if (reloadWidgets && !OnScreenWidgetView.editMode) {
             // All parents/sequences are now mapped, including dynamically embedded widgets.
             [OnScreenWidgetView refreshVisibilityMaterials];
@@ -1569,6 +1601,44 @@ static CGFloat previousRollAngle = 0;
     [self startInteractionTimer];
     
     NSSet* targetTouches = nonPencilTouches ? nonPencilTouches : touches;
+    if (targetTouches.count == 0) {
+        return;
+    }
+
+    if (!touchOwnershipManager) {
+        touchOwnershipManager = [[TouchOwnershipManager alloc] init];
+    }
+    if (!floatingJoystickController) {
+        floatingJoystickController = [[FloatingJoystickController alloc] init];
+    }
+
+    UIView *canvasView = self->_streamFrameTopLayerView ?: self;
+
+    if (floatingJoystickController.isEnabled) {
+        if ([self isOnScreenWidgetEnabled]) {
+            [self->_onScreenControls handleTouchDownEvent:targetTouches];
+        }
+        NSSet *oscCaptured = OnScreenControls.touchesCapturedByOnScreenControls;
+        for (UITouch *touch in targetTouches) {
+            BOOL isLegacyHit = [oscCaptured containsObject:touch];
+            TouchOwnership ownership = [touchOwnershipManager registerBeganTouch:touch
+                                                                          inView:canvasView
+                                                                    isSystemOrUI:NO
+                                                                     isWidgetHit:isLegacyHit];
+            if (ownership == TouchOwnershipLeftFloatingJoystick || ownership == TouchOwnershipRightFloatingJoystick) {
+                FloatingJoystickSide side = (ownership == TouchOwnershipLeftFloatingJoystick) ? FloatingJoystickSideLeft : FloatingJoystickSideRight;
+                NSUInteger touchId = [TouchOwnershipManager touchIdentifierForTouch:touch];
+                CGPoint loc = [touch locationInView:canvasView];
+                [floatingJoystickController beginStickSide:side
+                                                   touchId:touchId
+                                                    origin:loc
+                                              currentPoint:loc
+                                                 timestamp:touch.timestamp];
+            }
+        }
+        return;
+    }
+
     if(touchMode != TouchModeAbsolute){
         if([self isOnScreenWidgetEnabled]) [self->_onScreenControls handleTouchDownEvent:targetTouches];
         [self->touchHandler touchesBegan:targetTouches withEvent:event];
@@ -1746,6 +1816,26 @@ static CGFloat previousRollAngle = 0;
     hasUserInteracted = YES;
     
     NSSet* targetTouches = nonPencilTouches ? nonPencilTouches : touches;
+    if (targetTouches.count == 0) {
+        return;
+    }
+
+    if (floatingJoystickController.isEnabled) {
+        UIView *canvasView = self->_streamFrameTopLayerView ?: self;
+        for (UITouch *touch in targetTouches) {
+            TouchOwnership ownership = [touchOwnershipManager registerMovedTouch:touch inView:canvasView];
+            if (ownership == TouchOwnershipLeftFloatingJoystick || ownership == TouchOwnershipRightFloatingJoystick) {
+                FloatingJoystickSide side = (ownership == TouchOwnershipLeftFloatingJoystick) ? FloatingJoystickSideLeft : FloatingJoystickSideRight;
+                NSUInteger touchId = [TouchOwnershipManager touchIdentifierForTouch:touch];
+                CGPoint loc = [touch locationInView:canvasView];
+                [floatingJoystickController moveStickSide:side touchId:touchId currentPoint:loc];
+            }
+        }
+        if ([self isOnScreenWidgetEnabled]) {
+            [self->_onScreenControls handleTouchMovedEvent:targetTouches];
+        }
+        return;
+    }
     
     if(!touchHandler) {
         [sessionTouchHandler touchesMoved:targetTouches withEvent:event];
@@ -1906,6 +1996,24 @@ static CGFloat previousRollAngle = 0;
     hasUserInteracted = YES;
     
     NSSet* targetTouches = nonPencilTouches ? nonPencilTouches : touches;
+    if (targetTouches.count == 0) {
+        return;
+    }
+
+    if (floatingJoystickController.isEnabled) {
+        for (UITouch *touch in targetTouches) {
+            TouchOwnership ownership = [touchOwnershipManager registerEndedOrCancelledTouch:touch];
+            if (ownership == TouchOwnershipLeftFloatingJoystick || ownership == TouchOwnershipRightFloatingJoystick) {
+                FloatingJoystickSide side = (ownership == TouchOwnershipLeftFloatingJoystick) ? FloatingJoystickSideLeft : FloatingJoystickSideRight;
+                NSUInteger touchId = [TouchOwnershipManager touchIdentifierForTouch:touch];
+                [floatingJoystickController endStickSide:side touchId:touchId];
+            }
+        }
+        if ([self isOnScreenWidgetEnabled]) {
+            [self->_onScreenControls handleTouchUpEvent:targetTouches];
+        }
+        return;
+    }
     
     if(!touchHandler) {
         [sessionTouchHandler touchesEnded:targetTouches withEvent:event];
@@ -1921,6 +2029,21 @@ static CGFloat previousRollAngle = 0;
 }
 
 - (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
+#if !TARGET_OS_TV
+    if (floatingJoystickController.isEnabled) {
+        for (UITouch *touch in touches) {
+            TouchOwnership ownership = [touchOwnershipManager registerEndedOrCancelledTouch:touch];
+            if (ownership == TouchOwnershipLeftFloatingJoystick || ownership == TouchOwnershipRightFloatingJoystick) {
+                FloatingJoystickSide side = (ownership == TouchOwnershipLeftFloatingJoystick) ? FloatingJoystickSideLeft : FloatingJoystickSideRight;
+                NSUInteger touchId = [TouchOwnershipManager touchIdentifierForTouch:touch];
+                [floatingJoystickController endStickSide:side touchId:touchId];
+            }
+        }
+        if ([self isOnScreenWidgetEnabled]) {
+            [self->_onScreenControls handleTouchUpEvent:touches];
+        }
+    }
+#endif
     [touchHandler touchesCancelled:touches withEvent:event];
 #if !TARGET_OS_TV
     if (touchMode == TouchModeNativeOnly) return; //This is a native touch oriented fork, in pure native touch mode, this call back method deals with native touch only.
@@ -2260,8 +2383,19 @@ static CGFloat previousRollAngle = 0;
 
 #endif
 
-- (void)cleanUp{
+- (void)resetTouchAndVirtualInputState {
     [VirtualInputCleanupBridge releaseAllVirtualInputs];
+#if !TARGET_OS_TV
+    [touchOwnershipManager resetAll];
+    [floatingJoystickController resetAllSticks];
+    if ([sessionTouchHandler isKindOfClass:[RelativeTouchHandler class]]) {
+        [(RelativeTouchHandler*)sessionTouchHandler reset];
+    }
+#endif
+}
+
+- (void)cleanUp{
+    [self resetTouchAndVirtualInputState];
 #if TARGET_OS_TV
     tvOSRemoteTextInputLoopActive = NO;
     [GamepadNavigationIllustrationHud setTvOSSystemTextInputActive:NO];

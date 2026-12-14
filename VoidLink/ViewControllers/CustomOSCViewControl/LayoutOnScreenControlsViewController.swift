@@ -44,6 +44,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     private weak var layoutDirectionAlert: UIAlertController?
 
     private let gridOverlayView = GridOverlayView(frame: .zero)
+    private let floatingJoystickDividerView = FloatingJoystickEditorDividerView(frame: .zero)
     private let selectionController = WidgetSelectionController()
     private let selectionOverlayView = EditorSelectionOverlayView(frame: .zero)
     private let quickActionBar = WidgetQuickActionBar()
@@ -88,6 +89,19 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         btn.tintColor = .systemTeal
         btn.accessibilityLabel = LocalizationHelper.localizedString(forKey: "Grid & Snapping")
         btn.addTarget(self, action: #selector(gridSettingsTapped(_:)), for: .touchUpInside)
+        return btn
+    }()
+
+    private lazy var floatingJoystickButton: UIButton = {
+        let btn = UIButton(type: .system)
+        if #available(iOS 13.0, *) {
+            btn.setImage(UIImage(systemName: "gamecontroller"), for: .normal)
+        } else {
+            btn.setTitle(LocalizationHelper.localizedString(forKey: "Stick"), for: .normal)
+        }
+        btn.tintColor = .systemTeal
+        btn.accessibilityLabel = LocalizationHelper.localizedString(forKey: "Floating Joystick Mode")
+        btn.addTarget(self, action: #selector(floatingJoystickSettingsTapped(_:)), for: .touchUpInside)
         return btn
     }()
 
@@ -575,6 +589,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         super.viewDidLayoutSubviews()
         updateWidgetAlphaOutline()
         refreshGridOverlay()
+        refreshFloatingJoystickDivider()
         refreshSelectionOverlay()
     }
 
@@ -711,6 +726,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
             self.widgetPanelStack.isHidden = true
             self.updateUndoButtonState()
             self.refreshSelectionOverlay()
+            self.refreshFloatingJoystickDivider()
 
             if !self.quickSwitchEnabled {
                 self.originalTrackPointEnabled = OnScreenWidgetView.trackPointEnabled
@@ -878,6 +894,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
             self.loadWidgets(from: profile, to: destination)
             self.updateUndoButtonState()
             self.refreshSelectionOverlay()
+            self.refreshFloatingJoystickDivider()
             if let destination, destination === self.onboardingImportFolderWidget,
                profile.name == self.layoutEditorOnboarding?.layoutEditorOnboardingImportProfileName,
                !destination.sequenceSet.isEmpty {
@@ -2004,7 +2021,55 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
             let insertIndex = max(0, toolbarStackView.arrangedSubviews.count - 1)
             toolbarStackView.insertArrangedSubview(gridSettingsButton, at: insertIndex)
         }
+        if !toolbarStackView.arrangedSubviews.contains(floatingJoystickButton) {
+            let insertIndex = max(0, toolbarStackView.arrangedSubviews.count - 1)
+            toolbarStackView.insertArrangedSubview(floatingJoystickButton, at: insertIndex)
+        }
+        floatingJoystickDividerView.frame = view.bounds
+        floatingJoystickDividerView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        floatingJoystickDividerView.onSplitRatioChanged = { [weak self] ratio in
+            guard let self else { return }
+            let profile = self.profilesManager.getSelectedProfile()
+            profile.floatingJoystickSplitRatio = ratio
+        }
+        floatingJoystickDividerView.onSplitRatioDragEnded = { [weak self] ratio in
+            guard let self else { return }
+            let profile = self.profilesManager.getSelectedProfile()
+            profile.floatingJoystickSplitRatio = ratio
+            self.profilesManager.replaceSelectedProfile(with: profile, overwriteDefault: true)
+            self.refreshFloatingJoystickDivider()
+        }
+        view.insertSubview(floatingJoystickDividerView, aboveSubview: gridOverlayView)
         refreshGridOverlay()
+        refreshFloatingJoystickDivider()
+    }
+
+    @objc func refreshFloatingJoystickDivider() {
+        guard isViewLoaded, let profilesManager else { return }
+        let profile = profilesManager.getSelectedProfile()
+        let config = FloatingJoystickConfig.from(profile: profile)
+        floatingJoystickDividerView.frame = view.bounds
+        floatingJoystickDividerView.update(config: config, canvasRect: effectiveEditorCanvasBounds)
+        floatingJoystickButton.tintColor = config.enabled ? .systemYellow : .systemTeal
+    }
+
+    @objc private func floatingJoystickSettingsTapped(_ sender: UIButton) {
+        let profile = profilesManager.getSelectedProfile()
+        let currentConfig = FloatingJoystickConfig.from(profile: profile)
+        let vc = FloatingJoystickSettingsViewController(config: currentConfig) { [weak self] updated in
+            guard let self else { return }
+            let activeProfile = self.profilesManager.getSelectedProfile()
+            updated.apply(to: activeProfile)
+            self.profilesManager.replaceSelectedProfile(with: activeProfile, overwriteDefault: true)
+            self.refreshFloatingJoystickDivider()
+        }
+        if let popover = vc.popoverPresentationController {
+            popover.sourceView = sender
+            popover.sourceRect = sender.bounds
+            popover.permittedArrowDirections = [.up, .down]
+            popover.delegate = self
+        }
+        present(vc, animated: true)
     }
 
     @objc func refreshGridOverlay() {

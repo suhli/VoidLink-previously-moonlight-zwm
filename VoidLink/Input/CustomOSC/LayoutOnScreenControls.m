@@ -299,7 +299,8 @@
             if (subview.isHidden || !subview.isUserInteractionEnabled) {
                 continue;
             }
-            if (CGRectContainsPoint(subview.frame, touchLocation)) {
+            CGPoint localPoint = [subview convertPoint:touchLocation fromView:self._view];
+            if ([subview pointInside:localPoint withEvent:event]) {
                 if (![subview isKindOfClass:[CALayer class]]) {
                     return;
                 }
