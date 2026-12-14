@@ -22,10 +22,32 @@ Dates below reflect the actual Git commit timestamps recorded in this repository
 - **2026-12-14 (`25eb279b`) — Compliance & Provenance Documentation**:
   - Added `CHANGELOG.md`, `docs/DEPENDENCIES.md`, `THIRD-PARTY-NOTICES.txt`, and verbatim `licenses/` (`LGPL-2.1.txt`, `Apache-2.0.txt`, `Swift-Runtime-Library-Exception.txt`).
   - Added GPLv3 Section 5(a) modification notices with dates to the 23 source files modified by this fork.
-- **2026-12-14 (Source-Built Native Dependencies & CI Cache Toggle)**:
+- **2026-12-14 (`18c66291`) — Source-Built Native Dependencies & CI Cache Toggle**:
   - Added `BuildScripts/build-ios-deps.sh` to build `FFmpeg 6.1.2` (`LGPL-2.1-or-later`), `SDL2 2.32.10` (`Zlib`), `Opus 1.4` (`BSD-3-Clause`), and `OpenSSL 3.3.2` (`Apache-2.0`) for iOS `arm64` directly from SHA256-verified official upstream source tarballs.
   - Replaced the prebuilt SwiftPM `OpenSSL-Package` binary target in `VoidLink.xcodeproj`, `moonlight-common.xcodeproj`, and `Package.resolved` with locally source-built static `libs/OpenSSL/lib/iOS/lib{ssl,crypto}.a`.
   - Integrated `BuildScripts/build-ios-deps.sh` and `actions/cache` into `.github/workflows/build.yml`, adding a manual boolean `discard_cache` input to force clean source rebuilds on demand.
+- **2026-12-14 (`7c433067`) — Configurable Grid Snapping & Unified Alignment Guidelines**:
+  - Added `VoidLink/LayoutEditor/GridSnapEngine.swift` with canvas-relative `GridOverlayView`, `GridSnapPreferences` (`UserDefaults`), `GridSettingsViewController`, deterministic smart-guideline + grid snapping with hysteresis, proportional aspect-preserving size snapping, and debounced haptic feedback.
+  - Unified snapping and alignment guideline calculation across `OnScreenWidgetView.swift`, `LayoutOnScreenControls.h/.m`, and `LayoutOnScreenControlsViewController.swift`, preserving initial finger-to-center drag offset for both custom widgets and legacy OSC layers.
+- **2026-12-14 (`d3a069aa`) — Layout Editor Interaction Overhaul & Unified Undo**:
+  - Added `VoidLink/LayoutEditor/WidgetSelectionController.swift`, `WidgetQuickActionBar.swift`, and `LayoutUndoManager.swift`.
+  - Changed single-tap selection to highlight only (with dashed edit outlines for fully transparent widgets) without auto-opening the detail config panel; tapping blank canvas deselects and closes panels/bars cleanly.
+  - Added two-finger proportional pinch resize anchored to component center with grid size snapping while suppressing single-finger drag, long-press, and double-tap during pinch.
+  - Added long-press (`480ms`) floating `WidgetQuickActionBar` (undo, non-blocking undoable delete, detail config, background opacity slider) with automatic safe-area/edge placement, and removed drag-to-trash as the primary deletion flow.
+  - Added rapid double-tap overlap cycling ordered front-to-back by Z-order without changing component layering, and replaced per-widget position-only undo with snapshot-based `LayoutUndoManager` covering move, resize, opacity, delete, add, edit, Z-order, and folder/batch actions.
+- **2026-12-14 (`1b8fff50`) — Long-Press Lock, Continuous Auto-Tap & Multi-Source Input Ownership**:
+  - Added `VoidLink/Input/ButtonActivationController.swift` providing `VirtualInputStateManager` (reference-counted multi-source ownership for gamepad buttons, analog triggers, keyboard keys, and mouse buttons) and `ButtonActivationController` (edge-aware drag-to-target lock & `SafeTimer`-based continuous auto-tap with mutual exclusion and corner status badges).
+  - Extended `OnScreenButtonState` (`NSSecureCoding` backward-compatible defaults, disabled by default), `OSCProfilesManager`, `OnScreenWidgetView`, `StreamView`, and `LayoutOnScreenControlsViewController` detail panel controls for eligible button widgets.
+- **2026-12-14 (`2eaf41d4`) — Unified Touch Ownership Manager & Floating Joystick Mode**:
+  - Added `VoidLink/Input/TouchOwnershipManager.swift` (`TouchOwnershipArbitrator` / `TouchOwnershipManager`) and `VoidLink/Input/FloatingJoystickController.swift` (`FloatingJoystickMath`, `FloatingJoystickController`, `FloatingJoystickEditorDividerView`, `FloatingJoystickSettingsViewController`).
+  - Persisted per-profile Floating Joystick settings on `OSCProfile` (disabled by default) with normalized split ratio, independent left/right zone enables/radii/sensitivity/deadzones/axis inversion, fixed vs. dynamic-follow origin, circular clamping, touch-only indicators, optional L3/R3 double-tap, gyro mixing, and non-destructive runtime suppression of fixed virtual sticks, touchpad widgets, and blank-area mouse/native touch.
+  - Added `StreamView.resetTouchAndVirtualInputState` and hooked cleanup across `touchesCancelled`, disconnect/exit, background/resign-active, profile/mode switches, menus, layout editor entry, rotation, and gamepad presence changes without clearing physical controller input.
+- **2026-12-14 (`b1a209cb`) — Multi-Finger Gesture Mapping & Conflict Arbitration**:
+  - Added `VoidLink/Input/GestureMappingController.swift` (`MultiFingerGestureStateMachine`, `GestureMappingController`, `GestureMappingSettingsViewController`) supporting 2- and 3-finger side-by-side press and swipe-down mapped to `CommandManager` gamepad buttons and analog triggers (`LT`/`RT`), persisted per `OSCProfile` (all unbound by default) with `NSData.self` secure-coding support in `OSCProfilesManager`.
+  - Integrated gesture disambiguation with `TouchOwnershipManager` and `StreamView` (zero latency when unbound, strict 2- vs. 3-finger and press-vs.-swipe prefix disambiguation, dual-stick fallback preserving initial touch origins, and `CustomTapGestureRecognizer` suppression for soft-keyboard / right-click coexistence).
+- **2026-12-14 (`7c76d157`) — Localization, Swift/ObjC Bridging Hardening & Unit Test Suites**:
+  - Added 65 English and Simplified Chinese (`zh-Hans`) localization keys to `VoidLink/Localization/Localizable.xcstrings`.
+  - Added UI-independent XCTest suites under `VoidLinkTests/` (`GridSnapEngineTests.swift`, `LayoutEditorLogicTests.swift`, `ButtonActivationTests.swift`, `FloatingJoystickAndOwnershipTests.swift`, `GestureMappingStateMachineTests.swift`) and explicit `NS_SWIFT_NAME` / `@objc` bridging annotations.
 
 ### Changed
 - **2026-12-14 (`85a52319`) — SemVer Prerelease Version Support in CI**:
@@ -58,3 +80,10 @@ Dates below reflect the actual Git commit timestamps recorded in this repository
 | `2026-12-14` | `85a52319` | `ci: support SemVer prerelease suffixes in release version input` |
 | `2026-12-14` | `15eba854` | `ci: strip inherited signatures from prebuilt embedded frameworks before IPA packaging` |
 | `2026-12-14` | `25eb279b` | `docs(compliance): add dependency audit, third-party notices, changelog, and CI license bundling` |
+| `2026-12-14` | `18c66291` | `ci: build FFmpeg, SDL2, Opus, and OpenSSL from official sources with cache toggle` |
+| `2026-12-14` | `7c433067` | `feat(layout-editor): add configurable grid snapping and unified alignment guidelines` |
+| `2026-12-14` | `d3a069aa` | `feat(layout-editor): overhaul selection, pinch resize, quick action bar, overlap cycling, and unified undo` |
+| `2026-12-14` | `1b8fff50` | `feat(input): add long-press lock, continuous auto-tap, and multi-source virtual input ownership` |
+| `2026-12-14` | `2eaf41d4` | `feat(input): add unified touch ownership manager and floating joystick mode` |
+| `2026-12-14` | `b1a209cb` | `feat(input): add multi-finger gesture mapping state machine, config UI, and conflict arbitration` |
+| `2026-12-14` | `7c76d157` | `test(input,layout-editor): add localization, Swift/ObjC bridging hardening, and unit test suites` |
