@@ -253,8 +253,12 @@ jobs:
             exit 1
           fi
 
+          xcode_version_num="$(echo "$xcode_ver_line" | sed -E 's/^Xcode[[:space:]]+//')"
+          xcode_build_num="$(echo "$xcode_build_line" | sed -E 's/^Build version[[:space:]]+//')"
           {
             echo "xcode_summary=${xcode_ver_line} (${xcode_build_line})"
+            echo "xcode_version=${xcode_version_num}"
+            echo "xcode_build=${xcode_build_num}"
             echo "ios_sdk_version=${ios_sdk_version}"
           } >> "$GITHUB_OUTPUT"
 
@@ -325,6 +329,12 @@ jobs:
             echo "EOF_DEPS_MANIFEST"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Run build metadata generator unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s BuildScripts/tests -p 'test_*.py' -v
+
       - name: Verify shared scheme and resolve Swift packages
         shell: bash
         run: |
@@ -347,8 +357,14 @@ jobs:
       - name: Build Unsigned Release Archive (iOS arm64)
         shell: bash
         env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
           MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
           BUILD_VERSION: ${{ steps.version.outputs.build_version }}
+          DEPS_SOURCE_MODE: ${{ steps.deps.outputs.source_mode }}
+          XCODE_VERSION: ${{ steps.xcode.outputs.xcode_version }}
+          XCODE_BUILD: ${{ steps.xcode.outputs.xcode_build }}
+          IOS_SDK_VERSION: ${{ steps.xcode.outputs.ios_sdk_version }}
         run: |
           set -euo pipefail
 
@@ -366,6 +382,17 @@ jobs:
             ONLY_ACTIVE_ARCH=NO \
             MARKETING_VERSION="${MARKETING_VERSION}" \
             CURRENT_PROJECT_VERSION="${BUILD_VERSION}" \
+            VOIDLINK_RELEASE_VERSION="${RELEASE_VERSION}" \
+            VOIDLINK_RELEASE_TAG="${RELEASE_TAG}" \
+            VOIDLINK_DEPS_MANIFEST="$PWD/build/deps-ios-arm64/manifest.txt" \
+            VOIDLINK_DEPS_SOURCE_MODE="${DEPS_SOURCE_MODE}" \
+            VOIDLINK_XCODE_VERSION="${XCODE_VERSION}" \
+            VOIDLINK_XCODE_BUILD="${XCODE_BUILD}" \
+            VOIDLINK_SDK_VERSION="${IOS_SDK_VERSION}" \
+            GITHUB_RUN_ID="${GITHUB_RUN_ID}" \
+            GITHUB_REPOSITORY="${GITHUB_REPOSITORY}" \
+            GITHUB_SERVER_URL="${GITHUB_SERVER_URL}" \
+            GITHUB_REF_NAME="${GITHUB_REF_NAME}" \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY="" \
             EXPANDED_CODE_SIGN_IDENTITY="" \
@@ -381,6 +408,7 @@ jobs:
         id: package
         shell: bash
         env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
           MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
           BUILD_VERSION: ${{ steps.version.outputs.build_version }}
           IPA_NAME: ${{ steps.version.outputs.ipa_name }}
@@ -402,7 +430,15 @@ jobs:
 
           ditto "$archive_app" "$staged_app"
 
-          # Bundle GPLv3 LICENSE and third-party license/copyright notices into the app bundle.
+          # Verify BuildMetadata/*, GPLv3 LICENSE/notices, full release version match,
+          # secret/path hygiene, and absence of upstream publisher/ICP strings in VoidLink.app.
+          required_metadata_files=(
+            "BuildMetadata/AppMetadata.json"
+            "BuildMetadata/BuildInfo.json"
+            "BuildMetadata/Contributors.json"
+            "BuildMetadata/Dependencies.json"
+            "BuildMetadata/CHANGELOG.md"
+          )
           required_license_files=(
             "LICENSE.txt"
             "THIRD-PARTY-NOTICES.txt"
@@ -410,14 +446,9 @@ jobs:
             "licenses/Apache-2.0.txt"
             "licenses/Swift-Runtime-Library-Exception.txt"
           )
-          mkdir -p "${staged_app}/licenses"
-          for rel_license in "${required_license_files[@]}"; do
-            if [[ ! -s "$rel_license" ]]; then
-              echo "::error::Required license/notice file missing or empty: ${rel_license}"
-              exit 1
-            fi
-            cp "$rel_license" "${staged_app}/${rel_license}"
-          done
+          python3 BuildScripts/generate-app-metadata.py \
+            --verify-bundle "$staged_app" \
+            --expected-release-version "$RELEASE_VERSION"
 
           info_plist="${staged_app}/Info.plist"
           if [[ ! -f "$info_plist" ]]; then
@@ -515,6 +546,12 @@ jobs:
             echo "::error::Packaged IPA is missing Payload/VoidLink.app/Info.plist"
             exit 1
           fi
+          for rel_meta in "${required_metadata_files[@]}"; do
+            if ! grep -Fq "Payload/VoidLink.app/${rel_meta}" <<< "$ipa_listing"; then
+              echo "::error::Packaged IPA is missing Payload/VoidLink.app/${rel_meta}"
+              exit 1
+            fi
+          done
           for rel_license in "${required_license_files[@]}"; do
             if ! grep -Fq "Payload/VoidLink.app/${rel_license}" <<< "$ipa_listing"; then
               echo "::error::Packaged IPA is missing Payload/VoidLink.app/${rel_license}"

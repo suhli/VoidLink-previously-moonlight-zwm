@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "projectName": "VoidLink",
+  "forkBadge": "Unofficial Fork",
+  "forkSubtitle": "Independently maintained personal fork of VoidLink",
+  "projectDescription": "An unofficial, independently maintained iOS/iPadOS/tvOS game streaming client fork based on VoidLink (originally derived from Moonlight iOS).",
+  "licenseIdentifier": "GPL-3.0",
+  "lineage": [
+    "Moonlight iOS",
+    "VoidLink",
+    "Current Fork"
+  ],
+  "forkBaseCommit": "201ecd73b157145b369196c8aaadacc7207eb374",
+  "repositories": {
+    "fork": {
+      "id": "fork",
+      "name": "Current Fork (suhli)",
+      "role": "Current Fork",
+      "url": "https://github.com/suhli/VoidLink-previously-moonlight-zwm",
+      "releasesUrl": "https://github.com/suhli/VoidLink-previously-moonlight-zwm/releases",
+      "branch": "dev",
+      "description": "Unofficial personal fork maintained independently on the dev branch."
+    },
+    "upstream": {
+      "id": "upstream",
+      "name": "VoidLink (Upstream)",
+      "role": "Upstream Project",
+      "url": "https://github.com/The-Fried-Fish/VoidLink-previously-moonlight-zwm",
+      "branch": "Integration",
+      "description": "Upstream VoidLink project by True砖家 (True Zhuanjia) and community contributors."
+    },
+    "original": {
+      "id": "original",
+      "name": "Moonlight iOS",
+      "role": "Original Project",
+      "url": "https://github.com/moonlight-stream/moonlight-ios",
+      "branch": "master",
+      "description": "Original open-source Moonlight Game Streaming client for iOS and tvOS."
+    }
+  },
+  "independenceNotice": "This build is an independently maintained unofficial personal fork, not the official upstream App Store release. It is not affiliated with, authorized by, or endorsed by the upstream VoidLink authors or the Moonlight Game Streaming Project.",
+  "requiredAttributions": [
+    {
+      "id": "moonlight",
+      "name": "Moonlight Game Streaming Project",
+      "role": "Original Project (moonlight-iOS / moonlight-common-c)",
+      "copyright": "Copyright © Moonlight Game Streaming Project and contributors",
+      "url": "https://github.com/moonlight-stream/moonlight-ios"
+    },
+    {
+      "id": "voidlink",
+      "name": "True砖家 (True Zhuanjia) & VoidLink Contributors",
+      "role": "Upstream Project (VoidLink)",
+      "copyright": "Copyright © True砖家 (True Zhuanjia) and VoidLink contributors",
+      "url": "https://github.com/The-Fried-Fish/VoidLink-previously-moonlight-zwm"
+    },
+    {
+      "id": "fork",
+      "name": "suhli",
+      "role": "Unofficial Fork Maintainer (dev branch)",
+      "copyright": "Modified in unofficial fork under GNU GPL v3.0",
+      "url": "https://github.com/suhli/VoidLink-previously-moonlight-zwm"
+    }
+  ],
+  "upstreamNamedContributors": [
+    "TrueZhuangJia",
+    "stefanilijev97",
+    "Acaki",
+    "seastwood",
+    "Danos0100",
+    "xzzpig",
+    "King0fSpace"
+  ]
+}
