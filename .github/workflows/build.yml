@@ -509,24 +509,25 @@ jobs:
             zip -qry "$ipa_path" Payload
           )
 
-          # Sanity-check IPA archive contents.
-          if ! unzip -l "$ipa_path" | grep -q 'Payload/VoidLink.app/Info.plist'; then
+          # Sanity-check IPA archive contents (capture listing once to avoid SIGPIPE with pipefail + grep -q).
+          ipa_listing="$(unzip -l "$ipa_path")"
+          if ! grep -Fq 'Payload/VoidLink.app/Info.plist' <<< "$ipa_listing"; then
             echo "::error::Packaged IPA is missing Payload/VoidLink.app/Info.plist"
             exit 1
           fi
           for rel_license in "${required_license_files[@]}"; do
-            if ! unzip -l "$ipa_path" | grep -q "Payload/VoidLink.app/${rel_license}"; then
+            if ! grep -Fq "Payload/VoidLink.app/${rel_license}" <<< "$ipa_listing"; then
               echo "::error::Packaged IPA is missing Payload/VoidLink.app/${rel_license}"
               exit 1
             fi
           done
-          if unzip -l "$ipa_path" | grep -qE '(_CodeSignature|embedded\.mobileprovision|CodeResources)'; then
+          if grep -qE '(_CodeSignature|embedded\.mobileprovision|CodeResources)' <<< "$ipa_listing"; then
             echo "::error::Packaged IPA unexpectedly contains signature or provisioning profile entries."
             exit 1
           fi
-          if unzip -l "$ipa_path" | grep -iq 'easytier'; then
+          if grep -iq 'easytier' <<< "$ipa_listing"; then
             echo "::error::Packaged IPA unexpectedly contains EasyTier entries."
-            unzip -l "$ipa_path" | grep -i 'easytier' || true
+            grep -i 'easytier' <<< "$ipa_listing" || true
             exit 1
           fi
 

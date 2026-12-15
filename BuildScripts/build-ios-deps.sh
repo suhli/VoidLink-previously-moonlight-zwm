@@ -185,6 +185,30 @@ verify_arm64_static_lib() {
   fi
 }
 
+verify_symbol_present() {
+  local lib_path="$1"
+  local symbol="$2"
+  local context="${3:-}"
+  local symbols
+  symbols="$(nm -gU "$lib_path")"
+  if ! grep -Fq -- "$symbol" <<< "$symbols"; then
+    if [[ -n "$context" ]]; then
+      echo "ERROR: Built $(basename "$lib_path") is missing ${symbol} (${context})" >&2
+    else
+      echo "ERROR: Built $(basename "$lib_path") is missing ${symbol}" >&2
+    fi
+    exit 1
+  fi
+}
+
+lib_strings_match() {
+  local lib_path="$1"
+  local pattern="$2"
+  local content
+  content="$(strings "$lib_path")"
+  grep -qE -- "$pattern" <<< "$content"
+}
+
 echo "=== Building iOS arm64 dependencies from official sources ==="
 echo "Toolchain: ${XCODE_VERSION} (iOS SDK ${IOS_SDK_VERSION}, min iOS ${MIN_IOS_VERSION})"
 echo "Parallel jobs: ${JOBS}"
@@ -249,22 +273,16 @@ verify_arm64_static_lib "${DEPS_OUTPUT_DIR}/FFmpeg/lib/iOS/libavcodec.a"
 verify_arm64_static_lib "${DEPS_OUTPUT_DIR}/FFmpeg/lib/iOS/libavformat.a"
 verify_arm64_static_lib "${DEPS_OUTPUT_DIR}/FFmpeg/lib/iOS/libavutil.a"
 
-if ! strings "${DEPS_OUTPUT_DIR}/FFmpeg/lib/iOS/libavutil.a" | grep -q "LGPL version 2.1 or later"; then
+if ! lib_strings_match "${DEPS_OUTPUT_DIR}/FFmpeg/lib/iOS/libavutil.a" "LGPL version 2\.1 or later"; then
   echo "ERROR: Built FFmpeg does not report LGPL-2.1-or-later license." >&2
   exit 1
 fi
-if strings "${DEPS_OUTPUT_DIR}/FFmpeg/lib/iOS/libavutil.a" | grep -qE -- "--enable-gpl|--enable-nonfree"; then
+if lib_strings_match "${DEPS_OUTPUT_DIR}/FFmpeg/lib/iOS/libavutil.a" "--enable-gpl|--enable-nonfree"; then
   echo "ERROR: Built FFmpeg unexpectedly has GPL or nonfree flags enabled." >&2
   exit 1
 fi
-if ! nm -gU "${DEPS_OUTPUT_DIR}/FFmpeg/lib/iOS/libavformat.a" | grep -q "ff_isom_write_av1c"; then
-  echo "ERROR: Built libavformat.a is missing ff_isom_write_av1c required by VideoDecoderRenderer.m" >&2
-  exit 1
-fi
-if ! nm -gU "${DEPS_OUTPUT_DIR}/FFmpeg/lib/iOS/libavcodec.a" | grep -q "ff_cbs_init"; then
-  echo "ERROR: Built libavcodec.a is missing ff_cbs_init required by VideoDecoderRenderer.m" >&2
-  exit 1
-fi
+verify_symbol_present "${DEPS_OUTPUT_DIR}/FFmpeg/lib/iOS/libavformat.a" "ff_isom_write_av1c" "required by VideoDecoderRenderer.m"
+verify_symbol_present "${DEPS_OUTPUT_DIR}/FFmpeg/lib/iOS/libavcodec.a" "ff_cbs_init" "required by VideoDecoderRenderer.m"
 echo "FFmpeg ${FFMPEG_VERSION} built and verified (LGPL-2.1-or-later, AV1 CBS + av1C symbols present)."
 
 # ---------------------------------------------------------------------------
@@ -296,10 +314,7 @@ mkdir -p "${DEPS_OUTPUT_DIR}/SDL2/include" "${DEPS_OUTPUT_DIR}/SDL2/lib/iOS"
 cp -R "${SDL2_PREFIX}/include/SDL2/." "${DEPS_OUTPUT_DIR}/SDL2/include/"
 cp "${SDL2_PREFIX}/lib/libSDL2.a" "${DEPS_OUTPUT_DIR}/SDL2/lib/iOS/libSDL2.a"
 verify_arm64_static_lib "${DEPS_OUTPUT_DIR}/SDL2/lib/iOS/libSDL2.a"
-if ! nm -gU "${DEPS_OUTPUT_DIR}/SDL2/lib/iOS/libSDL2.a" | grep -q "_SDL_OpenAudioDevice"; then
-  echo "ERROR: Built libSDL2.a is missing _SDL_OpenAudioDevice" >&2
-  exit 1
-fi
+verify_symbol_present "${DEPS_OUTPUT_DIR}/SDL2/lib/iOS/libSDL2.a" "_SDL_OpenAudioDevice"
 echo "SDL2 ${SDL2_VERSION} built and verified."
 
 # ---------------------------------------------------------------------------
@@ -332,10 +347,7 @@ mkdir -p "${DEPS_OUTPUT_DIR}/opus/include" "${DEPS_OUTPUT_DIR}/opus/lib/iOS"
 cp -R "${OPUS_PREFIX}/include/." "${DEPS_OUTPUT_DIR}/opus/include/"
 cp "${OPUS_PREFIX}/lib/libopus.a" "${DEPS_OUTPUT_DIR}/opus/lib/iOS/libopus.a"
 verify_arm64_static_lib "${DEPS_OUTPUT_DIR}/opus/lib/iOS/libopus.a"
-if ! nm -gU "${DEPS_OUTPUT_DIR}/opus/lib/iOS/libopus.a" | grep -q "_opus_decoder_create"; then
-  echo "ERROR: Built libopus.a is missing _opus_decoder_create" >&2
-  exit 1
-fi
+verify_symbol_present "${DEPS_OUTPUT_DIR}/opus/lib/iOS/libopus.a" "_opus_decoder_create"
 echo "Opus ${OPUS_VERSION} built and verified."
 
 # ---------------------------------------------------------------------------
@@ -367,10 +379,7 @@ cp "${OPENSSL_PREFIX}/lib/libssl.a" "${DEPS_OUTPUT_DIR}/OpenSSL/lib/iOS/libssl.a
 cp "${OPENSSL_PREFIX}/lib/libcrypto.a" "${DEPS_OUTPUT_DIR}/OpenSSL/lib/iOS/libcrypto.a"
 verify_arm64_static_lib "${DEPS_OUTPUT_DIR}/OpenSSL/lib/iOS/libssl.a"
 verify_arm64_static_lib "${DEPS_OUTPUT_DIR}/OpenSSL/lib/iOS/libcrypto.a"
-if ! nm -gU "${DEPS_OUTPUT_DIR}/OpenSSL/lib/iOS/libcrypto.a" | grep -q "_PKCS12_create"; then
-  echo "ERROR: Built libcrypto.a is missing _PKCS12_create" >&2
-  exit 1
-fi
+verify_symbol_present "${DEPS_OUTPUT_DIR}/OpenSSL/lib/iOS/libcrypto.a" "_PKCS12_create"
 echo "OpenSSL ${OPENSSL_VERSION} built and verified."
 
 # ---------------------------------------------------------------------------
