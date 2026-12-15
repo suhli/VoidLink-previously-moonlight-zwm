@@ -1405,6 +1405,7 @@
 				"zh-Hant",
 				"zh-HK",
 				ko,
+				ja,
 			);
 			mainGroup = FB290CE519B2C406004C83CF;
 			packageReferences = (
