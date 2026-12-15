@@ -1323,23 +1323,57 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 }
 
 - (void)handleWidgetLayoutGesture{
-    [self prepareGameProfileSelector];
     [self openWidgetLayoutTool];
 }
+
+#if !TARGET_OS_TV
+// Both actions can be released by one slide over overlapping widgets. Claim the
+// editor session before saving, clearing widgets or changing controller state.
+- (BOOL)beginWidgetToolPresentation {
+    NSAssert(NSThread.isMainThread, @"Widget tools must be presented on the main thread");
+    if (!NSThread.isMainThread) return NO;
+    UIViewController *presented = self.presentedViewController;
+    BOOL toolboxIsClosing = presented == toolBoxViewController && presented.isBeingDismissed;
+    if (!_streamView || _streamView.widgetToolOpened || !self.view.window || self.isBeingDismissed ||
+        (presented && !toolboxIsClosing)) return NO;
+    _streamView.widgetToolOpened = YES;
+    return YES;
+}
+#endif
 
 - (void)openWidgetLayoutTool{
 #if TARGET_OS_TV
     return;
 #else
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self openWidgetLayoutTool];
+        });
+        return;
+    }
+    if (![self beginWidgetToolPresentation]) return;
     [_streamView resetTouchAndVirtualInputState];
     [_streamView saveStreamingGameProfileChanges];
-    _streamView.widgetToolOpened = true;
     [self->_streamView disableOnScreenControls];
     [self->_streamView clearOnScreenWidgets]; // clear all onScreenKeyboardButtons before entering edit mode
-    _layoutOnScreenControlsVC.quickSwitchEnabled = false;
-    _layoutOnScreenControlsVC.toolbarStackView.hidden = false;
-    _layoutOnScreenControlsVC.toolbarRootView.hidden = false;
-    [self presentViewController:_layoutOnScreenControlsVC animated:YES completion:nil];
+    // Create a fresh editor for every entry, including the on-screen widget action.
+    [self prepareGameProfileSelector];
+    LayoutOnScreenControlsViewController *controller = _layoutOnScreenControlsVC;
+    if (!controller) {
+        [self gameProfileSelectorClosed];
+        return;
+    }
+    controller.quickSwitchEnabled = false;
+    controller.toolbarStackView.hidden = false;
+    controller.toolbarRootView.hidden = false;
+    __weak typeof(self) weakSelf = self;
+    [self presentViewController:controller animated:YES completion:^{
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        if (!controller.presentingViewController && strongSelf->_streamView.widgetToolOpened && strongSelf->_layoutOnScreenControlsVC == controller) {
+            [strongSelf gameProfileSelectorClosed];
+        }
+    }];
 #endif
 }
 
@@ -1351,17 +1385,35 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     controller.modalPresentationStyle = UIModalPresentationFullScreen;
     [self presentViewController:controller animated:YES completion:nil];
 #else
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self openWidgetProfileTableWithPickProfile:pickProfile];
+        });
+        return;
+    }
+    if (![self beginWidgetToolPresentation]) return;
     [_streamView resetTouchAndVirtualInputState];
     [_streamView saveStreamingGameProfileChanges];
-    _streamView.widgetToolOpened = true;
     [self->_streamView disableOnScreenControls];
     [self->_streamView clearOnScreenWidgets]; // clear all onScreenKeyboardButtons before entering edit mode
-    _layoutOnScreenControlsVC.quickSwitchEnabled = true;
-    _layoutOnScreenControlsVC.toolbarStackView.hidden = true;
-    _layoutOnScreenControlsVC.toolbarRootView.hidden = true;
-    _layoutOnScreenControlsVC.profileSelectorLoadingMode = loadingMode;
-    [self presentViewController:_layoutOnScreenControlsVC animated:NO completion:^{
-        [self->_layoutOnScreenControlsVC presentProfileSelectorWith:loadingMode animated:false];
+    [self prepareGameProfileSelector];
+    LayoutOnScreenControlsViewController *controller = _layoutOnScreenControlsVC;
+    if (!controller) {
+        [self gameProfileSelectorClosed];
+        return;
+    }
+    controller.quickSwitchEnabled = true;
+    controller.toolbarStackView.hidden = true;
+    controller.toolbarRootView.hidden = true;
+    controller.profileSelectorLoadingMode = loadingMode;
+    __weak typeof(self) weakSelf = self;
+    [self presentViewController:controller animated:NO completion:^{
+        typeof(self) strongSelf = weakSelf;
+        if (controller.presentingViewController) {
+            [controller presentProfileSelectorWith:loadingMode animated:false];
+        } else if (strongSelf && strongSelf->_streamView.widgetToolOpened && strongSelf->_layoutOnScreenControlsVC == controller) {
+            [strongSelf gameProfileSelectorClosed];
+        }
     }];
 #endif
 }
@@ -1408,7 +1460,11 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     }
     _widgetCanvas.layoutOrientation = profile.layoutOrientation == OSCLayoutOrientationUnspecified
         ? OSCLayoutOrientationLandscape : profile.layoutOrientation;
-    _widgetCanvas.portraitAspectRatioOverride = PublicUtils.isIPhone && !PublicUtils.isFoldableRAMCached ? 4.0 / 7.0 : 0;
+    // Embedded layouts also pass their Default base profile here. Never apply
+    // the portrait Default workaround to independently loaded custom profiles.
+    _widgetCanvas.portraitAspectRatioOverride = [WidgetCanvasView portraitAspectRatioOverrideForProfileName:profile.name
+                                                                                                   isIPhone:PublicUtils.isIPhone
+                                                                                                 isFoldable:PublicUtils.isFoldableRAMCached];
     [_widgetCanvas updateLayoutInBounds:self.view.bounds];
     return _widgetCanvas;
 }
@@ -1617,6 +1673,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
         _motionHandler.motionReferenceView = nil;
         _externalDisplayRoutingActive = NO;
         [self reloadAirPlayConfig];
+        _streamView.widgetToolOpened = NO;
         [_streamView cleanUp];
         _streamView = nil;
         [_controllerSupport cleanup];

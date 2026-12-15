@@ -32,14 +32,32 @@ import ObjectiveC.runtime
         return CGRect(x: bounds.maxX - width, y: bounds.minY, width: width, height: bounds.height)
     }
 
-    private func targetFrame(in hostBounds: CGRect) -> CGRect {
+    @objc(portraitAspectRatioOverrideForProfileName:isIPhone:isFoldable:)
+    static func portraitAspectRatioOverride(forProfileName profileName: String?, isIPhone: Bool, isFoldable: Bool) -> CGFloat {
+        guard profileName == "Default", isIPhone, !isFoldable else { return 0 }
+        return 4.0 / 7.0
+    }
+
+    static func resolvedFrame(
+        in hostBounds: CGRect,
+        orientation: OSCLayoutOrientation,
+        portraitAspectRatioOverride: CGFloat
+    ) -> CGRect {
         if hostBounds.width > 0, hostBounds.height > hostBounds.width,
            portraitAspectRatioOverride.isFinite, portraitAspectRatioOverride > 0 {
             let height = hostBounds.width / portraitAspectRatioOverride
             return CGRect(x: hostBounds.minX, y: hostBounds.maxY - height,
                           width: hostBounds.width, height: height)
         }
-        return Self.canvasFrame(in: hostBounds, orientation: layoutOrientation)
+        return canvasFrame(in: hostBounds, orientation: orientation)
+    }
+
+    private func targetFrame(in hostBounds: CGRect) -> CGRect {
+        Self.resolvedFrame(
+            in: hostBounds,
+            orientation: layoutOrientation,
+            portraitAspectRatioOverride: portraitAspectRatioOverride
+        )
     }
 
     @objc(updateLayoutInBounds:)
@@ -76,6 +94,34 @@ import ObjectiveC.runtime
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let target = super.hitTest(point, with: event)
         return target === self ? nil : target
+    }
+}
+
+struct FoldedWidgetInteractionPolicy {
+    static func resolvedInteractionEnabled(
+        isEditMode: Bool,
+        requestedFolded: Bool,
+        currentFolderFolded: Bool,
+        isSuppressedByFloatingJoystick: Bool
+    ) -> Bool {
+        if !isEditMode && isSuppressedByFloatingJoystick {
+            return false
+        }
+        if requestedFolded {
+            return isEditMode ? !requestedFolded : !currentFolderFolded
+        }
+        return !currentFolderFolded
+    }
+
+    static func resolvedHidden(
+        isEditMode: Bool,
+        currentFolderFolded: Bool,
+        isSuppressedByFloatingJoystick: Bool
+    ) -> Bool {
+        if !isEditMode && isSuppressedByFloatingJoystick {
+            return true
+        }
+        return currentFolderFolded
     }
 }
 
@@ -666,6 +712,132 @@ protocol MagnifierOnboardingProbe: AnyObject {
         buttonActivationController?.stopAllActiveModes(releaseInputs: true)
         activationConsumedCurrentTouch = false
         activationTouchInProgress = false
+    }
+
+    @objc var isSuppressedByFloatingJoystick: Bool = false
+
+    @objc static func releaseAllActiveStreamingInputStates() {
+        for widget in OnScreenWidgetView.mapping.values {
+            widget.releaseActiveStreamingInputState()
+        }
+    }
+
+    @objc func releaseActiveStreamingInputState() {
+        setLock.lock()
+        let hadCapturedTouches = self.capturedTouches.count > 0
+        self.capturedTouches.removeAllObjects()
+        setLock.unlock()
+
+        let hadActivationState = self.activationTouchInProgress
+            || self.activationConsumedCurrentTouch
+            || (self.buttonActivationController?.activeMode ?? .idle) != .idle
+        self.stopLongPressAndAutoTapModes()
+        VirtualInputStateManager.shared.releaseAll(forOwnerId: self.widgetInputOwnerId)
+
+        if !self.touchPadString.isEmpty {
+            self.inertialScroller.timer?.pause()
+            if self.touchPadString == "TRACKBALL" {
+                self.stopTrackballMomentum()
+            }
+            if self.touchPadString == "MOUSEPAD" {
+                self.resetNativeMousepadGesture()
+            }
+        }
+
+        let hadActiveTouchState = hadCapturedTouches
+            || hadActivationState
+            || self.touchBegan
+            || self.logicallyDown
+            || self.activeTouchesCount > 0
+
+        let wasLogicallyDown = self.logicallyDown
+        self.touchBegan = false
+        self.logicallyDown = false
+        self.firstTouchMoved = false
+        self.twoTouchesDetected = false
+        self.scrollEventSent = false
+        self.activeTouchesCount = 0
+        self.temporarilyMovable = false
+
+        if !self.trackPointMapping.isEmpty {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for layer in self.trackPointMapping.values {
+                layer.isHidden = true
+            }
+            self.trackPointMapping.removeAll()
+            CATransaction.commit()
+        }
+
+        guard hadActiveTouchState else { return }
+
+        self.buttonUpVisualEffect()
+        if !OnScreenWidgetView.editMode {
+            if self.widgetType == .button && !self.comboButtonStrings.isEmpty && ControllerUtil.gamepadArrivalReported {
+                self.sendComboButtonsUpEvent(comboStrings: self.comboButtonStrings)
+            }
+            if self.functionalButtonString == "PUSHTOTALK" && wasLogicallyDown {
+                MicHandler.sharedInstance?.setMicMuted(true)
+#if !os(tvOS)
+                self.pushToTalkActivated = false
+#endif
+            }
+            if !self.touchPadString.isEmpty {
+                switch self.touchPadString {
+                case "LSWHEEL", "LSPAD", "LSVPAD":
+                    self.clearLeftStickTouchPadFlag(delay: 0)
+                    self.setHiddenForStickWheelLayer(hidden: true)
+                    if self.widgetType == .touchPad { self.resetStickIndicator() }
+                case "RSWHEEL", "RSPAD", "RSVPAD":
+                    self.clearRightStickTouchPadFlag(delay: 0)
+                    self.setHiddenForStickWheelLayer(hidden: true)
+                    if self.widgetType == .touchPad { self.resetStickIndicator() }
+                case "LTPAD":
+                    self.onScreenControls?.updateLeftTrigger(0x00)
+                case "RTPAD":
+                    self.onScreenControls?.updateRightTrigger(0x00)
+                case "WASDPAD":
+                    self.stickWheelAxis.isHidden = usesStyledDirectionPad || touchPointAnchored
+                    LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["W"]!, Int8(KEY_ACTION_UP), 0)
+                    LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["A"]!, Int8(KEY_ACTION_UP), 0)
+                    LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["S"]!, Int8(KEY_ACTION_UP), 0)
+                    LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["D"]!, Int8(KEY_ACTION_UP), 0)
+                case "ARROWPAD":
+                    self.stickWheelAxis.isHidden = usesStyledDirectionPad || touchPointAnchored
+                    LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["LEFT_ARROW"]!, Int8(KEY_ACTION_UP), 0)
+                    LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["RIGHT_ARROW"]!, Int8(KEY_ACTION_UP), 0)
+                    LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["UP_ARROW"]!, Int8(KEY_ACTION_UP), 0)
+                    LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["DOWN_ARROW"]!, Int8(KEY_ACTION_UP), 0)
+                case "DPAD":
+                    self.stickWheelAxis.isHidden = usesStyledDirectionPad || touchPointAnchored
+                    self.onScreenControls?.releaseControllerButton(LEFT_FLAG)
+                    self.onScreenControls?.releaseControllerButton(RIGHT_FLAG)
+                    self.onScreenControls?.releaseControllerButton(UP_FLAG)
+                    self.onScreenControls?.releaseControllerButton(DOWN_FLAG)
+                case "MAGNIFIER":
+                    self.functionalWidgetDelegate?.setMagnifierViewportInteractionEnabled(false)
+                default:
+                    break
+                }
+                if CommandManager.stickTouchPads.contains(self.touchPadString)
+                    || CommandManager.verticalTouchPads.contains(self.touchPadString)
+                    || (CommandManager.mousePadWithButtonActions.contains(self.touchPadString) && self.mouseButtonAction == .noClick) {
+                    self.l3r3Indicator.isHidden = true
+                }
+                if CommandManager.directionPads.contains(self.touchPadString) {
+                    self.upIndicator.isHidden = true
+                    self.downIndicator.isHidden = true
+                    self.leftIndicator.isHidden = true
+                    self.rightIndicator.isHidden = true
+                    self.anchorBall.isHidden = true
+                    self.sprintSign.isHidden = true
+                    self.walkSign.isHidden = true
+                    if usesStyledDirectionPad {
+                        gamingWidget.updateDirectionPad(offset: .zero, directions: [], active: false)
+                    }
+                }
+            }
+        }
     }
     private var autoTapCount: UInt32 = 0;
     private var autoTapTimer: SafeTimer?
@@ -5535,6 +5707,9 @@ protocol MagnifierOnboardingProbe: AnyObject {
                     continue
                 }
                 DispatchQueue.main.async {
+                    if !OnScreenWidgetView.editMode {
+                        widget.releaseActiveStreamingInputState()
+                    }
                     widget.isUserInteractionEnabled = false
                     if (widget.widgetType == .touchPad
                         || abs(widget.backgroundAlpha) < 0.1
@@ -5547,9 +5722,18 @@ protocol MagnifierOnboardingProbe: AnyObject {
                     UIView.animate(withDuration: duration, animations: {
                         widget.center = folder.center
                     },completion: { finished in
-                        widget.isUserInteractionEnabled = !folded
+                        widget.isUserInteractionEnabled = FoldedWidgetInteractionPolicy.resolvedInteractionEnabled(
+                            isEditMode: OnScreenWidgetView.editMode,
+                            requestedFolded: folded,
+                            currentFolderFolded: folder.folded,
+                            isSuppressedByFloatingJoystick: widget.isSuppressedByFloatingJoystick
+                        )
                         widget.center = folder.folded ? folder.storedCenter : widget.storedCenter
-                        widget.isHidden = folder.folded
+                        widget.isHidden = FoldedWidgetInteractionPolicy.resolvedHidden(
+                            isEditMode: OnScreenWidgetView.editMode,
+                            currentFolderFolded: folder.folded,
+                            isSuppressedByFloatingJoystick: widget.isSuppressedByFloatingJoystick
+                        )
                         if (widget.widgetType == .touchPad
                             || abs(widget.backgroundAlpha) < 0.1
                             || widget.hasTemporaryLabel){
@@ -5566,7 +5750,11 @@ protocol MagnifierOnboardingProbe: AnyObject {
                     widget.isUserInteractionEnabled = false
                     widget.capturedTouches.removeAllObjects()
                     widget.center = folder.storedCenter
-                    widget.isHidden = false
+                    widget.isHidden = FoldedWidgetInteractionPolicy.resolvedHidden(
+                        isEditMode: OnScreenWidgetView.editMode,
+                        currentFolderFolded: folder.folded,
+                        isSuppressedByFloatingJoystick: widget.isSuppressedByFloatingJoystick
+                    )
                     widget.setupCmdLabel()
                     if (widget.widgetType == .touchPad
                         || abs(widget.backgroundAlpha) < 0.1
@@ -5580,9 +5768,18 @@ protocol MagnifierOnboardingProbe: AnyObject {
                         widget.center = widget.storedCenter
                     },completion: { finished in
                         widget.capturedTouches.removeAllObjects()
-                        widget.isUserInteractionEnabled = !folder.folded
+                        widget.isUserInteractionEnabled = FoldedWidgetInteractionPolicy.resolvedInteractionEnabled(
+                            isEditMode: OnScreenWidgetView.editMode,
+                            requestedFolded: folded,
+                            currentFolderFolded: folder.folded,
+                            isSuppressedByFloatingJoystick: widget.isSuppressedByFloatingJoystick
+                        )
                         widget.center = folder.folded ? folder.storedCenter : widget.storedCenter
-                        widget.isHidden = folder.folded
+                        widget.isHidden = FoldedWidgetInteractionPolicy.resolvedHidden(
+                            isEditMode: OnScreenWidgetView.editMode,
+                            currentFolderFolded: folder.folded,
+                            isSuppressedByFloatingJoystick: widget.isSuppressedByFloatingJoystick
+                        )
                         if (widget.widgetType == .touchPad
                             || abs(widget.backgroundAlpha) < 0.1
                             || widget.hasTemporaryLabel){
@@ -5612,7 +5809,10 @@ protocol MagnifierOnboardingProbe: AnyObject {
     private static func setCollection(hidden:Bool, for folder:OnScreenWidgetView) {
         for sequence in folder.sequenceSet {
             guard let widget = OnScreenWidgetView.mapping[sequence] else {continue}
-            widget.isHidden = hidden
+            if hidden && !OnScreenWidgetView.editMode {
+                widget.releaseActiveStreamingInputState()
+            }
+            widget.isHidden = hidden || (!OnScreenWidgetView.editMode && widget.isSuppressedByFloatingJoystick)
         }
     }
     
@@ -5971,6 +6171,9 @@ protocol MagnifierOnboardingProbe: AnyObject {
     
     @objc static func temporaryHideAll() {
         for widget in OnScreenWidgetView.mapping.values where !(widget.isFolder && widget.parentSequence == -1){
+            if !OnScreenWidgetView.editMode {
+                widget.releaseActiveStreamingInputState()
+            }
             widget.temporarilyStoredHidden = widget.isHidden
             widget.isHidden = true
         }
@@ -5978,7 +6181,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
 
     @objc static func restoreFromTemporaryHideAll() {
         for widget in OnScreenWidgetView.mapping.values where !(widget.isFolder && widget.parentSequence == -1){
-            widget.isHidden = widget.temporarilyStoredHidden
+            widget.isHidden = (!OnScreenWidgetView.editMode && widget.isSuppressedByFloatingJoystick) ? true : widget.temporarilyStoredHidden
         }
     }
     
@@ -6133,15 +6336,11 @@ protocol MagnifierOnboardingProbe: AnyObject {
             if self.motionControlButtonString == "ACCEL" {}
             if self.motionControlButtonString == "MOTION" {}
             
-            if self.widgetType == WidgetTypeEnum.button && !OnScreenWidgetView.editMode {
-                self.stopLongPressAndAutoTapModes()
-                VirtualInputStateManager.shared.releaseAll(forOwnerId: self.widgetInputOwnerId)
-                if ControllerUtil.gamepadArrivalReported {self.sendComboButtonsUpEvent(comboStrings: self.comboButtonStrings)}
-                self.functionalWidgetDelegate?.alterAbsTouchDragWith(mouseButton:BUTTON_LEFT)
-            }
-            
-            if self.functionalButtonString == "PUSHTOTALK" && self.logicallyDown {
-                MicHandler.sharedInstance?.setMicMuted(true)
+            if !OnScreenWidgetView.editMode {
+                self.releaseActiveStreamingInputState()
+                if self.widgetType == WidgetTypeEnum.button {
+                    self.functionalWidgetDelegate?.alterAbsTouchDragWith(mouseButton:BUTTON_LEFT)
+                }
             }
             
             buttonDownVisualEffectLayer.removeFromSuperlayer()

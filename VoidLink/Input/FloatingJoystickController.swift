@@ -395,6 +395,8 @@ final class FloatingJoystickController: NSObject {
             guard Self.shouldSuppressWidget(widget) else { continue }
             let id = ObjectIdentifier(widget)
             suppressedWidgetOriginalHidden[id] = (widget, widget.isHidden, widget.isUserInteractionEnabled)
+            widget.isSuppressedByFloatingJoystick = true
+            widget.releaseActiveStreamingInputState()
             widget.isHidden = true
             widget.isUserInteractionEnabled = false
         }
@@ -416,8 +418,14 @@ final class FloatingJoystickController: NSObject {
 
     func restoreSuppressedWidgetsAndLegacyLayers() {
         for entry in suppressedWidgetOriginalHidden.values {
-            entry.widget.isHidden = entry.wasHidden
-            entry.widget.isUserInteractionEnabled = entry.wasUserInteractionEnabled
+            entry.widget.isSuppressedByFloatingJoystick = false
+            if let parentFolder = OnScreenWidgetView.mapping[entry.widget.parentSequence], parentFolder.isFolder {
+                entry.widget.isHidden = parentFolder.folded
+                entry.widget.isUserInteractionEnabled = !parentFolder.folded
+            } else {
+                entry.widget.isHidden = entry.wasHidden
+                entry.widget.isUserInteractionEnabled = entry.wasUserInteractionEnabled
+            }
         }
         suppressedWidgetOriginalHidden.removeAll()
 

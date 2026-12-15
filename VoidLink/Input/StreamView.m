@@ -2482,6 +2482,7 @@ static CGFloat previousRollAngle = 0;
 
 - (void)resetTouchAndVirtualInputState {
     [VirtualInputCleanupBridge releaseAllVirtualInputs];
+    [OnScreenWidgetView releaseAllActiveStreamingInputStates];
 #if !TARGET_OS_TV
     [gestureMappingController resetAll];
     [touchOwnershipManager resetAll];
