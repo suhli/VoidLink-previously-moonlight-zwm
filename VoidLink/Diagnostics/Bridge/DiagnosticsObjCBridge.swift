@@ -56,32 +56,92 @@ final class VLDiagnosticsBridge: NSObject {
         )
     }
 
+    static func emitRealtimeNumeric(
+        level: Int32,
+        category: String,
+        event: String,
+        code1: Int64,
+        code2: Int64,
+        valueDouble: Double
+    ) {
+        guard let mapped = DiagnosticsLogLevel(rawValue: level) else { return }
+        AppLogger.shared.recordBridgedMessage(
+            level: mapped,
+            category: category,
+            event: event,
+            message: "RT \(event) (code1=\(code1), code2=\(code2))",
+            fields: [
+                "code1": .int(code1),
+                "code2": .int(code2),
+                "value": .double(valueDouble),
+                "rt_path": .bool(true),
+            ]
+        )
+    }
+
     static func sanitizeURL(_ urlString: String) -> String {
-        PrivacyRedactor.sanitizeURLString(urlString, salt: AppLogger.shared.appInstanceId)
+        AppLogger.shared.sanitizeURL(urlString)
     }
 
     static func anonymizeHost(_ value: String) -> String {
-        PrivacyRedactor.anonymizeIdentifier(value, prefix: "host", salt: AppLogger.shared.appInstanceId)
+        AppLogger.shared.anonymizeHost(value)
     }
 
     static func anonymizeMAC(_ value: String) -> String {
-        PrivacyRedactor.anonymizeIdentifier(value, prefix: "mac", salt: AppLogger.shared.appInstanceId)
+        AppLogger.shared.anonymizeMAC(value)
     }
 
     @discardableResult
-    static func beginStreamSession(hostIdentifier: String?, appName: String?) -> String {
-        let sid = AppLogger.shared.beginStreamSession(hostIdentifier: hostIdentifier, appName: appName)
+    static func beginConnectionAttempt(hostIdentifier: String?, appName: String?, transport: String) -> String {
+        AppLogger.shared.beginConnectionAttempt(
+            hostIdentifier: hostIdentifier,
+            appName: appName,
+            transport: transport
+        )
+    }
+
+    static func endConnectionAttempt(_ attemptId: String?, outcome: String, reason: String?) {
+        AppLogger.shared.endConnectionAttempt(attemptId, outcome: outcome, reason: reason)
+    }
+
+    @discardableResult
+    static func beginStreamSession(hostIdentifier: String?, appName: String?, attemptId: String?) -> String {
+        let sid = AppLogger.shared.beginStreamSession(
+            hostIdentifier: hostIdentifier,
+            appName: appName,
+            attemptId: attemptId
+        )
         DiagnosticsMetricsCollector.shared.beginSession(sessionId: sid)
         return sid
     }
 
-    static func endStreamSession(reason: String) {
-        DiagnosticsMetricsCollector.shared.endSession()
-        AppLogger.shared.endStreamSession(reason: reason)
+    @discardableResult
+    static func beginStreamSession(hostIdentifier: String?, appName: String?) -> String {
+        beginStreamSession(hostIdentifier: hostIdentifier, appName: appName, attemptId: nil)
     }
 
+    static func endStreamSession(_ sessionId: String?, reason: String) {
+        DiagnosticsMetricsCollector.shared.endSession()
+        AppLogger.shared.endStreamSession(sessionId, reason: reason)
+    }
+
+    static func endStreamSession(reason: String) {
+        endStreamSession(nil, reason: reason)
+    }
+
+    /// Non-blocking flush request safe for app lifecycle, UI, and stream teardown.
+    static func requestFlushLogs() {
+        AppLogger.shared.requestFlush()
+    }
+
+    /// Asynchronous flush completion (e.g. for UIApplication background task completion).
+    static func flushLogsAsync(_ completion: @escaping () -> Void) {
+        AppLogger.shared.flushAsync(completion: completion)
+    }
+
+    /// Kept for backward compatibility; now non-blocking by default to prevent UI/stream stalls.
     static func flushLogs() {
-        AppLogger.shared.flushSync()
+        AppLogger.shared.requestFlush()
     }
 
     static func isMetricsCollectionEnabled() -> Bool {

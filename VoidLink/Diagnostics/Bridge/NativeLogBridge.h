@@ -3,6 +3,7 @@
 //  VoidLink
 //
 //  Platform-independent C ABI & Objective-C bridge for the unified VoidLink logging system.
+//  Includes pre-format rate-limit gating and a non-blocking real-time numeric submission path.
 //  Designed for C, C++, Objective-C, Moonlight Common C callbacks, and future Rust Core FFI.
 //  Licensed under GPL-3.0 (see LICENSE.txt).
 //
@@ -30,9 +31,17 @@ typedef enum {
 /// Updates the lock-free atomic minimum active level floor (called by Swift LogConfigurationStore).
 void vl_log_set_fast_min_level(int32_t min_level);
 
-/// Ultra-fast check evaluated BEFORE string formatting or diagnostic argument computation.
-/// When detailed diagnostics are off (floor == INFO), TRACE/DEBUG return false via a single atomic load.
+/// Fast check evaluated BEFORE string formatting or diagnostic argument computation.
 bool vl_log_is_enabled(int32_t level, const char * _Nullable category);
+
+/// Combined level + category + bounded rate-limit gate evaluated BEFORE formatting arguments!
+/// Returns true only if the event is enabled AND passes the per-(category,key) rate-limit window.
+bool vl_log_should_emit_rate_limited(
+    int32_t level,
+    const char * _Nullable category,
+    const char * _Nullable rate_limit_key,
+    double min_interval_seconds
+);
 
 /// Pure C / C++ / future Rust Core FFI entry point (UTF-8 strings, optional JSON fields string).
 void vl_log_emit_c(
@@ -58,7 +67,17 @@ void vl_log_emit_c_rate_limited(
     int32_t source_line
 );
 
-/// Moonlight Common C logMessage callback adapter (non-blocking, conservative level mapping, redacted).
+/// Strict real-time thread numeric diagnostic submission (no formatting, try-lock only, never blocks).
+void vl_log_emit_rt_numeric(
+    int32_t level,
+    const char * _Nonnull category,
+    const char * _Nonnull event,
+    int64_t code1,
+    int64_t code2,
+    double value_double
+);
+
+/// Moonlight Common C logMessage callback adapter (pre-format filter where possible, non-blocking, rate-limited).
 void vl_log_moonlight_c_vprintf(const char * _Nonnull format, va_list args);
 
 #ifdef __cplusplus

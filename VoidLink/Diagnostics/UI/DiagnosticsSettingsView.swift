@@ -24,6 +24,12 @@ final class DiagnosticsSettingsViewModel: ObservableObject {
     @Published var bufferedCount: Int = 0
     @Published var droppedLowPriority: UInt64 = 0
     @Published var droppedOverflow: UInt64 = 0
+    @Published var currentQueueEvents: Int = 0
+    @Published var currentQueueBytes: Int = 0
+    @Published var peakQueueEvents: Int = 0
+    @Published var peakQueueBytes: Int = 0
+    @Published var writtenEventCount: UInt64 = 0
+    @Published var writeErrorCount: UInt64 = 0
     @Published var activeDiagnosticSessionId: String?
     @Published var activeStreamSessionId: String?
     @Published var markerCount: Int = 0
@@ -71,16 +77,19 @@ final class DiagnosticsSettingsViewModel: ObservableObject {
         bufferedCount = stats.bufferedCount
         droppedLowPriority = stats.droppedLowPriorityCount
         droppedOverflow = stats.droppedOverflowCount
+        currentQueueEvents = stats.currentQueueEventCount
+        currentQueueBytes = stats.currentQueueBytes
+        peakQueueEvents = stats.peakQueueEventCount
+        peakQueueBytes = stats.peakQueueBytes
+        writtenEventCount = stats.writtenEventCount
+        writeErrorCount = stats.writeErrorCount
         activeDiagnosticSessionId = session.diagnosticSessionId
         activeStreamSessionId = session.activeStreamSessionId
         markerCount = AppLogger.shared.allMarkers().count
 
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            let storageStats = AppLogger.shared.storage.storageStats()
-            DispatchQueue.main.async {
-                self?.storageUsageBytes = storageStats.totalBytes
-                self?.fileCount = storageStats.fileCount
-            }
+        AppLogger.shared.storage.fetchStorageStatsAsync { [weak self] storageStats in
+            self?.storageUsageBytes = storageStats.totalBytes
+            self?.fileCount = storageStats.fileCount
         }
     }
 
@@ -498,11 +507,25 @@ struct DiagnosticsSettingsView: View {
                     .foregroundColor(.secondary)
             }
             HStack {
-                Text(DiagnosticsStrings.localized("diagnostics.storage.dropped", fallback: "Dropped Events (Low / Overflow)"))
+                Text(DiagnosticsStrings.localized("diagnostics.storage.dropped", fallback: "Dropped Events (Low / High)"))
                 Spacer()
                 Text("\(viewModel.droppedLowPriority) / \(viewModel.droppedOverflow)")
                     .font(.system(.subheadline, design: .monospaced))
                     .foregroundColor((viewModel.droppedLowPriority + viewModel.droppedOverflow) > 0 ? .orange : .secondary)
+            }
+            HStack {
+                Text(DiagnosticsStrings.localized("diagnostics.storage.queuePeak", fallback: "Write Queue (Current / Peak)"))
+                Spacer()
+                Text("\(viewModel.currentQueueEvents) / \(viewModel.peakQueueEvents) (\(viewModel.peakQueueBytes / 1024) KB)")
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundColor(.secondary)
+            }
+            HStack {
+                Text(DiagnosticsStrings.localized("diagnostics.storage.written", fallback: "Persisted / Write Errors"))
+                Spacer()
+                Text("\(viewModel.writtenEventCount) / \(viewModel.writeErrorCount)")
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundColor(viewModel.writeErrorCount > 0 ? .red : .secondary)
             }
             Button(action: { showClearConfirmation = true }) {
                 Text(DiagnosticsStrings.localized("diagnostics.clear.button", fallback: "Clear All Stored Logs"))
@@ -705,6 +728,7 @@ struct DiagnosticsExportSheetView: View {
     }
 
     @State private var selectedOption: ExportOption = .allRetained
+    @State private var includePreContext: Bool = false
     @State private var isWorking = false
     @State private var errorMessage: String?
 
@@ -724,6 +748,12 @@ struct DiagnosticsExportSheetView: View {
                                 }
                             }
                         }
+                    }
+                    if selectedOption == .currentDiagnosticSession {
+                        Toggle(
+                            DiagnosticsStrings.localized("diagnostics.export.preContextToggle", fallback: "Include 60s Pre-Context (INFO/WARN/ERROR)"),
+                            isOn: $includePreContext
+                        )
                     }
                 }
 
@@ -782,12 +812,12 @@ struct DiagnosticsExportSheetView: View {
         let scope: DiagnosticsExportScope
         switch selectedOption {
         case .currentDiagnosticSession:
-            scope = .currentDiagnosticSession
+            scope = .currentDiagnosticSession(includePreContextSeconds: includePreContext ? 60 : 0)
         case .currentStreamSession:
             if let sid = AppLogger.shared.currentStreamSessionId {
-                scope = .currentStreamSession(sid)
+                scope = .streamSession(sid)
             } else {
-                scope = .currentDiagnosticSession
+                scope = .streamSession("none")
             }
         case .last15Minutes:
             scope = .timeRange(since: Date().addingTimeInterval(-15 * 60), until: Date())

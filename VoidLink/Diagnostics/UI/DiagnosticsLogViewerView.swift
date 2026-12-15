@@ -23,31 +23,73 @@ final class DiagnosticsLogViewerViewModel: ObservableObject {
     @Published var availableSessions: [String] = []
 
     private var allLoadedEvents: [LogEvent] = []
+    private var lastLoadedEventId: UInt64 = 0
     private let filterQueue = DispatchQueue(label: "com.voidlink.diagnostics.viewer.filter", qos: .userInitiated)
     private var observer: NSObjectProtocol?
     private var filterGeneration: UInt64 = 0
     private let fixedSourceEvents: [LogEvent]?
+    private var isVisible: Bool = false
 
     init(fixedSourceEvents: [LogEvent]? = nil) {
         self.fixedSourceEvents = fixedSourceEvents
         reloadEvents()
-
-        if fixedSourceEvents == nil {
-            observer = NotificationCenter.default.addObserver(
-                forName: AppLogger.eventsDidUpdateNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                guard let self, !self.isPaused else { return }
-                self.reloadEvents()
-            }
-        }
     }
 
     deinit {
+        stopObserving()
+    }
+
+    func setVisible(_ visible: Bool) {
+        isVisible = visible
+        if visible {
+            startObservingIfNeeded()
+            if !isPaused {
+                loadIncrementalUpdates()
+            }
+        } else {
+            stopObserving()
+        }
+    }
+
+    private func startObservingIfNeeded() {
+        guard fixedSourceEvents == nil, observer == nil else { return }
+        observer = NotificationCenter.default.addObserver(
+            forName: AppLogger.eventsDidUpdateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, self.isVisible, !self.isPaused else { return }
+            self.loadIncrementalUpdates()
+        }
+    }
+
+    private func stopObserving() {
         if let observer {
             NotificationCenter.default.removeObserver(observer)
+            self.observer = nil
         }
+    }
+
+    func loadIncrementalUpdates() {
+        guard fixedSourceEvents == nil else { return }
+        let stats = AppLogger.shared.runtimeStats()
+        totalBuffered = stats.bufferedCount
+        droppedLowPriority = stats.droppedLowPriorityCount
+        droppedOverflow = stats.droppedOverflowCount
+
+        if lastLoadedEventId == 0 || allLoadedEvents.isEmpty {
+            reloadEvents()
+            return
+        }
+        let delta = AppLogger.shared.events(afterId: lastLoadedEventId)
+        guard !delta.isEmpty else { return }
+        allLoadedEvents.append(contentsOf: delta)
+        if allLoadedEvents.count > 2000 {
+            allLoadedEvents.removeFirst(allLoadedEvents.count - 2000)
+        }
+        lastLoadedEventId = allLoadedEvents.last?.id ?? lastLoadedEventId
+        availableSessions = Array(Set(allLoadedEvents.compactMap(\.sessionId))).sorted()
+        applyFilters()
     }
 
     func reloadEvents() {
@@ -58,6 +100,7 @@ final class DiagnosticsLogViewerViewModel: ObservableObject {
 
         let source = fixedSourceEvents ?? AppLogger.shared.recentEvents(limit: 2000)
         allLoadedEvents = source
+        lastLoadedEventId = source.last?.id ?? 0
         let sessions = Array(Set(source.compactMap(\.sessionId))).sorted()
         availableSessions = sessions
         applyFilters()
@@ -161,6 +204,8 @@ struct DiagnosticsLogViewerView: View {
             }
         }
         .aboutInlineNavigationTitle(title)
+        .onAppear { viewModel.setVisible(true) }
+        .onDisappear { viewModel.setVisible(false) }
         .sheet(item: $selectedEvent) { event in
             DiagnosticsLogDetailView(event: event)
         }
