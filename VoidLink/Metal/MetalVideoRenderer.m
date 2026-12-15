@@ -602,7 +602,7 @@ static void setCurrentColorSpaceName(NSString *name) {
 
         CVPixelBufferRef imageBuffer = frame.imageBuffer;
         if (!imageBuffer) {
-            Log(LOG_W, @"Frame imageBuffer is NULL, skipping render");
+            VLLogRateLimited(LOG_W, "media.video.renderer", @"metal.frame.null_image_buffer", @"metal.null_image_buffer", 1.0, @"Frame imageBuffer is NULL, skipping render");
             return;
         }
 
@@ -632,7 +632,7 @@ static void setCurrentColorSpaceName(NSString *name) {
         // Get the next drawable early to get its pixel format
         id<CAMetalDrawable> drawable = [layer nextDrawable];
         if (!drawable) {
-            Log(LOG_E, @"Failed to get nextDrawable");
+            VLLogRateLimited(LOG_W, "media.video.renderer", @"metal.drawable.unavailable", @"metal.next_drawable_nil", 1.0, @"Failed to get nextDrawable");
             return;
         }
 
@@ -671,7 +671,7 @@ static void setCurrentColorSpaceName(NSString *name) {
                 fragmentShaderName = is10BitInput ? @"ps_draw_triplanar_10bit" : @"ps_draw_triplanar_8bit";
             }
 
-            Log(LOG_I, @"DEBUG: CVPixelBuffer format: 0x%X, planes: %zu, is10BitInput: %d, shader: %@, framebuffer format: %lu",
+            VLLog(LOG_D, "media.video.renderer", @"metal.pipeline.format_selected", @"CVPixelBuffer format: 0x%X, planes: %zu, is10BitInput: %d, shader: %@, framebuffer format: %lu",
                 pixelFormatType, planes, is10BitInput, fragmentShaderName, (unsigned long)framebufferPixelFormat);
 
             pipelineDesc.colorAttachments[0].pixelFormat = framebufferPixelFormat;
@@ -706,7 +706,7 @@ static void setCurrentColorSpaceName(NSString *name) {
             // Check if the pixel buffer has IOSurface backing
             CFTypeRef ioSurface = CVPixelBufferGetIOSurface(imageBuffer);
             if (!ioSurface) {
-                Log(LOG_E, @"CVPixelBuffer does not have IOSurface backing - cannot create Metal texture");
+                VLLogRateLimited(LOG_E, "media.video.renderer", @"metal.texture.missing_iosurface", @"metal.missing_iosurface", 2.0, @"CVPixelBuffer does not have IOSurface backing - cannot create Metal texture");
                 return;
             }
 
@@ -720,16 +720,16 @@ static void setCurrentColorSpaceName(NSString *name) {
                                                                      0,  // planeIndex must be 0 for non-planar
                                                                      &_cvMetalTextures[0]);
             if (err != kCVReturnSuccess) {
-                Log(LOG_E, @"CVMetalTextureCacheCreateTextureFromImage() failed for BGRA: %d", err);
-                Log(LOG_E, @"PixelBuffer info - format: 0x%X, width: %zu, height: %zu, IOSurface: %p",
+                VLLogRateLimited(LOG_E, "media.video.renderer", @"metal.texture.bgra_create_failed", @"metal.bgra_create_failed", 2.0,
+                    @"CVMetalTextureCacheCreateTextureFromImage() failed for BGRA: err=%d format=0x%X width=%zu height=%zu",
+                    err,
                     pixelFormatType,
                     CVPixelBufferGetWidth(imageBuffer),
-                    CVPixelBufferGetHeight(imageBuffer),
-                    ioSurface);
+                    CVPixelBufferGetHeight(imageBuffer));
                 return;
             } else {
-                id<MTLTexture> texture = CVMetalTextureGetTexture(_cvMetalTextures[0]);
-                Log(LOG_I, @"DEBUG: Created BGRA texture: format=%lu, width=%zu, height=%zu",
+                VLLogRateLimited(LOG_T, "media.video.renderer", @"metal.texture.bgra_created", @"metal.bgra_created", 1.0,
+                    @"Created BGRA texture: format=%lu, width=%zu, height=%zu",
                     (unsigned long)MTLPixelFormatBGRA8Unorm,
                     CVPixelBufferGetWidth(imageBuffer),
                     CVPixelBufferGetHeight(imageBuffer));
@@ -756,7 +756,8 @@ static void setCurrentColorSpaceName(NSString *name) {
                         break;
 
                     default:
-                        Log(LOG_E, @"Unknown pixel format: %@", CVPixelBufferGetPixelFormatType(imageBuffer));
+                        VLLogRateLimited(LOG_E, "media.video.renderer", @"metal.texture.unknown_pixel_format", @"metal.unknown_pixel_format", 2.0,
+                            @"Unknown pixel format: 0x%X", (unsigned int)CVPixelBufferGetPixelFormatType(imageBuffer));
                         return;
                 }
 
@@ -770,7 +771,8 @@ static void setCurrentColorSpaceName(NSString *name) {
                                                                          i,
                                                                          &_cvMetalTextures[i]);
                 if (err != kCVReturnSuccess) {
-                    Log(LOG_E, @"CVMetalTextureCacheCreateTextureFromImage() failed: %d", err);
+                    VLLogRateLimited(LOG_E, "media.video.renderer", @"metal.texture.planar_create_failed", @"metal.planar_create_failed", 2.0,
+                        @"CVMetalTextureCacheCreateTextureFromImage() failed: %d", err);
                     return;
                 }
             }

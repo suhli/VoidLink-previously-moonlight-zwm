@@ -125,11 +125,15 @@
     NSString* sessionUrl;
     if ([serverState hasSuffix:@"_SERVER_BUSY"]) {
         // App already running, resume it
+        VLLog(LOG_I, "stream.session", @"stream.session.resuming", @"Resuming host app: resolution=%dx%d fps=%d usbTunnel=%d",
+              _config.width, _config.height, _config.frameRate, _config.usesUSBStreamTunnel ? 1 : 0);
         if (![self resumeApp:hMan receiveSessionUrl:&sessionUrl]) {
             return NO;
         }
     } else {
         // Start app
+        VLLog(LOG_I, "stream.session", @"stream.session.launching", @"Launching host app: resolution=%dx%d fps=%d usbTunnel=%d",
+              _config.width, _config.height, _config.frameRate, _config.usesUSBStreamTunnel ? 1 : 0);
         if (![self launchApp:hMan receiveSessionUrl:&sessionUrl]) {
             return NO;
         }
@@ -290,6 +294,29 @@
 
     double avgVideoMbps = [_connection getBwTracker].averageMbps;
     double peakVideoMbps = [_connection getBwTracker].peakMbps;
+
+    if ([VLDiagnosticsBridge isMetricsCollectionEnabled] && interval > 0.0f) {
+        double receivedFps = (double)stats.totalFrames / (double)interval;
+        double networkDropRatio = stats.totalFrames > 0 ? ((double)stats.networkDroppedFrames / (double)stats.totalFrames) : 0.0;
+        double pacingDropRatio = stats.frameDropMetrics.nsamples > 0 ? ((double)stats.frameDropMetrics.total / (double)stats.frameDropMetrics.nsamples) : 0.0;
+        double rttMs = 0.0;
+        double rttVarMs = 0.0;
+        if (LiGetEstimatedRttInfo(&rtt, &variance)) {
+            rttMs = (double)rtt;
+            rttVarMs = (double)variance;
+        }
+        [VLDiagnosticsBridge recordVideoAndNetworkSampleWithReceivedFps:receivedFps
+                                                            renderedFps:(double)fps
+                                                        interpolatedFps:(double)interpolatedFps
+                                                         avgBitrateMbps:avgVideoMbps
+                                                        peakBitrateMbps:peakVideoMbps
+                                                                  rttMs:rttMs
+                                                          rttVarianceMs:rttVarMs
+                                                       networkDropRatio:networkDropRatio
+                                                        pacingDropRatio:pacingDropRatio
+                                                            decodeAvgMs:(double)stats.decodeMetrics.avg
+                                                          frameQueueAvg:(double)stats.frameQueueMetrics.avg];
+    }
 
     NSString* colorRange = stats.fullColorRange ? @"Full" : @"Limited";
 

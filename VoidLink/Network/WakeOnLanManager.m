@@ -11,6 +11,7 @@
 
 #import "WakeOnLanManager.h"
 #import "Utils.h"
+#import "VoidLink-Swift.h"
 #import <CoreFoundation/CoreFoundation.h>
 #import <sys/socket.h>
 #import <netinet/in.h>
@@ -49,22 +50,25 @@ static const int dynamicPorts[numDynamicPorts] = {
         struct addrinfo hints, *res, *curr;
         
         // try all ip addresses
+        NSString *candidateKind = @"unknown";
         if (i == 0 && host.localAddress != nil) {
             address = host.localAddress;
-            NSLog(@"localAddress in wakeHost: %@", host.localAddress);
+            candidateKind = @"local";
         } else if (i == 1 && host.externalAddress != nil) {
             address = host.externalAddress;
-            NSLog(@"externalAddress in wakeHost: %@", address);
+            candidateKind = @"external";
         } else if (i == 2 && host.address != nil) {
             address = host.address;
-            NSLog(@"Address in wakeHost: %@", address);
+            candidateKind = @"active";
         } else if (i == 3 && host.ipv6Address != nil) {
             address = host.ipv6Address;
-            NSLog(@"ipv6Address in wakeHost: %@", address);
+            candidateKind = @"ipv6";
         } else if (i == 4) {
             address = @"255.255.255.255";
+            candidateKind = @"global_broadcast";
         } else if (i == 5 && host.localAddress != nil) {
             address = host.localAddress;
+            candidateKind = @"subnet_broadcast";
         } else {
             // Requested address wasn't present
             continue;
@@ -82,7 +86,10 @@ static const int dynamicPorts[numDynamicPorts] = {
             }
             rawAddress = [self calculateBroadcastAddressForIP:rawAddress withSubnetMask:subnetMask];
         }
-        NSLog(@"rawAddress in wakeHost: %@", rawAddress);
+        if (vl_log_is_enabled(VL_LOG_DEBUG, "host.wol")) {
+            VLLog(LOG_D, "host.wol", @"wol.target.resolved", @"WOL target candidate: kind=%@ target=%@ basePort=%u",
+                  candidateKind, [VLDiagnosticsBridge anonymizeHost:rawAddress ?: @""], basePort);
+        }
 
         memset(&hints, 0, sizeof(hints));
         hints.ai_family = AF_UNSPEC;
@@ -164,7 +171,9 @@ static const int dynamicPorts[numDynamicPorts] = {
 
 + (NSData*) macStringToBytes:(NSString*)mac {
     NSString* macString = [mac stringByReplacingOccurrencesOfString:@":" withString:@""];
-    Log(LOG_D, @"MAC: %@", macString);
+    if (vl_log_is_enabled(VL_LOG_DEBUG, "host.wol")) {
+        VLLog(LOG_D, "host.wol", @"wol.payload.mac", @"Building WOL payload for %@", [VLDiagnosticsBridge anonymizeMAC:mac ?: @""]);
+    }
     return [Utils hexToBytes:macString];
 }
 
@@ -175,12 +184,12 @@ static const int dynamicPorts[numDynamicPorts] = {
     struct in_addr broadcast;
     
     if (inet_pton(AF_INET, [ipAddress UTF8String], &ip) != 1) {
-        NSLog(@"Invalid IP address format");
+        VLLog(LOG_W, "host.wol", @"wol.broadcast.invalid_ip", @"Invalid IPv4 address format for WOL broadcast calculation");
         return nil;
     }
     
     if (inet_pton(AF_INET, [subnetMask UTF8String], &mask) != 1) {
-        NSLog(@"Invalid subnet mask format");
+        VLLog(LOG_W, "host.wol", @"wol.broadcast.invalid_mask", @"Invalid subnet mask format for WOL broadcast calculation");
         return nil;
     }
     
@@ -188,7 +197,7 @@ static const int dynamicPorts[numDynamicPorts] = {
     
     char broadcastAddress[INET_ADDRSTRLEN];
     if (inet_ntop(AF_INET, &broadcast, broadcastAddress, INET_ADDRSTRLEN) == NULL) {
-        NSLog(@"Failed to convert broadcast address to string");
+        VLLog(LOG_W, "host.wol", @"wol.broadcast.format_failed", @"Failed to convert WOL broadcast address to string");
         return nil;
     }
     

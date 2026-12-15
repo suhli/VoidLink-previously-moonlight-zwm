@@ -153,18 +153,21 @@
     __block NSError* respError = nil;
     __block dispatch_semaphore_t requestLock = dispatch_semaphore_create(0);
     
-    Log(LOG_D, @"Making Request: %@", request);
+    if (vl_log_is_enabled(VL_LOG_DEBUG, "network.http")) {
+        NSString *sanitizedUrl = [VLDiagnosticsBridge sanitizeURL:request.request.URL.absoluteString ?: @""];
+        VLLog(LOG_D, "network.http", @"http.request.started", @"HTTP %@ %@", request.request.HTTPMethod ?: @"GET", sanitizedUrl);
+    }
     void (^completion)(NSData *, NSURLResponse *, NSError *) = ^(NSData * __nullable data, NSURLResponse * __nullable response, NSError * __nullable error) {
 
         if (error != NULL) {
-            Log(LOG_D, @"Connection error: %@", error);
+            VLLog(LOG_W, "network.http", @"http.request.failed", @"HTTP connection error: domain=%@ code=%ld", error.domain, (long)error.code);
             respError = error;
         }
         else {
-            Log(LOG_D, @"Received response: %@", response);
+            NSInteger statusCode = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+            VLLog(LOG_D, "network.http", @"http.request.completed", @"HTTP response received: status=%ld bytes=%lu", (long)statusCode, (unsigned long)data.length);
 
             if (data != NULL) {
-                Log(LOG_D, @"\n\nReceived data: %@\n\n", [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]);
                 if ([[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] != nil) {
                     requestResp = [HttpManager fixXmlVersion:data];
                 } else {
@@ -288,7 +291,9 @@
     }
     
     NSString* urlString = [NSString stringWithFormat:@"%@/applist?uniqueid=%@", _baseHTTPSURL, _uniqueId];
-    NSLog(@"urlString: %@", urlString);
+    if (vl_log_is_enabled(VL_LOG_DEBUG, "network.http")) {
+        VLLog(LOG_D, "network.http", @"http.applist.request", @"Prepared applist request: %@", [VLDiagnosticsBridge sanitizeURL:urlString]);
+    }
     return [self createRequestFromString:urlString timeout:NORMAL_TIMEOUT_SEC];
 }
 
@@ -346,7 +351,12 @@
         NSString *encoded = [displayQuery.percentEncodedQuery stringByReplacingOccurrencesOfString:@"+" withString:@"%2B"];
         urlString = [urlString stringByAppendingFormat:@"&%@", encoded];
     }
-    Log(LOG_I, @"Requesting: %@", urlString);
+    if (vl_log_is_enabled(VL_LOG_INFO, "network.http")) {
+        VLLog(LOG_I, "network.http", @"http.stream.launch_request", @"Prepared %@ request: mode=%dx%dx%d hdr=%d url=%@",
+              verb, config.width, config.height, fps,
+              (config.supportedVideoFormats & VIDEO_FORMAT_MASK_10BIT) ? 1 : 0,
+              [VLDiagnosticsBridge sanitizeURL:urlString]);
+    }
     // This blocks while the app is launching
     return [self createRequestFromString:urlString timeout:LONG_TIMEOUT_SEC];
 }
@@ -357,7 +367,9 @@
     }
     
     NSString* urlString = [NSString stringWithFormat:@"%@/cancel?uniqueid=%@", _baseHTTPSURL, _uniqueId];
-    NSLog(@"urlString print: %@", urlString);
+    if (vl_log_is_enabled(VL_LOG_DEBUG, "network.http")) {
+        VLLog(LOG_D, "network.http", @"http.stream.quit_request", @"Prepared quit request: %@", [VLDiagnosticsBridge sanitizeURL:urlString]);
+    }
     return [self createRequestFromString:urlString timeout:LONG_TIMEOUT_SEC];
 }
 

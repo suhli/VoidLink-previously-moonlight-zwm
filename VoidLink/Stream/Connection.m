@@ -214,7 +214,9 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit)
             currentVideoStats.networkDroppedFrames += droppedFrames;
             currentVideoStats.totalFrames += droppedFrames;
 
-            Log(LOG_W, @"Network dropped %d frame(s): %d - %d", droppedFrames, lastFrameNumber + 1, decodeUnit->frameNumber - 1);
+            VLLogRateLimited(LOG_W, "network.transport", @"video.network_drop", @"conn.net_drop", 1.0,
+                             @"Network dropped %d frame(s): %d - %d",
+                             droppedFrames, lastFrameNumber + 1, decodeUnit->frameNumber - 1);
         }
         lastFrameNumber = decodeUnit->frameNumber;
     }
@@ -383,7 +385,8 @@ int ArInit(int audioConfiguration, POPUS_MULTISTREAM_CONFIGURATION opusConfig, v
 
     AudioEngineInit(audioConfig.sampleRate, audioConfig.channelCount);
 #if TARGET_OS_TV
-    NSLog(@"[TVMic] playback ready: systemEngine=%d, category=%@, options=%lu, inputs=%@", useSystemAudioEngine, session.category, (unsigned long)session.categoryOptions, session.currentRoute.inputs);
+    VLLog(LOG_D, "media.audio.playback", @"audio.tv_playback.ready", @"TV playback ready: systemEngine=%d category=%@ options=%lu inputsCount=%lu",
+          useSystemAudioEngine, session.category, (unsigned long)session.categoryOptions, (unsigned long)session.currentRoute.inputs.count);
 #endif
 
     return 0;
@@ -494,7 +497,7 @@ void AudioEngineInit(int sampleRate, int channelCount) {
     
     AVAudioFormat *mixerFormat = [audioEngine.mainMixerNode outputFormatForBus:0];
     AVAudioFormat *outputFormat = [audioEngine.outputNode inputFormatForBus:0];
-    NSLog(@"Mixer: %dch, Output: %dch",
+    VLLog(LOG_D, "media.audio.playback", @"audio.engine.format", @"Audio engine format: mixer=%dch output=%dch",
           (int)mixerFormat.channelCount,
           (int)outputFormat.channelCount);
     
@@ -502,7 +505,7 @@ void AudioEngineInit(int sampleRate, int channelCount) {
     
     NSError *err = nil;
     if (![audioEngine startAndReturnError:&err]) {
-        NSLog(@"AudioEngine start error: %@", err);
+        VLLog(LOG_E, "media.audio.playback", @"audio.engine.start_failed", @"AudioEngine start error: %@", err.localizedDescription ?: @"unknown");
     }
     
     [audioPlayerNode play];
@@ -598,7 +601,7 @@ static BOOL TryBeginPlaybackRecovery(void) {
             AudioEngineInit(audioConfig.sampleRate, audioConfig.channelCount);
         }
         @catch (NSException *exception) {
-            NSLog(@"resetSysAudioPlayback failed: %@, reason: %@",
+            VLLog(LOG_E, "media.audio.playback", @"audio.engine.reset_failed", @"resetSysAudioPlayback failed: name=%@ reason=%@",
                   exception.name,
                   exception.reason);
         }
@@ -719,7 +722,8 @@ void ArDecodeAndPlaySample(char* sampleData, int sampleLength)
             if (SDL_QueueAudio(audioDevice,
                                audioBuffer,
                                sizeof(float) * decodeLen * audioConfig.channelCount) < 0) {
-                Log(LOG_E, @"Failed to queue audio sample: %s\n", SDL_GetError());
+                VLLogRateLimited(LOG_E, "media.audio.playback", @"audio.sdl.queue_failed", @"audio.sdl.queue_err", 2.0,
+                                 @"Failed to queue audio sample: %s", SDL_GetError());
             }
         }
         
@@ -762,7 +766,7 @@ void ClLogMessage(const char* format, ...)
 {
     va_list va;
     va_start(va, format);
-    vfprintf(stderr, format, va);
+    vl_log_moonlight_c_vprintf(format, va);
     va_end(va);
 }
 
@@ -923,8 +927,9 @@ void ClDs5HapticsIrV2(const LI_DS5_HAPTICS_IR_FRAME_V2* frame)
         // NSLog(@"[AudioPlayback] route recovery: started=%d, error=%@, outputs=%@", started, error,
               // [AVAudioSession sharedInstance].currentRoute.outputs);
         if (!started) {
-            NSLog(@"[AudioPlayback] route recovery failed: error=%@, outputs=%@", error,
-                  [AVAudioSession sharedInstance].currentRoute.outputs);
+            VLLog(LOG_W, "media.audio.playback", @"audio.route.recovery_failed", @"Audio route recovery failed: error=%@ outputCount=%lu",
+                  error.localizedDescription ?: @"unknown",
+                  (unsigned long)[AVAudioSession sharedInstance].currentRoute.outputs.count);
         }
     });
 }

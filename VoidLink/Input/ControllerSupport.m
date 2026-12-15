@@ -156,14 +156,12 @@ static __weak ControllerSupport *VLSharedControllerSupport = nil;
         return;
     }
 
-    /*
-    NSLog(@"[G8Rumble] rumble request controller=%hu low=%hu high=%hu preference=%ld vendor=%@",
-          controllerNumber,
-          lowFreqMotor,
-          highFreqMotor,
-          (long)preference,
-          voidController.gamepad.vendorName);
-     */
+    VLLogRateLimited(LOG_T, "input.haptics", @"haptics.rumble.request", @"haptics.rumble", 0.5,
+                     @"Rumble request: controller=%hu low=%hu high=%hu preference=%ld",
+                     controllerNumber,
+                     lowFreqMotor,
+                     highFreqMotor,
+                     (long)preference);
     
     // physical controller connected:
     switch (preference) {

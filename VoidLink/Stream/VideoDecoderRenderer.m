@@ -161,7 +161,7 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
 
 - (id)initWithView:(UIView* )view callbacks:(id<ConnectionCallbacks>)callbacks streamAspectRatio:(float)aspectRatio
 {
-    NSLog(@"initializing video decoder %f", CACurrentMediaTime());
+    VLLog(LOG_D, "media.video.decoder", @"video.decoder.init", @"Initializing video decoder (mediaTime=%.3f)", CACurrentMediaTime());
     self = [super init];
     
     appDidEnterBackgroundWithoutPip = false;
@@ -187,7 +187,7 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
 
     _framePacingMode = tempSettings.framePacingMode.integerValue;
     _asyncFrameDequeue = tempSettings.asyncFrameDequeue;
-    NSLog(@"_asyncFrameDequeue %d", _asyncFrameDequeue);
+    VLLog(LOG_D, "media.video.decoder", @"video.decoder.config", @"Decoder config: asyncFrameDequeue=%d framePacingMode=%ld maxRefreshRate=%d", _asyncFrameDequeue, (long)_framePacingMode, _maxRefreshRate);
     _enableTimebase = false;
     _queueSize = kEnableFrameInterpolation ? 8 : tempSettings.frameQueueSize.intValue;
     _needRequeuing = _queueSize>0;

@@ -90,18 +90,18 @@
 
 // All codepaths must call finishPairing exactly once before returning!
 - (void) initiatePairWithPin:(NSString*)PIN forServerMajorVersion:(int)serverMajorVersion withState:(NSString*)state {
-    Log(LOG_I, @"Pairing with generation %d server in state %@", serverMajorVersion, state);
+    VLLog(LOG_I, "host.pairing", @"pairing.started", @"Pairing with generation %d server in state %@", serverMajorVersion, state);
 
     // Start a background task to help prevent the app from being killed
     // while pairing is in progress.
     UIBackgroundTaskIdentifier bgId = [[UIApplication sharedApplication] beginBackgroundTaskWithName:@"Pairing PC" expirationHandler:^{
-        Log(LOG_W, @"Background pairing time has expired!");
+        VLLog(LOG_W, "host.pairing", @"pairing.background_expired", @"Background pairing time has expired");
     }];
 
     NSData* salt = [Utils randomBytes:16];
     NSData* saltedPIN = [self concatData:salt with:[PIN dataUsingEncoding:NSUTF8StringEncoding]];
 
-    Log(LOG_I, @"PIN: %@, salt %@", PIN, salt);
+    VLLog(LOG_D, "host.pairing", @"pairing.pin_prepared", @"Generated pairing PIN and salt (redacted, saltBytes=%lu)", (unsigned long)salt.length);
 
     HttpResponse* pairResp = [[HttpResponse alloc] init];
     [_httpManager executeRequestSynchronously:[HttpRequest requestForResponse:pairResp withUrlRequest:[_httpManager newPairRequest:salt clientCert:_clientCert]]];

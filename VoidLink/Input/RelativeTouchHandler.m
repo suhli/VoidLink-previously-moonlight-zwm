@@ -237,7 +237,7 @@ static const float QUICK_TAP_TIME_INTERVAL = 0.2;
         if(tapInterval < QUICK_TAP_TIME_INTERVAL
            && [self isAdjacentTouches:currentTouchLocation from:initialMousePointerLocation]) {
             quickTapDetected = true;
-            NSLog(@"quick Tap Detected");
+            VLLog(LOG_D, "input.touch", @"touchpad.quick_tap.detected", @"Relative touchpad quick tap detected (interval=%.3fs)", tapInterval);
         }
         quickTapTouch = touches.anyObject;
     }

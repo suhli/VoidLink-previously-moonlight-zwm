@@ -799,7 +799,16 @@ public class MicHandler: NSObject {
                 guard outBytes > 0 else {
                     if !iosEncodeErrorReported {
                         iosEncodeErrorReported = true
-                        NSLog("%@", "[IOSMic] Opus encoding failed: code=\(outBytes), sampleRate=\(micInputFormat.sampleRate), channels=\(micInputFormat.channelCount)")
+                        AppLogger.shared.error(
+                            .mediaAudioMicrophone,
+                            event: "mic.opus.encode_failed",
+                            "Opus microphone encoding failed",
+                            fields: [
+                                "code": .int(Int64(outBytes)),
+                                "sample_rate": .double(micInputFormat.sampleRate),
+                                "channels": .int(Int64(micInputFormat.channelCount)),
+                            ]
+                        )
                     }
                     pcm16BufferDeque.removeFirst(960)
                     return
@@ -1064,20 +1073,30 @@ public class MicHandler: NSObject {
             state.pointee = .haveData
             return buffer
         }
-#if os(tvOS)
-        let logPrefix = "[TVMic]"
-#else
-        let logPrefix = "[IOSMic]"
-#endif
         guard status != .error, error == nil, let data = output.floatChannelData?[0] else {
-            NSLog("%@", "\(logPrefix) PCM conversion failed: \(String(describing: error))")
+            AppLogger.shared.error(
+                .mediaAudioMicrophone,
+                event: "mic.pcm.convert_failed",
+                "Microphone PCM conversion failed",
+                fields: ["error": .string(error?.localizedDescription ?? "status_error")],
+                rateLimitKey: "mic.pcm_convert_failed",
+                minInterval: 2.0
+            )
             return
         }
         let samples = UnsafeBufferPointer(start: data, count: Int(output.frameLength))
 #if !os(tvOS)
         if !iosReceivedFirstBuffer, !samples.isEmpty {
             iosReceivedFirstBuffer = true
-            NSLog("%@", "[IOSMic] first external samples: inputFrames=\(buffer.frameLength), outputFrames=\(output.frameLength), peak=\(samples.reduce(Float(0)) { max($0, abs($1)) })")
+            AppLogger.shared.debug(
+                .mediaAudioMicrophone,
+                event: "mic.capture.first_buffer",
+                "Received first external microphone buffer",
+                fields: [
+                    "input_frames": .int(Int64(buffer.frameLength)),
+                    "output_frames": .int(Int64(output.frameLength)),
+                ]
+            )
         }
 #endif
         appendFloatSamples(samples)
