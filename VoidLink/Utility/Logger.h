@@ -5,40 +5,85 @@
 //  Created by Diego Waxemberg on 2/10/15.
 //  Copyright (c) 2015 Moonlight Stream. All rights reserved.
 //
+//  Modified in unofficial fork (suhli/VoidLink-previously-moonlight-zwm) on 2026-12-15:
+//  replace Release-stripped NSLog wrapper with unified runtime-configurable diagnostics logger.
+//  Licensed under GPL-3.0 (see LICENSE.txt).
+//
 
 #ifndef Limelight_Logger_h
 #define Limelight_Logger_h
 
 #import <dispatch/dispatch.h>
 #import <stdarg.h>
+#import "Diagnostics/Bridge/NativeLogBridge.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 typedef enum {
-    LOG_D,
-    LOG_I,
-    LOG_W,
-    LOG_E
+    LOG_T = VL_LOG_LEVEL_TRACE,
+    LOG_D = VL_LOG_LEVEL_DEBUG,
+    LOG_I = VL_LOG_LEVEL_INFO,
+    LOG_W = VL_LOG_LEVEL_WARN,
+    LOG_E = VL_LOG_LEVEL_ERROR
 } LogLevel;
 
+#define PRFX_TRACE @"<TRACE>"
 #define PRFX_DEBUG @"<DEBUG>"
-#define PRFX_INFO @"<INFO>"
-#define PRFX_WARN @"<WARN>"
+#define PRFX_INFO  @"<INFO>"
+#define PRFX_WARN  @"<WARN>"
 #define PRFX_ERROR @"<ERROR>"
 
-void Log(LogLevel level, NSString* fmt, ...);
-void LogTag(LogLevel level, NSString* tag, NSString* fmt, ...);
+const char * _Nonnull vl_category_for_source_file(const char * _Nullable filePath);
+void LogTag(LogLevel level, NSString * _Nullable tag, NSString * _Nonnull fmt, ...) NS_FORMAT_FUNCTION(3, 4);
 
 #ifdef __cplusplus
 }
 #endif
 
-// LogOnce() is a one-time log message for use in hot areas of the code
 #define CONCAT(a,b)   CONCAT2(a,b)
 #define CONCAT2(a,b)  a##b
 
+// Runtime-gated structured logging macros (active in both Debug and Release; zero formatting when disabled).
+#define VLLog(level, catCStr, evtNSString, fmt, ...)                                                        \
+  do {                                                                                                      \
+    if (__builtin_expect(vl_log_is_enabled((int32_t)(level), (catCStr)), 0)) {                              \
+      vl_log_objc_format((int32_t)(level), @(catCStr), (evtNSString), nil, 0.0,                             \
+                         __FILE__, __LINE__, (fmt), ##__VA_ARGS__);                                         \
+    }                                                                                                       \
+  } while (0)
+
+#define VLLogRateLimited(level, catCStr, evtNSString, rateKeyNSString, minIntervalSec, fmt, ...)            \
+  do {                                                                                                      \
+    if (__builtin_expect(vl_log_is_enabled((int32_t)(level), (catCStr)), 0)) {                              \
+      vl_log_objc_format((int32_t)(level), @(catCStr), (evtNSString), (rateKeyNSString), (minIntervalSec),  \
+                         __FILE__, __LINE__, (fmt), ##__VA_ARGS__);                                         \
+    }                                                                                                       \
+  } while (0)
+
+#define VLLogOnce(level, catCStr, evtNSString, fmt, ...)                                                    \
+  do {                                                                                                      \
+    static dispatch_once_t CONCAT(_vlOnceToken_, __LINE__);                                                 \
+    dispatch_once(&CONCAT(_vlOnceToken_, __LINE__), ^{                                                      \
+      VLLog(level, catCStr, evtNSString, fmt, ##__VA_ARGS__);                                               \
+    });                                                                                                     \
+  } while (0)
+
+// Legacy Log() macro preserved for compatibility, routed to unified runtime-gated logger with cached file category.
+#define Log(level, fmt, ...)                                                                                \
+  do {                                                                                                      \
+    static const char * _vlCachedCat = NULL;                                                                \
+    if (__builtin_expect(_vlCachedCat == NULL, 0)) {                                                        \
+      _vlCachedCat = vl_category_for_source_file(__FILE__);                                                 \
+    }                                                                                                       \
+    if (__builtin_expect(vl_log_is_enabled((int32_t)(level), _vlCachedCat), 0)) {                           \
+      vl_log_objc_format((int32_t)(level), @(_vlCachedCat), @"legacy.log", nil, 0.0,                        \
+                         __FILE__, __LINE__, (fmt), ##__VA_ARGS__);                                         \
+    }                                                                                                       \
+  } while (0)
+
+// LogOnce() is a one-time log message for use in hot areas of the code
 #define LogOnce(level, fmt, ...)                                    \
   do {                                                              \
     static dispatch_once_t CONCAT(_onceToken_, __LINE__);           \
@@ -47,19 +92,8 @@ void LogTag(LogLevel level, NSString* tag, NSString* fmt, ...);
     });                                                             \
   } while (0)
 
-#endif
-
-// Disable all logging in release mode for performance
-#ifdef DEBUG
-    #define Log(level, fmt, ...) \
-        LogTag(level, NULL, fmt, ##__VA_ARGS__)
-#else
-    #define Log(level, fmt, ...) do {} while(0)
-#endif
-
-// FrameQueue log helpers FQLog() is a no-op unless FRAME_QUEUE_VERBOSE is defined
-
-static inline NSString *FQQoSString(qos_class_t qos) {
+// FrameQueue log helpers: routed to media.video.pacing TRACE with zero-cost fast-path guard.
+static inline NSString * _Nonnull FQQoSString(qos_class_t qos) {
     switch (qos) {
         case QOS_CLASS_USER_INTERACTIVE: return @"UI-25";
         case QOS_CLASS_USER_INITIATED:   return @"IN-19";
@@ -70,15 +104,18 @@ static inline NSString *FQQoSString(qos_class_t qos) {
     }
 }
 
-static inline NSString *FQLogPrefix(void) {
+static inline NSString * _Nonnull FQLogPrefix(void) {
     CFTimeInterval now = CACurrentMediaTime();
     NSString *qos = FQQoSString(qos_class_self());
     return [NSString stringWithFormat:@"[%.3f] [%@]", now, qos];
 }
 
-#if defined(FRAME_QUEUE_VERBOSE)
-  #define FQLog(level, fmt, ...) \
-    Log(level, @"%@ " fmt, FQLogPrefix(), ##__VA_ARGS__)
-#else
-  #define FQLog(level, fmt, ...) do {} while(0)
+#define FQLog(level, fmt, ...)                                                                              \
+  do {                                                                                                      \
+    if (__builtin_expect(vl_log_is_enabled(VL_LOG_LEVEL_TRACE, "media.video.pacing"), 0)) {                 \
+      vl_log_objc_format(VL_LOG_LEVEL_TRACE, @"media.video.pacing", @"frame_queue.trace",                   \
+                         @"fq.trace", 0.05, __FILE__, __LINE__, @"%@ " fmt, FQLogPrefix(), ##__VA_ARGS__);  \
+    }                                                                                                       \
+  } while (0)
+
 #endif

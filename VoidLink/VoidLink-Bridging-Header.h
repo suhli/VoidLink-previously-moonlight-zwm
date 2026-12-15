@@ -3,6 +3,7 @@
 //
 
 #include <Limelight.h>
+#import "Diagnostics/Bridge/NativeLogBridge.h"
 #import <UIKit/UIKit.h>
 #import "KeyboardSupport.h"
 #import "KeyboardInputField.h"
