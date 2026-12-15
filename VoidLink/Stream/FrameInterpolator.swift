@@ -929,7 +929,7 @@ final class FrameInterpolator: NSObject {
             "destination-attributes-\(width)x\(height)",
             "destination pixel buffer attributes for \(width)x\(height): \(configuration.destinationPixelBufferAttributes)"
         )
-        print("configuration.supportedPixelFormats \(configuration.supportedPixelFormats)")
+        AppLogger.shared.debug(.mediaVideoInterpolation, event: "interpolator.supported_formats", "Loaded frame interpolator supported pixel formats", fields: ["count": .int(Int64(configuration.supportedPixelFormats.count))])
         if !configuration.supportedPixelFormats.contains(inputPixelFormat) {
             let supportedFormats = configuration.supportedPixelFormats
                 .map(pixelFormatName)
@@ -1224,7 +1224,7 @@ final class FrameInterpolator: NSObject {
         if let overlayText {
             showTransientHUDText(overlayText)
         }
-        NSLog("[FrameInterpolator] %@", message)
+        AppLogger.shared.info(.mediaVideoInterpolation, event: "interpolator.\(event)", "\(message)")
     }
 
     private func logOnce(_ event: String, error: Error) {
@@ -1404,13 +1404,17 @@ extension VTLowLatencyFrameInterpolationConfiguration {
             VTLowLatencyFrameInterpolationConfiguration
                 .runtimeDimensionLimits(spatialScaleFactor: 1)
 
-        print("minimum:", limits.minimumDimensions as Any)
-        print("legacy maximum:", limits.maximumDimensions as Any)
-        print("maximum dimension:", limits.maximumDimension as Any)
-        print("maximum pixel count:", limits.maximumPixelCount as Any)
-
         let supported = limits.supports(width: 1920, height: 1080)
-        print("1920x1080 supported:", supported)
+        AppLogger.shared.debug(
+            .mediaVideoInterpolation,
+            event: "interpolator.limits",
+            "Evaluated frame interpolation runtime dimension limits",
+            fields: [
+                "max_dimension": .int(Int64(limits.maximumDimension ?? 0)),
+                "max_pixel_count": .int(Int64(limits.maximumPixelCount ?? 0)),
+                "supports_1080p": .bool(supported),
+            ]
+        )
     }
 }
 #endif

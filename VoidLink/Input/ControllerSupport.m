@@ -332,7 +332,7 @@ static __weak ControllerSupport *VLSharedControllerSupport = nil;
                     // Reset the last motion sample
                     CMAcceleration emptyDeviceAccelSample = {};
                     voidController.lastDeviceAccelSample = emptyDeviceAccelSample;
-                    {NSLog(@"setup device built-in accelTimer");
+                    {VLLog(LOG_D, "input.gamepad", @"gamepad.motion.accel_timer", @"Setup device built-in accelTimer");
                         voidController.hasAccelerometer = YES;
                         voidController.accelTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 / voidController.reportRateHz repeats:YES block:^(NSTimer *timer) {
                             CMDeviceMotion *motion = [self deviceMotionSampleForController:voidController];
@@ -399,7 +399,7 @@ static __weak ControllerSupport *VLSharedControllerSupport = nil;
                     // Reset the last motion sample
                     CMRotationRate emptyDeviceGyroSample = {};
                     voidController.lastDeviceGyroSample = emptyDeviceGyroSample;
-                    NSLog(@"setup device built-in gyro gyroTimer");
+                    VLLog(LOG_D, "input.gamepad", @"gamepad.motion.gyro_timer", @"Setup device built-in gyroTimer");
                     voidController.hasGyroscope = YES;
                     voidController.gyroTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 / voidController.reportRateHz repeats:YES block:^(NSTimer *timer) {
                         
@@ -527,7 +527,7 @@ static __weak ControllerSupport *VLSharedControllerSupport = nil;
         }
     }
     
-    NSLog(@"controller obj timer, motionTypes: %lu", (unsigned long)voidController.motionTypes.count);
+    VLLog(LOG_D, "input.gamepad", @"gamepad.motion.controller_timer", @"Controller motion timer configured: motionTypes=%lu", (unsigned long)voidController.motionTypes.count);
 
     // Set the motion sensor state if they require manual activation
     [self updateSensorSateForController:voidController];
@@ -556,7 +556,7 @@ static __weak ControllerSupport *VLSharedControllerSupport = nil;
     }
 
     //if (@available(iOS 14.0, tvOS 14.0, *)) {
-        NSLog(@"gyroMode: %ld", (long)_gyroMode);
+        VLLog(LOG_D, "input.gamepad", @"gamepad.motion.gyro_mode", @"Controller gyroMode=%ld", (long)_gyroMode);
         
         VoidController* voidController = [_voidControllers objectForKey:[NSNumber numberWithInteger:controllerNumber]];
         //using device motion
@@ -1540,7 +1540,7 @@ double rc_expo(double x, double expo) {
     if (@available(iOS 13.0, *)) [ControllerNavigator listenToRadialMenuButton];
     [self listenToGCController: ControllerUtil.primaryGCController];
     if (@available(iOS 13.0, *)){
-        NSLog(@"ControllerUtil setUINavigationDelegate %f",CACurrentMediaTime());
+        VLLog(LOG_D, "ui.focus", @"gamepad.ui_nav.delegate_set", @"ControllerUtil setUINavigationDelegate");
         [ControllerNavigator setStreamFrameVCAsUINavigationDelegate];
     }
 }
@@ -1832,7 +1832,7 @@ double rc_expo(double x, double expo) {
 }
 
 -(VoidController* )assignController:(GCController*)controller {
-    NSLog(@"run assignController");
+    VLLog(LOG_D, "input.gamepad", @"gamepad.assign.started", @"Running assignController");
 
     bool newGCControllerArrival = ![ControllerUtil.activeStreamingGCControllers containsObject:controller];
     
@@ -1933,19 +1933,19 @@ double rc_expo(double x, double expo) {
 
 - (void)assignControllers{
     for (GCController* controller in [GCController controllers]) {
-        NSLog(@"controller count: iterating");
+        VLLog(LOG_T, "input.gamepad", @"gamepad.count.iterating", @"Iterating connected controllers");
         
         if ([ControllerSupport isSupportedGamepad:controller]) {
-            NSLog(@"controller count: is supported,is contained by dict: %d", [ControllerUtil.activeStreamingGCControllers containsObject:controller]);
-                NSLog(@"controller obj +1 in dic");
+            VLLog(LOG_D, "input.gamepad", @"gamepad.count.supported", @"Controller supported: inActiveSet=%d", [ControllerUtil.activeStreamingGCControllers containsObject:controller]);
+                VLLog(LOG_T, "input.gamepad", @"gamepad.count.added", @"Controller added to dictionary");
                 [self assignController:controller];
-                NSLog(@"controller obj num in dict: %lu", (unsigned long)_voidControllers.allValues.count);
+                VLLog(LOG_D, "input.gamepad", @"gamepad.count.total", @"Active voidControllers count=%lu", (unsigned long)_voidControllers.allValues.count);
                 [self registerControllerCallbacks:controller];
             // Note: We cannot report controller arrival to the host here,
             // because the connection has not been established yet.play
         }
     }
-    NSLog(@"device gyro codes,update gyroMode: %d, controller count: %lu", _gyroMode, (unsigned long)_voidControllers.count);
+    VLLog(LOG_D, "input.gamepad", @"gamepad.gyro_mode.updated", @"Updated gyroMode=%d controllerCount=%lu", _gyroMode, (unsigned long)_voidControllers.count);
 }
 
 - (void)updateCommonConfig:(StreamConfiguration* )streamConfig{
@@ -2004,7 +2004,7 @@ double rc_expo(double x, double expo) {
 }
 
 - (void)updateControllerSupport:(StreamConfiguration*)streamConfig delegate:(id<ControllerSupportDelegate>)delegate {
-    NSLog(@"update config call");
+    VLLog(LOG_D, "input.gamepad", @"gamepad.config.updated", @"ControllerSupport updateConfig called");
     
     _gyroMode = streamConfig.gyroMode;
 
@@ -2017,10 +2017,10 @@ double rc_expo(double x, double expo) {
     
     [self assignControllers];
     
-    NSLog(@"controllerNumbers: %d", _controllerNumbers);
+    VLLog(LOG_D, "input.gamepad", @"gamepad.numbers.snapshot", @"Active controllerNumbers mask=%d", _controllerNumbers);
 
     for(VoidController* controller in _voidControllers.allValues){
-        NSLog(@"controller obj in dict: %@", controller);
+        VLLog(LOG_T, "input.gamepad", @"gamepad.dict.entry", @"Controller entry registered");
     }
     
     if([self psGyroEnabledInSetting]) [self updateFinished:_oscController];
@@ -2036,7 +2036,7 @@ double rc_expo(double x, double expo) {
 #if !TARGET_OS_TV
     _isFoldable = PublicUtils.isFoldableIPhone;
 #endif
-    NSLog(@"controller support init");
+    VLLog(LOG_D, "input.gamepad", @"gamepad.support.init", @"ControllerSupport initialized");
         
     _delegate = delegate;
     _controllerStreamLock = [[NSLock alloc] init];
@@ -2207,7 +2207,7 @@ double rc_expo(double x, double expo) {
     [self updateCommonConfig:streamConfig];
     
     for(VoidController* voidController in _voidControllers.allValues){
-        NSLog(@"stop external controller timer %@", voidController);
+        VLLog(LOG_D, "input.gamepad", @"gamepad.motion.stop_timer", @"Stopped external controller motion timer");
         [self stopTimerForController:voidController];
     }
     [self updateTimerStateForController:_oscController];
@@ -2215,7 +2215,7 @@ double rc_expo(double x, double expo) {
     [self assignControllers];
     
     _shallDisableGyroHotSwitch = streamConfig.gyroMode == GyroModeOff && _voidControllers.allValues.count == 0;
-    NSLog(@"shallDisableGyroHotSwitch %d", _shallDisableGyroHotSwitch);
+    VLLog(LOG_D, "input.gamepad", @"gamepad.gyro.hot_switch", @"shallDisableGyroHotSwitch=%d", _shallDisableGyroHotSwitch);
     
     
     return self;

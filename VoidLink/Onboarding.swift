@@ -2622,7 +2622,7 @@ final class LayoutEditorOnboarding: UIView, LayoutEditorOnboardingProbe {
                 return matches.count == 1 && matches[0].buttonStatesEncoded.isEqual(templates[name]!.buttonStatesEncoded)
             }
         } catch {
-            NSLog("Layout editor onboarding template refresh failed: %@", String(describing: error))
+            AppLogger.shared.warn(.uiOnboarding, event: "onboarding.layout_template.refresh_failed", "Layout editor onboarding template refresh failed", fields: ["error": .string(error.localizedDescription)])
             return false
         }
     }

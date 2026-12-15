@@ -400,7 +400,12 @@ final class DataManager: NSObject {
             do {
                 try managedObjectContext.save()
             } catch {
-                NSLog("Unable to save hosts to database: %@", error as NSError)
+                AppLogger.shared.error(
+                    .storageDatabase,
+                    event: "storage.coredata.save_failed",
+                    "Unable to save hosts to database",
+                    fields: ["error": .string(error.localizedDescription)]
+                )
             }
         }
 #if os(tvOS)

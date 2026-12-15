@@ -255,7 +255,7 @@ final class SettingsViewController: UIViewController, RearNavigationBarMenuDeleg
         let isIPhone = UIDevice.current.userInterfaceIdiom == .phone
         let storyboardName = isIPhone ? "iPhone" : "iPad"
         let controller = UIStoryboard(name: storyboardName, bundle: nil).instantiateViewController(withIdentifier: "LayoutOnScreenControlsViewController")
-        NSLog("[OSC] storyboard=%@ instantiated class=%@", storyboardName, NSStringFromClass(type(of: controller)))
+        AppLogger.shared.debug(.uiNavigation, event: "settings.osc.storyboard_instantiated", "Instantiated OSC controller from storyboard", fields: ["storyboard": .string(storyboardName), "class": .string(NSStringFromClass(type(of: controller)))])
         guard let layout = controller as? LayoutOnScreenControlsViewController else {
             assertionFailure("Expected LayoutOnScreenControlsViewController, got \(type(of: controller))")
             return nil

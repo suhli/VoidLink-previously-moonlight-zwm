@@ -31,33 +31,24 @@ REQUIRED_FILES = [
     "VoidLinkTests/DiagnosticsLoggingTests.swift",
 ]
 
-# Directories where ALL source files are strictly governed (must use unified Logger)
+# Govern ALL first-party source code under VoidLink/ (iOS, tvOS, and extensions).
 STRICT_DIRECTORIES = [
-    "VoidLink/Diagnostics",
-    "VoidLink/About",
-    "VoidLink/LayoutEditor",
+    "VoidLink",
 ]
 
-# Specific migrated files that must not regress to ad-hoc NSLog / print / printf / stderr
-STRICT_FILES = [
-    "VoidLink/Network/PairManager.m",
-    "VoidLink/Network/HttpManager.m",
-    "VoidLink/Network/WakeOnLanManager.m",
-    "VoidLink/Metal/MetalVideoRenderer.m",
-    "VoidLink/Stream/Connection.m",
-    "VoidLink/Input/RelativeTouchHandler.m",
-    "VoidLink/Input/TouchOwnershipManager.swift",
-    "VoidLink/Input/FloatingJoystickController.swift",
-    "VoidLink/Input/GestureMappingController.swift",
-    "VoidLink/Input/ButtonActivationController.swift",
-    "VoidLink/Input/OnScreenWidgetView.swift",
-    "VoidLink/Input/CustomOSC/OSCProfilesManager.swift",
-]
+STRICT_FILES: List[str] = []
 
-# Explicit, documented exceptions (relative POSIX paths)
-# - NativeLogBridge.mm: logger internal bridge (fallback only if Swift bridge unavailable)
-# - LogStorageManager.swift: self-contained disk-error guard (must never recurse into AppLogger)
+# Explicit, minimal, documented exceptions (relative POSIX paths / prefixes):
+# - VoidLink/ThirdParty/: third-party inlined source (swift-collections)
+# - VoidLink/ViewControllers/SWRevealViewController.m: third-party inlined MIT library
+# - VoidLink/Diagnostics/Bridge/NativeLogBridge.mm: logger internal bridge implementation
+# - VoidLink/Diagnostics/Storage/LogStorageManager.swift: self-contained disk-error guard (must not recurse)
+ALLOWLIST_PREFIXES = (
+    "VoidLink/ThirdParty/",
+)
+
 ALLOWLIST_FILES = {
+    "VoidLink/ViewControllers/SWRevealViewController.m",
     "VoidLink/Diagnostics/Bridge/NativeLogBridge.mm",
     "VoidLink/Diagnostics/Storage/LogStorageManager.swift",
 }
@@ -65,7 +56,7 @@ ALLOWLIST_FILES = {
 RAW_LOG_PATTERNS = [
     (re.compile(r"\bNSLog\s*\("), "NSLog(...)"),
     (re.compile(r"(?<![A-Za-z0-9_.])(?:Swift\.)?(?:debugPrint|print)\s*\("), "print(...)/debugPrint(...)"),
-    (re.compile(r"\b(?:v?fprintf|printf)\s*\(\s*stderr\b"), "fprintf(stderr, ...)"),
+    (re.compile(r"\b(?:v?fprintf|printf)\s*\("), "printf(...)/fprintf(...)"),
 ]
 
 CATEGORY_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")
@@ -159,6 +150,8 @@ def iter_governed_files(repo_root: pathlib.Path) -> Iterable[pathlib.Path]:
         for p in sorted(base.rglob("*")):
             if p.is_file() and p.suffix in {".swift", ".m", ".mm", ".c", ".cpp", ".h"}:
                 rel = p.relative_to(repo_root).as_posix()
+                if any(rel.startswith(prefix) for prefix in ALLOWLIST_PREFIXES):
+                    continue
                 if rel not in ALLOWLIST_FILES and rel not in seen:
                     seen.add(rel)
                     yield p

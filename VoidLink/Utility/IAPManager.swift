@@ -308,11 +308,10 @@ import UIKit
     
     private func purchaseLegacy(_ product: AddOnProduct) {
         let productId = product.productId()
-        print("products \(skProducts.count)")
+        AppLogger.shared.debug(.appConfiguration, event: "iap.legacy.products_loaded", "Evaluating legacy StoreKit products", fields: ["count": .int(Int64(skProducts.count))])
         guard let skProduct = skProducts.first(
             where: {
-                print("$0.productIdentifier \($0.productIdentifier), productId \(productId)")
-                return $0.productIdentifier == productId
+                $0.productIdentifier == productId
             }
         ) else { return }
         let payment = SKPayment(product: skProduct)
@@ -353,7 +352,7 @@ import UIKit
                     
                 } catch {
                     NotificationCenter.default.post(name: product.purchaseAbortedNotification(), object: PurchaseInterruption.restore, userInfo:["interruption": PurchaseInterruption.restore.rawValue])
-                    print("Restore failed: \(error)")
+                    AppLogger.shared.warn(.appConfiguration, event: "iap.restore.failed", "IAP restore failed", fields: ["error": .string(error.localizedDescription)])
                 }
             }
         }
@@ -520,7 +519,7 @@ extension IAPManager: SKPaymentTransactionObserver {
     public func paymentQueue(_ queue: SKPaymentQueue,
                              updatedTransactions transactions: [SKPaymentTransaction]) {
 
-        print("paymentQueue \(CACurrentMediaTime())")
+        AppLogger.shared.debug(.appConfiguration, event: "iap.payment_queue.updated", "StoreKit paymentQueue updated", fields: ["transaction_count": .int(Int64(transactions.count))])
 
         for transaction in transactions {
             let productId = transaction.payment.productIdentifier
@@ -529,7 +528,7 @@ extension IAPManager: SKPaymentTransactionObserver {
                 continue
             }
             
-            print("transaction.transactionState \(transaction.transactionState)")
+            AppLogger.shared.debug(.appConfiguration, event: "iap.transaction.state", "StoreKit transaction state updated", fields: ["product_id": .string(productId), "state": .int(Int64(transaction.transactionState.rawValue))])
 
             switch transaction.transactionState {
 

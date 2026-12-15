@@ -168,14 +168,14 @@ final class GameSirG8MFiRumbler: NSObject, StreamDelegate {
                 continue
             }
 
-            NSLog("[G8Rumble] matched GameSir G8+ MFi accessory name=%@", accessory.name)
+            AppLogger.shared.debug(.inputHaptics, event: "haptics.g8.accessory_matched", "Matched GameSir G8+ MFi accessory", fields: ["name": .string(accessory.name)])
             return accessory
         }
 
         if sawAccessory {
-            NSLog("[G8Rumble] no matching GameSir G8+ MFi accessory")
+            AppLogger.shared.debug(.inputHaptics, event: "haptics.g8.no_match", "No matching GameSir G8+ MFi accessory")
         } else {
-            NSLog("[G8Rumble] no connected EA accessories")
+            AppLogger.shared.debug(.inputHaptics, event: "haptics.g8.no_accessories", "No connected EA accessories")
         }
         return nil
     }
@@ -204,15 +204,15 @@ final class GameSirG8MFiRumbler: NSObject, StreamDelegate {
         }
 
         guard let accessory = connectedAccessory() else {
-            NSLog("[G8Rumble] cannot open session: accessory not found")
+            AppLogger.shared.debug(.inputHaptics, event: "haptics.g8.session_open_skipped", "Cannot open GameSir EASession: accessory not found")
             return false
         }
 
-        NSLog("[G8Rumble] opening EASession protocol=%@ accessory=%@", Self.gameSirG8MFiProtocol, accessory.name)
+        AppLogger.shared.info(.inputHaptics, event: "haptics.g8.session_opening", "Opening GameSir G8+ EASession", fields: ["protocol": .string(Self.gameSirG8MFiProtocol)])
         guard let newSession = EASession(accessory: accessory, forProtocol: Self.gameSirG8MFiProtocol),
               let inputStream = newSession.inputStream,
               let outputStream = newSession.outputStream else {
-            NSLog("[G8Rumble] failed to create EASession")
+            AppLogger.shared.warn(.inputHaptics, event: "haptics.g8.session_create_failed", "Failed to create GameSir EASession")
             return false
         }
 
@@ -324,14 +324,18 @@ final class GameSirG8MFiRumbler: NSObject, StreamDelegate {
             }
 
             if written <= 0 {
-                NSLog(
-                    "[G8Rumble] write failed packet=%@ offset=%lu remaining=%lu written=%ld status=%ld error=%@",
-                    packet as NSData,
-                    UInt(inFlightOffset),
-                    UInt(remainingLength),
-                    written,
-                    outputStream.streamStatus.rawValue,
-                    outputStream.streamError as NSError? ?? NSNull()
+                AppLogger.shared.warn(
+                    .inputHaptics,
+                    event: "haptics.g8.write_failed",
+                    "GameSir rumble packet write failed",
+                    fields: [
+                        "offset": .int(Int64(inFlightOffset)),
+                        "remaining": .int(Int64(remainingLength)),
+                        "written": .int(Int64(written)),
+                        "status": .int(Int64(outputStream.streamStatus.rawValue)),
+                    ],
+                    rateLimitKey: "g8.write_failed",
+                    minInterval: 1.0
                 )
                 return
             }
@@ -380,12 +384,15 @@ final class GameSirG8MFiRumbler: NSObject, StreamDelegate {
                 return outputStream.write(baseAddress.advanced(by: offset), maxLength: stopPacket.count - offset)
             }
             if written <= 0 {
-                NSLog(
-                    "[G8Rumble] stop packet write failed offset=%lu written=%ld status=%ld error=%@",
-                    UInt(offset),
-                    written,
-                    outputStream.streamStatus.rawValue,
-                    outputStream.streamError as NSError? ?? NSNull()
+                AppLogger.shared.warn(
+                    .inputHaptics,
+                    event: "haptics.g8.stop_write_failed",
+                    "GameSir stop packet write failed",
+                    fields: [
+                        "offset": .int(Int64(offset)),
+                        "written": .int(Int64(written)),
+                        "status": .int(Int64(outputStream.streamStatus.rawValue)),
+                    ]
                 )
                 break
             }
@@ -394,7 +401,15 @@ final class GameSirG8MFiRumbler: NSObject, StreamDelegate {
         if offset == stopPacket.count {
             lastSentPacket = stopPacket
         }
-        NSLog("[G8Rumble] stop packet written=%lu/%lu packet=%@", UInt(offset), UInt(stopPacket.count), stopPacket as NSData)
+        AppLogger.shared.debug(
+            .inputHaptics,
+            event: "haptics.g8.stop_packet_written",
+            "GameSir stop packet written",
+            fields: [
+                "written": .int(Int64(offset)),
+                "expected": .int(Int64(stopPacket.count)),
+            ]
+        )
     }
 
     private func closeSession() {
@@ -403,10 +418,14 @@ final class GameSirG8MFiRumbler: NSObject, StreamDelegate {
         if let session,
            let inputStream = session.inputStream,
            let outputStream = session.outputStream {
-            NSLog(
-                "[G8Rumble] closing EASession inputStatus=%ld outputStatus=%ld",
-                inputStream.streamStatus.rawValue,
-                outputStream.streamStatus.rawValue
+            AppLogger.shared.debug(
+                .inputHaptics,
+                event: "haptics.g8.session_closing",
+                "Closing GameSir EASession",
+                fields: [
+                    "input_status": .int(Int64(inputStream.streamStatus.rawValue)),
+                    "output_status": .int(Int64(outputStream.streamStatus.rawValue)),
+                ]
             )
             inputStream.close()
             outputStream.close()

@@ -325,7 +325,7 @@
 }
 
 - (void)dealloc{
-    NSLog(@"dealloc nativeTouchHanlder %f", CACurrentMediaTime());
+    VLLog(LOG_D, "input.touch", @"native_touch.dealloc", @"Deallocated NativeTouchHandler");
     pointerIdDict = nil;
     activePointerIds = nil;
     pointerIdPool= nil;

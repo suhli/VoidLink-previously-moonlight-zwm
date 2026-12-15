@@ -536,12 +536,12 @@ import UIKit
         let pattern = "^(?:(\(keys))(?:\\+(\(keys))*)*)$"
 
         guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
-            print("Failed to create regex")
+            AppLogger.shared.warn(.inputMapping, event: "command.regex.init_failed", "Failed to create auto-release command regex")
             return nil
         }
         let range = NSRange(location: 0, length: cmd.utf16.count)
         guard let match = regex.firstMatch(in: cmd, options: [], range: range) else {
-            print("No match found for input: \(cmd)")
+            AppLogger.shared.debug(.inputMapping, event: "command.parse.no_match", "No auto-release command match found")
             return nil
         }
         // print("Regex matched for input: \(input)")
@@ -550,7 +550,7 @@ import UIKit
         let keyStrings = matchedString.split(separator: "+").map { String($0) }
         
         guard !keyStrings.isEmpty else {
-            print("No key strings found in the matched string")
+            AppLogger.shared.debug(.inputMapping, event: "command.parse.empty_keys", "No key strings found in matched command")
             return nil
         }
         
@@ -563,13 +563,13 @@ import UIKit
             ) {
                 validKeyStrings.append(key)
             } else {
-                print(" '\(key)' is not defined in key mappings")
+                AppLogger.shared.debug(.inputMapping, event: "command.parse.unknown_key", "Undefined key in command mapping", fields: ["key": .string(key)])
                 return nil  //treat any illegal string as a whole
             }
         }
         
         if validKeyStrings.isEmpty {
-            print("No valid key strings found in the matched string")
+            AppLogger.shared.debug(.inputMapping, event: "command.parse.no_valid_keys", "No valid key strings found in matched command")
             return nil
         }
         
@@ -591,7 +591,7 @@ import UIKit
                 .map { String($0) }
 
             guard !cmdStrings.isEmpty else {
-                print("No key strings found in the input string")
+                AppLogger.shared.debug(.inputMapping, event: "command.combo.empty", "No key strings found in combo input")
                 return nil
             }
 
@@ -617,12 +617,12 @@ import UIKit
             
             
             guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
-                print("Failed to create regex")
+                AppLogger.shared.warn(.inputMapping, event: "command.combo.regex_failed", "Failed to create combo command regex")
                 return nil
             }
             let range = NSRange(location: 0, length: input.utf16.count)
             guard let match = regex.firstMatch(in: input, options: [], range: range) else {
-                print("No match found for input: \(input)")
+                AppLogger.shared.debug(.inputMapping, event: "command.combo.no_match", "No combo command match found")
                 return nil
             }
             // print("Regex matched for input: \(input)")
@@ -631,7 +631,7 @@ import UIKit
             let cmdStrings = matchedString.split(separator: "-").map { String($0) }
             
             guard !cmdStrings.isEmpty else {
-                print("No key strings found in the matched string")
+                AppLogger.shared.debug(.inputMapping, event: "command.combo.empty_match", "No key strings found in matched combo")
                 return nil
             }
             
@@ -640,15 +640,18 @@ import UIKit
             }
             
             if validCmdStrings.isEmpty {
-                print("No valid key strings found in the matched string")
+                AppLogger.shared.debug(.inputMapping, event: "command.combo.no_valid_keys", "No valid key strings found in matched combo")
                 return nil
             }
             
         }
         
-        for (index, key) in validCmdStrings.enumerated() {
-            print("Valid Key \(index): \(key)")
-        }
+        AppLogger.shared.trace(
+            .inputMapping,
+            event: "command.combo.parsed",
+            "Parsed combo command keys",
+            fields: ["key_count": .int(Int64(validCmdStrings.count))]
+        )
         return validCmdStrings
     }
 
@@ -703,17 +706,14 @@ import UIKit
             do {
                 // Attempt to unarchive the data into an array of RemoteCommand
                 if let savedCommands = try NSKeyedUnarchiver.unarchivedObject(ofClasses: [NSArray.self, RemoteCommand.self], from: savedCommandsData) as? [RemoteCommand] {
-                    // Assign the unarchived commands to your property
-                    print(" Assign the unarchived commands to your property ")
+                    AppLogger.shared.debug(.storagePreferences, event: "command.store.loaded", "Loaded persisted remote commands", fields: ["count": .int(Int64(savedCommands.count))])
                     commands = savedCommands
                     migrateDefaultCommandAliasesIfNeeded()
                 } else {
-                    // Handle the case where the data could not be unarchived into the expected type
-                    print("Data could not be unarchived into [RemoteCommand]")
+                    AppLogger.shared.warn(.storagePreferences, event: "command.store.decode_type_mismatch", "Saved commands data could not be unarchived into [RemoteCommand]")
                 }
             } catch {
-                // Handle any errors that occur during unarchiving
-                print("Failed to unarchive savedCommands with error: \(error)")
+                AppLogger.shared.error(.storagePreferences, event: "command.store.unarchive_failed", "Failed to unarchive savedCommands", fields: ["error": .string(error.localizedDescription)])
             }
         }
     }
@@ -779,7 +779,7 @@ import UIKit
         } else if let mouseButtonCode = CommandManager.mouseButtonMappings[cmdStrings[index]]{
             LiSendMouseButtonEvent(CChar(BUTTON_ACTION_PRESS), mouseButtonCode)
         } else {
-            print("No mapping found for \(cmdStrings[index])")
+            AppLogger.shared.debug(.inputMapping, event: "command.send.unmapped_token", "No input mapping found for command token", fields: ["token": .string(cmdStrings[index])])
         }
         // 延迟后递归处理下一个按键
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {

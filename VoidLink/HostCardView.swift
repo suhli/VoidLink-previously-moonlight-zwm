@@ -246,7 +246,7 @@ class HostCardView: UIView {
         if let delegate {
             delegate.appButtonTapped(for: host)
         } else {
-            NSLog("Delegate not set or does not respond to appButtonTappedForHost:")
+            AppLogger.shared.warn(.uiInteraction, event: "host_card.delegate_missing", "Delegate missing for appButtonTapped")
         }
     }
 
@@ -260,7 +260,7 @@ class HostCardView: UIView {
         if let delegate {
             delegate.launchButtonTapped(for: host)
         } else {
-            NSLog("Delegate not set or does not respond to launchButtonTappedForHost:")
+            AppLogger.shared.warn(.uiInteraction, event: "host_card.delegate_missing", "Delegate missing for launchButtonTapped")
         }
     }
 
@@ -274,7 +274,7 @@ class HostCardView: UIView {
         if let delegate {
             delegate.wakeupButtonTapped(for: host)
         } else {
-            NSLog("Delegate not set or does not respond to launchButtonTappedForHost:")
+            AppLogger.shared.warn(.uiInteraction, event: "host_card.delegate_missing", "Delegate missing for launchButtonTapped")
         }
     }
 
@@ -288,7 +288,7 @@ class HostCardView: UIView {
         if let delegate {
             delegate.pairButtonTapped(for: host)
         } else {
-            NSLog("Delegate not set or does not respond to pairButtonTappedForHost:")
+            AppLogger.shared.warn(.uiInteraction, event: "host_card.delegate_missing", "Delegate missing for pairButtonTapped")
         }
     }
 
@@ -305,7 +305,7 @@ class HostCardView: UIView {
         if let delegate {
             delegate.hostCardLongPressed(host, view: self)
         } else {
-            NSLog("Delegate not set or does not respond")
+            AppLogger.shared.warn(.uiInteraction, event: "host_card.delegate_missing", "Delegate missing for hostCardLongPressed")
         }
     }
 

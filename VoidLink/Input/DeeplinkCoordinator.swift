@@ -508,7 +508,7 @@ final class DeeplinkCoordinator: NSObject {
                                   : LocalizationHelper.localizedString(forKey: "Added “%@” to Top Shelf", name)
             showNotice(message, in: presenter)
         } catch {
-            NSLog("Top Shelf update failed: %@", String(describing: error))
+            AppLogger.shared.warn(.uiNavigation, event: "deeplink.top_shelf.update_failed", "Top Shelf update failed", fields: ["error": .string(error.localizedDescription)])
             showNotice("Could not update Top Shelf.".localized, in: presenter)
         }
     }

@@ -104,9 +104,9 @@ import UIKit
                     guard let server, listener === server else { return }
                     switch state {
                     case .ready:
-                        NSLog("USB tunnel listening on 127.0.0.1:%u", port.rawValue)
+                        AppLogger.shared.info(.networkUsb, event: "usb.tunnel.listening", "USB tunnel listening on loopback", fields: ["port": .int(Int64(port.rawValue))])
                     case .failed(let error):
-                        NSLog("USB tunnel discovery listener failed: %@", String(describing: error))
+                        AppLogger.shared.warn(.networkUsb, event: "usb.tunnel.discovery_failed", "USB tunnel discovery listener failed", fields: ["error": .string(error.localizedDescription)])
                         listener = nil
                         server.cancel()
                     default:
@@ -125,7 +125,7 @@ import UIKit
                 }
                 server.start(queue: queue)
             } catch {
-                NSLog("USB tunnel listener failed: %@", String(describing: error))
+                AppLogger.shared.warn(.networkUsb, event: "usb.tunnel.listener_failed", "USB tunnel listener failed", fields: ["error": .string(error.localizedDescription)])
             }
         }
     }
@@ -139,7 +139,7 @@ import UIKit
             waiting = false
             pendingHandshakes -= 1
             guard let message else {
-                NSLog("USB tunnel bootstrap failed: missing or invalid header")
+                AppLogger.shared.warn(.networkUsb, event: "usb.tunnel.bootstrap_failed", "USB tunnel bootstrap failed: missing or invalid header")
                 connection.cancel()
                 return
             }
@@ -150,15 +150,14 @@ import UIKit
                       ports.allSatisfy({ $0 != 0 && $0 != port.rawValue }),
                       Set(ports.prefix(3)).count == 3, Set(ports.suffix(4)).count == 4,
                       offers.count < 8, offers[hostID] == nil else {
-                    NSLog("USB tunnel offer rejected: invalid fields, duplicate host, or offer limit reached (directVideo=%@)",
-                          String(describing: message.directVideo))
+                    AppLogger.shared.warn(.networkUsb, event: "usb.tunnel.offer_rejected", "USB tunnel offer rejected", fields: ["direct_video": .string(String(describing: message.directVideo))])
                     connection.cancel()
                     return
                 }
                 let tunnel = USBStreamTunnel(control: connection, session: message.session, hostID: hostID,
                                              hostName: name.isEmpty ? hostID.uuidString : name, ports: ports)
                 offers[hostID] = tunnel
-                NSLog("USB tunnel offer accepted")
+                AppLogger.shared.info(.networkUsb, event: "usb.tunnel.offer_accepted", "USB tunnel offer accepted")
                 tunnel.monitorControl()
                 notifyChange()
             case "channel":
@@ -247,7 +246,7 @@ import UIKit
                             self.deliverHost(completion)
                         }
                     case let .failed(error):
-                        NSLog("USB tunnel could not listen on loopback port %u: %@", port, String(describing: error))
+                        AppLogger.shared.warn(.networkUsb, event: "usb.tunnel.loopback_failed", "USB tunnel could not listen on loopback port", fields: ["port": .int(Int64(port)), "error": .string(error.localizedDescription)])
                         self.close()
                     default:
                         break
@@ -263,7 +262,7 @@ import UIKit
                 listener.start(queue: Self.queue)
             }
         } catch {
-            NSLog("USB tunnel service listener failed: %@", String(describing: error))
+            AppLogger.shared.warn(.networkUsb, event: "usb.tunnel.service_listener_failed", "USB tunnel service listener failed", fields: ["error": .string(error.localizedDescription)])
             close()
         }
         Self.queue.asyncAfter(deadline: .now() + .seconds(5)) { [weak self] in

@@ -204,7 +204,7 @@ import StoreKit
             window.rootViewController = launchController
             let timeout = DispatchWorkItem {
                 // Cache the timeout fallback so ordinary iPhones only wait once.
-                NSLog("Foldable iPhone detection timed out; caching false")
+                AppLogger.shared.debug(.appConfiguration, event: "device.foldable.detection_timeout", "Foldable iPhone detection timed out; caching false")
                 finishFoldableIPhoneDetection(false)
             }
             foldableIPhoneDetectionTimeout = timeout
@@ -533,7 +533,7 @@ import StoreKit
     @objc(changeDefaultSettingsForView:)
     public static func changeDefaultSettings(for view: UIView?) {
         guard GenericUtils.needUpdateDefaultSettings() else {
-            NSLog("[Settings startup] changeDefaultSettings skipped by upgrade marker")
+            AppLogger.shared.debug(.uiSettings, event: "settings.startup.upgrade_skipped", "changeDefaultSettings skipped by upgrade marker")
             return
         }
         let dataManager = DataManager()

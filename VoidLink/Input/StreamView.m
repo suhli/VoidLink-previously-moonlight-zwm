@@ -479,7 +479,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 #else
     // NSLog(@"keyboard will show markmark %f", CACurrentMediaTime());
     dockedKeyboardActionDetected = true;
-    NSLog(@"keyboard will show markmark %d", isInputingText);
+    VLLog(LOG_D, "input.keyboard", @"stream_view.keyboard.will_show_flag", @"Keyboard will show (isInputingText=%d)", isInputingText);
     
     // Also called for keyboard frame changes; only handle our own input field while it's active.
     if([self cursorKeyboardModeActive] && keyInputField.isFirstResponder){
@@ -547,7 +547,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
         if(keyboardToggleTip.superview && !keyboardToggleTip.hidden) [OnScreenWidgetView restoreFromTemporaryHideAll];
         [keyboardToggleTip removeFromSuperview];
     }
-    NSLog(@"keyboard will show %f", CACurrentMediaTime());
+    VLLog(LOG_D, "input.keyboard", @"stream_view.keyboard.will_show", @"Soft keyboard will show");
 #endif
 }
 
@@ -672,7 +672,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
                         CGRect metalFrame = metalView.frame;
                         metalFrame.origin.y = liftHeight > 0 ? -liftHeight : 0;
                         metalView.frame = metalFrame;
-                        NSLog(@"Lifted Metal video view by %f pixels", liftHeight);
+                        VLLog(LOG_D, "ui.interaction", @"stream_view.metal.lifted", @"Lifted Metal video view by %.1f pt", liftHeight);
                     }
                 }
             }
@@ -686,7 +686,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
         if(!isInputingText) [self toggleKeyboard];
         return;
     }
-    NSLog(@"change num of fingers required");
+    VLLog(LOG_D, "input.gesture", @"stream_view.gesture.fingers_updated", @"Updated required finger count for tap gesture");
     [self refreshKeyboardToggleRecognizer:1];
     keyboardToggleTip.translatesAutoresizingMaskIntoConstraints = NO;
     
@@ -752,7 +752,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 }
 
 - (void)tvOSRemoteMenuTapped:(NSNotification *)notification {
-    NSLog(@"StreamView received Menu tap");
+    VLLog(LOG_D, "ui.interaction", @"stream_view.tv_remote.menu", @"StreamView received tvOS Menu tap");
     [keyInputField resignFirstResponder];
     [keyInputField removeFromSuperview];
     LiSendKeyboardEvent(0x0d, KEY_ACTION_DOWN, 0);
@@ -763,7 +763,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 }
 
 - (void)tvOSRemotePlayPauseTapped:(NSNotification *)notification {
-    NSLog(@"StreamView received Play/Pause tap");
+    VLLog(LOG_D, "ui.interaction", @"stream_view.tv_remote.play_pause", @"StreamView received tvOS Play/Pause tap");
     tvOSRemoteTextInputLoopActive = NO;
     [GamepadNavigationIllustrationHud setTvOSSystemTextInputActive:NO];
     [keyInputField resignFirstResponder];
@@ -953,7 +953,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
         position.y = position.y * canvas.bounds.size.height;
     }
     else{
-        NSLog(@"invalid coords");
+        VLLogRateLimited(LOG_W, "layout.geometry", @"stream_view.widget.invalid_coords", @"sv.invalid_coords", 1.0, @"Invalid widget coordinates encountered");
     }
     return position;
 }
@@ -1000,7 +1000,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     }
     
     if(relocatedWidgetSequences.count == 0 && !hasFolderStateChanged && !OnScreenWidgetView.profileChangedDuringStreaming) return;
-    NSLog(@"relocatedWidgetSequences.count %lu, hasFolderStateChanged %d    %F", relocatedWidgetSequences.count, hasFolderStateChanged, CACurrentMediaTime());
+    VLLog(LOG_D, "layout.persistence", @"stream_view.widgets.save_check", @"Checking widget changes: relocated=%lu folderChanged=%d", (unsigned long)relocatedWidgetSequences.count, hasFolderStateChanged);
     
     for (NSInteger i = 0; !preserveDefaultWidgetStates && i < newProfile.buttonStatesEncoded.count; i++) {
         NSData* buttonStateEncoded = newProfile.buttonStatesEncoded[i];
@@ -1053,7 +1053,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
         profile = [self->oscProfileMan getSelectedProfile]; //returns the currently selected OSCProfile
     }
     
-    NSLog(@"reloadOnScreenWidgets in streamview %d", reloadWidgets);
+    VLLog(LOG_D, "layout.profile", @"stream_view.widgets.reload", @"Reloading on-screen widgets: reload=%d", reloadWidgets);
     
     dispatch_async(dispatch_get_main_queue(), ^{
         MotionHandler* motionHandler = [MotionHandler sharedWithProfile:profile];
@@ -1340,7 +1340,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
             }
         }
 
-        NSLog(@"hasLegacyWidget %d %f", hasLegacyWidget, CACurrentMediaTime());
+        VLLog(LOG_D, "layout.profile", @"stream_view.widgets.legacy_flag", @"Loaded widgets: hasLegacyWidget=%d", hasLegacyWidget);
         // legacy widgets
         if(!OnScreenWidgetView.editMode && (hasLegacyWidget || !reloadWidgets)){
             if([self isOnScreenWidgetEnabled]) [self reloadLegacyWidgets:profile];
@@ -2389,8 +2389,7 @@ static CGFloat previousRollAngle = 0;
 }
 
 - (void)connectedStateDidChangeWithIdentifier:(NSUUID * _Nonnull)identifier isConnected:(BOOL)isConnected {
-    NSLog(@"Citrix X1 mouse state change: %@ -> %s",
-          identifier, isConnected ? "connected" : "disconnected");
+    VLLog(LOG_I, "input.mouse", @"mouse.x1.connection_changed", @"Citrix X1 mouse state changed: connected=%d", isConnected ? 1 : 0);
 }
 
 - (void)mouseDidMoveWithIdentifier:(NSUUID * _Nonnull)identifier deltaX:(int16_t)deltaX deltaY:(int16_t)deltaY {
@@ -2512,7 +2511,7 @@ static CGFloat previousRollAngle = 0;
 }
 
 - (void)dealloc{
-    NSLog(@"dealloc streamView %f", CACurrentMediaTime());
+    VLLog(LOG_D, "stream.session", @"stream_view.dealloc", @"Deallocated StreamView");
 }
 
 @end

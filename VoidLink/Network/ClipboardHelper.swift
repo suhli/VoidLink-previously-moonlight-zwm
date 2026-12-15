@@ -425,7 +425,7 @@ import ImageIO
 
     private func fail(_ error: Error) {
         guard available else { return }
-        NSLog("Foundation clipboard: %@", error.localizedDescription)
+        AppLogger.shared.warn(.networkClipboard, event: "clipboard.foundation.error", "Foundation clipboard operation failed", fields: ["error": .string(error.localizedDescription)])
     }
     private func ensureActive() throws {
         guard active && !ended else { throw FSClipboardError.invalid("Clipboard session unavailable") }

@@ -786,7 +786,9 @@ static NSMutableSet* hostList;
 
 
 - (void) noneUserInitiatedHostAction:(TemporaryHost *)host view:(UIView *)view {
-    NSLog(@"Clicked host: %@", host.name);
+    if (vl_log_is_enabled(VL_LOG_DEBUG, "ui.interaction")) {
+        VLLog(LOG_D, "ui.interaction", @"main_frame.host.clicked", @"Clicked host: %@", [VLDiagnosticsBridge anonymizeHost:host.name ?: @""]);
+    }
     _selectedHost = host;
     //_appManager = [[AppAssetManager alloc] initWithCallback:self];
     [self.collectionView setCollectionViewLayout:self.collectionViewLayout];
@@ -1146,7 +1148,7 @@ static NSMutableSet* hostList;
             }
         }
         
-        NSLog(@"target resolution %d, %d", _streamConfig.width, _streamConfig.height);
+        VLLog(LOG_D, "stream.configuration", @"main_frame.stream.target_resolution", @"Prepared stream target resolution: %dx%d", _streamConfig.width, _streamConfig.height);
     }
     
 #if TARGET_OS_TV
@@ -1693,7 +1695,7 @@ static NSMutableSet* hostList;
         streamFrameViewController.mainFrameViewcontroller = self;
         streamFrameViewController.streamConfig = _streamConfig;
     }
-    NSLog(@"streamVC seque... %lu %f",(uintptr_t)streamFrameViewController , CACurrentMediaTime());
+    VLLog(LOG_I, "ui.navigation", @"main_frame.stream_segue.prepared", @"Prepared segue to StreamFrameViewController");
 }
 
 - (void) showLoadingFrame:(void (^)(void))completion {
@@ -2566,7 +2568,7 @@ static NSMutableSet* hostList;
 
 -(void) fillResolutionTable:(CMVideoDimensions *)resolutionTable externalDisplayMode:(NSInteger)externalDisplayMode{
     UIWindow *window = self.view.window;
-    NSLog(@" window %@", window);
+    VLLog(LOG_T, "ui.navigation", @"main_frame.window.resolved", @"Resolved MainFrame window: available=%d", window != nil ? 1 : 0);
 
     CGFloat screenScale = window.screen.scale;
     CGFloat safeAreaWidth = (window.frame.size.width - window.safeAreaInsets.left - window.safeAreaInsets.right) * screenScale;
@@ -3324,7 +3326,7 @@ static NSMutableSet* hostList;
 }
 
 - (BOOL)shouldUpdateFocusInContext:(UIFocusUpdateContext *)context {
-    NSLog(@"shouldUpdateFocusInContext .........");
+    VLLogRateLimited(LOG_T, "ui.focus", @"main_frame.focus.update_check", @"mf.focus", 1.0, @"Evaluated shouldUpdateFocusInContext");
     return context.nextFocusedItem == nil ||
         [NSStringFromClass([context.nextFocusedItem class]) containsString:@"VoidLinkFocusSinkView"];
 }

@@ -98,7 +98,7 @@ static const int MAX_REQUEST_COUNT = 4;
     for (TemporaryApp* app in host.appList) {
         // if (![[NSFileManager defaultManager] fileExistsAtPath:[AppAssetManager boxArtPathForApp:app]]) {
         if (true) {
-            NSLog(@"retrieve appImage");
+            VLLog(LOG_T, "host.applist", @"applist.asset.retrieve", @"Retrieving app box art image");
             AppAssetRetriever* retriever = [[AppAssetRetriever alloc] init];
             retriever.app = app;
             retriever.host = host;

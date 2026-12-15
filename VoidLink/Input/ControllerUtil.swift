@@ -616,7 +616,7 @@ import UIKit
     ) {
         let expectedByteCount = Int(frameCount) * 2 * MemoryLayout<Int16>.size
         guard frameCount <= 480, pcmData.count == expectedByteCount else {
-            NSLog("DualSense haptics: rejected malformed PCM chunk for controller %u", controllerNumber)
+            AppLogger.shared.warn(.inputHaptics, event: "haptics.dualsense.malformed_pcm", "DualSense haptics rejected malformed PCM chunk", fields: ["controller": .int(Int64(controllerNumber))], rateLimitKey: "ds.malformed_pcm", minInterval: 1.0)
             return
         }
 
@@ -803,11 +803,11 @@ import UIKit
 
         if isStreamStart || dualSenseAuthoredEngines[chunk.controllerNumber] == nil {
             dualSenseAuthoredEngines[chunk.controllerNumber] = AuthoredEngineState()
-            NSLog("DualSense haptics: stream started for controller %u", chunk.controllerNumber)
+            AppLogger.shared.info(.inputHaptics, event: "haptics.dualsense.stream_started", "DualSense haptics stream started", fields: ["controller": .int(Int64(chunk.controllerNumber))])
         }
         guard let state = dualSenseAuthoredEngines[chunk.controllerNumber],
               let engine = state.engine else {
-            NSLog("DualSense haptics: failed to create authored engine for controller %u", chunk.controllerNumber)
+            AppLogger.shared.error(.inputHaptics, event: "haptics.dualsense.engine_failed", "DualSense haptics failed to create authored engine", fields: ["controller": .int(Int64(chunk.controllerNumber))])
             return
         }
 
@@ -854,7 +854,7 @@ import UIKit
         }
 
         guard status == AH_STATUS_OK || status == AH_STATUS_OUTPUT_AVAILABLE else {
-            NSLog("DualSense haptics: authored conversion failed with status %d", status)
+            AppLogger.shared.warn(.inputHaptics, event: "haptics.dualsense.conversion_failed", "DualSense haptics authored conversion failed", fields: ["status": .int(Int64(status))], rateLimitKey: "ds.conv_fail", minInterval: 1.0)
             ah_authored_reset(engine)
             renderDualSenseHaptics(controllerNumber: chunk.controllerNumber, left: nil, right: nil, delay: 0)
             return
@@ -888,7 +888,7 @@ import UIKit
                 delay: finalRenderDelay + 0.005
             )
             dualSenseAuthoredEngines.removeValue(forKey: chunk.controllerNumber)
-            NSLog("DualSense haptics: stream ended for controller %u", chunk.controllerNumber)
+            AppLogger.shared.info(.inputHaptics, event: "haptics.dualsense.stream_ended", "DualSense haptics stream ended", fields: ["controller": .int(Int64(chunk.controllerNumber))])
         }
     }
 

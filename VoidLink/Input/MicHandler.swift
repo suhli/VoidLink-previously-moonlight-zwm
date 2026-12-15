@@ -154,14 +154,14 @@ public class MicHandler: NSObject {
         observePlaybackReset()
         iosControlQueue.sync {
             guard playbackSessionBeforeCapture == nil else {
-                NSLog("[IOSMic] initialized dormant: voiceProcessing=false, capture and sender stopped")
+                AppLogger.shared.info(.mediaAudioMicrophone, event: "mic.ios.initialized_dormant", "iOS microphone initialized dormant (capture and sender stopped)")
                 return
             }
             do {
                 try configureSession()
                 try configureEngine()
             } catch {
-                NSLog("%@", "[IOSMic] initialization failed: \(error)")
+                AppLogger.shared.error(.mediaAudioMicrophone, event: "mic.ios.init_failed", "iOS microphone initialization failed", fields: ["error": .string(error.localizedDescription)])
                 notify(error)
             }
         }
@@ -290,7 +290,7 @@ public class MicHandler: NSObject {
         // Capture is already stopped during a user pause. An interruption must not
         // clear the user's pending resume or rebuild an engine in playback mode.
         guard !bufferQueue.sync(execute: { micMuted }) else {
-            NSLog("%@", "[IOSMic] interruption while paused: type=\(type.rawValue), resumePending=\(resumeCaptureAfterMute)")
+            AppLogger.shared.debug(.mediaAudioMicrophone, event: "mic.ios.interrupted_paused", "iOS microphone interrupted while paused", fields: ["type": .int(Int64(type.rawValue)), "resume_pending": .bool(resumeCaptureAfterMute)])
             return
         }
         switch type {
@@ -334,7 +334,7 @@ public class MicHandler: NSObject {
 #if os(tvOS)
         Self.onTVMain {
             guard !self.tvDisposed, Self.permissionGranted() else {
-                NSLog("[TVMic] start rejected: disposed or microphone permission unavailable")
+                AppLogger.shared.warn(.mediaAudioMicrophone, event: "mic.tv.start_rejected", "tvOS microphone start rejected: disposed or permission unavailable")
                 return
             }
             if self.bufferQueue.sync(execute: { self.micMuted }) {
@@ -370,7 +370,7 @@ public class MicHandler: NSObject {
                     try engine.start()
                 }
             } catch {
-                NSLog("%@", "[IOSMic] capture resume failed: \(error)")
+                AppLogger.shared.error(.mediaAudioMicrophone, event: "mic.ios.resume_failed", "iOS microphone capture resume failed", fields: ["error": .string(error.localizedDescription)])
                 notify(error)
                 return
             }
@@ -470,7 +470,7 @@ public class MicHandler: NSObject {
                 }
                 guard let slider = volumeView.subviews.compactMap({ $0 as? UISlider }).first else {
                     self.finishSystemVolumeRestore(generation: generation)
-                    NSLog("[IOSMic] volume restore skipped: system volume slider unavailable")
+                    AppLogger.shared.debug(.mediaAudioMicrophone, event: "mic.ios.volume_restore_skipped", "Volume restore skipped: system volume slider unavailable")
                     return
                 }
                 let session = AVAudioSession.sharedInstance()
@@ -484,7 +484,7 @@ public class MicHandler: NSObject {
                     guard self.bufferQueue.sync(execute: {
                         !self.volumeRestoreStopped && self.volumeRestoreGeneration == generation
                     }) else { return }
-                    NSLog("%@", "[IOSMic] volume restore trial: requested=\(volume), before=\(before), actual=\(session.outputVolume), mode=\(session.mode.rawValue)")
+                    AppLogger.shared.debug(.mediaAudioMicrophone, event: "mic.ios.volume_restore_trial", "Volume restore trial", fields: ["requested": .double(Double(volume)), "before": .double(Double(before)), "actual": .double(Double(session.outputVolume)), "mode": .string(session.mode.rawValue)])
                 }
             }
         }
@@ -575,14 +575,14 @@ public class MicHandler: NSObject {
                     try AVAudioSession.sharedInstance().setCategory(previous.category, mode: previous.mode, options: previous.options)
                 } catch { notify(error) }
             }
-            NSLog("[TVMic] microphone paused: capture stopped, sending stopped")
+            AppLogger.shared.info(.mediaAudioMicrophone, event: "mic.tv.paused", "tvOS microphone paused (capture and sending stopped)")
         } else {
             resumeCaptureAfterMute = false
             if resume { startTapping() }
         }
 #else
         logPlaybackResetState("before mic mute=\(muteMic)")
-        NSLog("%@", "[IOSMic] mute transition: muted=\(muteMic), resume=\(resume), restoreVoiceProcessing=\(restoreProcessing), savedSession=\(captureSessionBeforePause != nil)")
+        AppLogger.shared.debug(.mediaAudioMicrophone, event: "mic.ios.mute_transition", "iOS microphone mute transition", fields: ["muted": .bool(muteMic), "resume": .bool(resume), "restore_vp": .bool(restoreProcessing), "has_saved_session": .bool(captureSessionBeforePause != nil)])
         do {
             if muteMic {
                 stopTapping(stopEngine: true)
@@ -613,7 +613,7 @@ public class MicHandler: NSObject {
             if restoreProcessing && compensateVolume {
                 let volume = min(max(savedVolume, 0), 1)
                 // Gentle slider compensation only when disabling active VPIO.
-                if muteMic {print("og volume \(volume) \(savedVolume) \(CACurrentMediaTime())")}
+                if muteMic { AppLogger.shared.trace(.mediaAudioMicrophone, event: "mic.ios.volume_snapshot", "Captured pre-mute volume", fields: ["volume": .double(Double(volume)), "saved": .double(Double(savedVolume))]) }
                 let targetVolume = muteMic ? volume + (PublicUtils.isIPhone ? 0.181 : 0.41) * volume * (1 - volume) : volume
                 restoreSystemVolume(targetVolume, generation: volumeGeneration)
             }
@@ -629,10 +629,10 @@ public class MicHandler: NSObject {
                 do {
                     try AVAudioSession.sharedInstance().setCategory(previous.category, mode: previous.mode, options: previous.options)
                 } catch {
-                    NSLog("%@", "[IOSMic] playback recovery failed: \(error)")
+                    AppLogger.shared.warn(.mediaAudioMicrophone, event: "mic.ios.playback_recovery_failed", "iOS microphone playback recovery failed", fields: ["error": .string(error.localizedDescription)])
                 }
             }
-            NSLog("%@", "[IOSMic] microphone mute reconfiguration failed: \(error)")
+            AppLogger.shared.warn(.mediaAudioMicrophone, event: "mic.ios.mute_reconfig_failed", "iOS microphone mute reconfiguration failed", fields: ["error": .string(error.localizedDescription)])
             notify(error)
         }
 #endif
@@ -690,7 +690,7 @@ public class MicHandler: NSObject {
             }
 #endif
         }
-        NSLog("[Mic] capture paused=%d", paused)
+        AppLogger.shared.info(.mediaAudioMicrophone, event: "mic.capture.pause_changed", "Microphone capture pause state changed", fields: ["paused": .bool(paused)])
     }
 
     private func preferredMicrophoneInput(from inputs: [AVAudioSessionPortDescription]) -> AVAudioSessionPortDescription? {
@@ -740,20 +740,20 @@ public class MicHandler: NSObject {
         let options = bluetoothOption.union(.mixWithOthers)
         if session.category != .playAndRecord || !session.categoryOptions.contains(options)
             || (useBuiltinMic && session.categoryOptions.contains(.allowBluetoothHFP)) {
-            NSLog("%@", "[TVMic] restoring microphone session: category=\(session.category.rawValue), options=\(session.categoryOptions.rawValue)")
+            AppLogger.shared.debug(.mediaAudioMicrophone, event: "mic.tv.session_restoring", "Restoring tvOS microphone session", fields: ["category": .string(session.category.rawValue), "options": .int(Int64(session.categoryOptions.rawValue))])
             try session.setCategory(.playAndRecord, mode: .default, options: options)
         }
         do {
             try session.setActive(true)
         } catch {
-            NSLog("%@", "[TVMic] audio session activation failed: \(error)")
+            AppLogger.shared.error(.mediaAudioMicrophone, event: "mic.tv.session_activate_failed", "tvOS audio session activation failed", fields: ["error": .string(error.localizedDescription)])
             throw error
         }
         let preferred = preferredMicrophoneInput(from: session.availableInputs ?? [])
         if let input = preferred {
             if session.preferredInput?.uid != input.uid {
                 try session.setPreferredInput(input)
-                NSLog("%@", "[TVMic] selected microphone: \(input.portType.rawValue)")
+                AppLogger.shared.debug(.mediaAudioMicrophone, event: "mic.tv.input_selected", "Selected tvOS microphone input", fields: ["port_type": .string(input.portType.rawValue)])
             }
         }
 #else
@@ -766,7 +766,7 @@ public class MicHandler: NSObject {
             // category even if another audio owner changed it before the pause.
             try session.setCategory(.playAndRecord, mode: mode, options: previous.options)
             try session.setActive(true)
-            NSLog("%@", "[IOSMic] capture session restored: category=\(session.category.rawValue), mode=\(session.mode.rawValue), inputAvailable=\(session.isInputAvailable)")
+            AppLogger.shared.debug(.mediaAudioMicrophone, event: "mic.ios.session_restored", "iOS capture session restored", fields: ["category": .string(session.category.rawValue), "mode": .string(session.mode.rawValue), "input_available": .bool(session.isInputAvailable)])
             captureSessionBeforePause = nil
         }
         /*
@@ -780,10 +780,10 @@ public class MicHandler: NSObject {
         
         if let input = preferredMicrophoneInput(from: session.availableInputs ?? []) {
             try session.setPreferredInput(input)
-            NSLog("%@", "[IOSMic] selected microphone: \(input.portType.rawValue)")
+            AppLogger.shared.debug(.mediaAudioMicrophone, event: "mic.ios.input_selected", "Selected iOS microphone input", fields: ["port_type": .string(input.portType.rawValue)])
         }
         // try session.setActive(true)
-        NSLog("%@", "[IOSMic] session: builtinRequested=\(useBuiltinMic), category=\(session.category.rawValue), options=\(session.categoryOptions.rawValue), available=\(session.availableInputs?.map { $0.portType.rawValue } ?? []), preferred=\(session.preferredInput?.portType.rawValue ?? "none"), inputs=\(session.currentRoute.inputs.map { $0.portType.rawValue }), outputs=\(session.currentRoute.outputs.map { $0.portType.rawValue })")
+        AppLogger.shared.debug(.mediaAudioMicrophone, event: "mic.ios.session_configured", "iOS microphone session configured", fields: ["builtin_requested": .bool(useBuiltinMic), "category": .string(session.category.rawValue), "options": .int(Int64(session.categoryOptions.rawValue)), "preferred": .string(session.preferredInput?.portType.rawValue ?? "none")])
 #endif
     }
 
@@ -875,7 +875,7 @@ public class MicHandler: NSObject {
             }
             micInputFormat = target
             captureConverter = converter
-            NSLog("%@", "[IOSMic] normalized capture: source=\(sourceFormat), target=48000Hz mono")
+            AppLogger.shared.debug(.mediaAudioMicrophone, event: "mic.ios.capture_normalized", "Normalized iOS microphone capture to 48000Hz mono", fields: ["source_rate": .double(sourceFormat.sampleRate), "source_channels": .int(Int64(sourceFormat.channelCount))])
         }
         
         try self.configureOpus(sampleRate: Int32(micInputFormat.sampleRate), channels: Int(micInputFormat.channelCount))
@@ -967,7 +967,7 @@ public class MicHandler: NSObject {
         
         engine.prepare()
         try engine.start()
-        NSLog("%@", "[IOSMic] engine started: sampleRate=\(micInputFormat.sampleRate), channels=\(micInputFormat.channelCount), inputs=\(AVAudioSession.sharedInstance().currentRoute.inputs.map { $0.portType.rawValue })")
+        AppLogger.shared.info(.mediaAudioMicrophone, event: "mic.ios.engine_started", "iOS microphone engine started", fields: ["sample_rate": .double(micInputFormat.sampleRate), "channels": .int(Int64(micInputFormat.channelCount))])
 #endif
     }
     
@@ -1044,7 +1044,7 @@ public class MicHandler: NSObject {
                     self.logPlaybackResetState("after capture rebuild")
                 } catch {
                     self.stopTapping(stopEngine: true)
-                    NSLog("%@", "[IOSMic] capture rebuild failed: \(error)")
+                    AppLogger.shared.error(.mediaAudioMicrophone, event: "mic.ios.rebuild_failed", "iOS microphone capture rebuild failed", fields: ["error": .string(error.localizedDescription)])
                     self.notify(error)
                 }
             }
@@ -1057,7 +1057,7 @@ public class MicHandler: NSObject {
         // Reading a lazy inputNode while paused in playback can initialize input I/O
         // before the recording session is restored. Inspect only a running graph.
         if engine.isRunning, #available(iOS 13.0, *) { processing = engine.inputNode.isVoiceProcessingEnabled }
-        NSLog("%@", "[IOSMic] \(stage): voiceProcessing=\(processing), engineRunning=\(engine.isRunning), recording=\(isRecording), sending=\(timer?.isRunning() ?? false), category=\(session.category.rawValue), options=\(session.categoryOptions.rawValue), mode=\(session.mode.rawValue), outputVolume=\(session.outputVolume), outputs=\(session.currentRoute.outputs.map { $0.portType.rawValue })")
+        AppLogger.shared.debug(.mediaAudioMicrophone, event: "mic.ios.state_snapshot", "iOS microphone state snapshot", fields: ["stage": .string(stage), "voice_processing": .bool(processing), "engine_running": .bool(engine.isRunning), "recording": .bool(isRecording), "sending": .bool(timer?.isRunning() ?? false), "category": .string(session.category.rawValue), "mode": .string(session.mode.rawValue)])
     }
 #endif
 
@@ -1425,7 +1425,7 @@ private extension MicHandler {
                 tvConnectedDevice = nil
                 tvPreferredInputUID = nil
                 tvDeviceObservation = nil
-                NSLog("[TVMic] Continuity microphone disconnected")
+                AppLogger.shared.info(.mediaAudioMicrophone, event: "mic.tv.continuity_disconnected", "tvOS Continuity microphone disconnected")
             }
             let session = AVAudioSession.sharedInstance()
             let preferred = preferredMicrophoneInput(from: session.availableInputs ?? [])
@@ -1442,7 +1442,7 @@ private extension MicHandler {
             timer?.start()
         } catch {
             stopTVCapture()
-            NSLog("%@", "[TVMic] capture setup failed: \(error)")
+            AppLogger.shared.error(.mediaAudioMicrophone, event: "mic.tv.setup_failed", "tvOS microphone capture setup failed", fields: ["error": .string(error.localizedDescription)])
             notify(error)
             offerTVPairingIfNeeded()
             retryTVInput()
@@ -1488,7 +1488,7 @@ private extension MicHandler {
         guard isRecording, !tvDisposed else { return }
         guard tvRetryCount < 10 else {
             let session = AVAudioSession.sharedInstance()
-            NSLog("%@", "[TVMic] input discovery timed out; continuityRequired=\(useBuiltinMic), bluetoothRoute=\(tvBluetoothRouteObserved), inputs=\(session.availableInputs?.map { $0.portType.rawValue } ?? []), outputs=\(session.currentRoute.outputs.map { $0.portType.rawValue })")
+            AppLogger.shared.warn(.mediaAudioMicrophone, event: "mic.tv.discovery_timeout", "tvOS microphone input discovery timed out", fields: ["continuity_required": .bool(useBuiltinMic), "bluetooth_route": .bool(tvBluetoothRouteObserved)])
             return
         }
         tvRetryCount += 1
@@ -1498,17 +1498,17 @@ private extension MicHandler {
     func presentTVDevicePicker() {
         guard #available(tvOS 17.0, *), !tvDisposed, tvPickerCoordinator == nil else { return }
         guard AVContinuityDevicePickerViewController.isSupported else {
-            NSLog("[TVMic] Continuity device picker unsupported")
+            AppLogger.shared.debug(.mediaAudioMicrophone, event: "mic.tv.picker_unsupported", "tvOS Continuity device picker unsupported")
             return
         }
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let root = scenes.filter { $0.activationState == .foregroundActive }
             .flatMap(\.windows).first(where: \.isKeyWindow)?.rootViewController
         guard let root, let controller = Self.topViewController(base: root), !(controller is UIAlertController) else {
-            NSLog("[TVMic] device picker deferred: no foreground presenter")
+            AppLogger.shared.debug(.mediaAudioMicrophone, event: "mic.tv.picker_deferred", "tvOS Continuity device picker deferred: no foreground presenter")
             return
         }
-        NSLog("[TVMic] presenting Continuity device picker")
+        AppLogger.shared.info(.mediaAudioMicrophone, event: "mic.tv.picker_presented", "Presenting tvOS Continuity device picker")
         let coordinator = TVMicDevicePickerCoordinator()
         let picker = AVContinuityDevicePickerViewController()
         coordinator.didConnect = { [weak self] device in
@@ -1518,7 +1518,7 @@ private extension MicHandler {
             self.tvDeviceObservation = device.observe(\.isConnected, options: [.new]) { [weak self] _, _ in
                 DispatchQueue.main.async { self?.scheduleTVInputRefresh() }
             }
-            NSLog("%@", "[TVMic] device connected=\(device.isConnected), audioPorts=\(device.audioSessionInputs.map { $0.portType.rawValue })")
+            AppLogger.shared.debug(.mediaAudioMicrophone, event: "mic.tv.device_state", "tvOS Continuity device state", fields: ["connected": .bool(device.isConnected), "port_count": .int(Int64(device.audioSessionInputs.count))])
             self.tvRetryCount = 0
             self.tvPickerCoordinator = nil
             self.scheduleTVInputRefresh()
@@ -1587,10 +1587,10 @@ private extension MicHandler {
         do {
             try engine.start()
         } catch {
-            NSLog("%@", "[TVMic] capture engine start failed: \(error)")
+            AppLogger.shared.error(.mediaAudioMicrophone, event: "mic.tv.engine_start_failed", "tvOS capture engine start failed", fields: ["error": .string(error.localizedDescription)])
             throw error
         }
-        NSLog("%@", "[TVMic] capture started; source=\(source), target=48000Hz mono, voiceProcessing=\(input.isVoiceProcessingEnabled), muted=\(AVAudioApplication.shared.isInputMuted)")
+        AppLogger.shared.info(.mediaAudioMicrophone, event: "mic.tv.capture_started", "tvOS microphone capture started", fields: ["voice_processing": .bool(input.isVoiceProcessingEnabled), "muted": .bool(AVAudioApplication.shared.isInputMuted)])
         // NSLog("%@", "[TVMic] latency: preferredIO=\(session.preferredIOBufferDuration), actualIO=\(session.ioBufferDuration), input=\(session.inputLatency), output=\(session.outputLatency), captureOutputNode=\(engine.outputNode.presentationLatency), outputs=\(session.currentRoute.outputs.map { $0.portType.rawValue })")
         // Connection.logSysAudioPlaybackLatency()
         // let captureEngine = engine
@@ -1633,7 +1633,9 @@ private extension MicHandler {
         if result > 0 { tvSentPackets += 1 }
         else {
             tvSendFailures += 1
-            if tvSendFailures == 1 { NSLog("%@", "[TVMic] send failed: result=\(result), opusBytes=\(opusLength)") }
+            if tvSendFailures == 1 {
+                AppLogger.shared.warn(.mediaAudioMicrophone, event: "mic.tv.send_failed", "tvOS microphone send failed", fields: ["result": .int(Int64(result)), "opus_bytes": .int(Int64(opusLength))])
+            }
         }
         if result > 0 && (tvSentPackets == 1 || tvSentPackets % 250 == 0) {
             let now = DispatchTime.now().uptimeNanoseconds

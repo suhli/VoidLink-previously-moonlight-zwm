@@ -26,7 +26,7 @@ static const int MAX_ATTEMPTS = 5;
 
         if (appAssetResp.data != nil) {
             NSString* boxArtPath = [AppAssetManager boxArtPathForApp:self.app];
-            NSLog(@"appImage from host not nil for app: %@", boxArtPath);
+            VLLog(LOG_D, "host.applist", @"applist.asset.loaded", @"Loaded app box art image from host");
 
             [[NSFileManager defaultManager] createDirectoryAtPath:[boxArtPath stringByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:nil];
             [appAssetResp.data writeToFile:boxArtPath atomically:YES];

@@ -31,16 +31,13 @@ import UIKit
                 let geometryPreferences = UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: .landscape)
                 scene.requestGeometryUpdate(geometryPreferences) { (receivedError: Error?) in
                     if let error = receivedError {
-                        // 处理错误
-                        print("Error updating window scene geometry: \(error)")
+                        AppLogger.shared.warn(.uiNavigation, event: "orientation.geometry_update_failed", "Error updating window scene geometry", fields: ["error": .string(error.localizedDescription)])
                     } else {
-                        // 没有错误，执行后续操作
-                        print("Window scene geometry updated successfully.")
+                        AppLogger.shared.debug(.uiNavigation, event: "orientation.geometry_updated", "Window scene geometry updated successfully")
                     }
                 }
             } else {
-                // 早于 iOS 16.0 的版本的回退逻辑
-                print("iOS version is less than 16.0, falling back to earlier behavior.")
+                AppLogger.shared.debug(.uiNavigation, event: "orientation.scene_missing", "No active window scene for orientation update")
             }
         }
 #endif

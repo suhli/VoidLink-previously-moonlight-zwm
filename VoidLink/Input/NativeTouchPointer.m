@@ -68,7 +68,7 @@ static StreamView* streamView;
     streamViewHeight = streamView.frame.size.height;
     fixedResetCoordY = streamViewHeight * 0.4;
     pointerVelocityFactor = profile.touchPointerVelocityFactor;
-    NSLog(@"stream wdith %f, stream height %f", streamViewWidth, streamViewHeight);
+    VLLog(LOG_D, "input.touch", @"native_touch_pointer.bounds", @"NativeTouchPointer stream bounds: %.1fx%.1f", streamViewWidth, streamViewHeight);
 }
 
 + (void)cleanUpContext {

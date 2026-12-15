@@ -1,5 +1,6 @@
 
 #include "mkcert.h"
+#include "../Diagnostics/Bridge/NativeLogBridge.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -84,7 +85,7 @@ struct CertKeyPair generateCertKeyPair(void) {
     PKCS12_set_mac(p12, pass, -1, NULL, 0, 1, EVP_sha1());
     
     if (p12 == NULL) {
-        printf("Error generating a valid PKCS12 certificate.\n");
+        vl_log_emit_c(VL_LOG_LEVEL_ERROR, "host.authentication", "crypto.pkcs12.failed", "Error generating a valid PKCS12 certificate", NULL, NULL, __FILE__, __LINE__);
     }
     
     return (CertKeyPair){x509, pkey, p12};

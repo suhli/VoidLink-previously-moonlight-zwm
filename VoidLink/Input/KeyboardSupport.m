@@ -253,13 +253,13 @@
                 keyCode = 0xA5;
                 break;
             case UIKeyboardHIDUsageKeyboardErrorUndefined:
-                NSLog(@"Undefined key pressed");
+                VLLogRateLimited(LOG_D, "input.keyboard", @"keyboard.key.undefined", @"kbd.undef", 1.0, @"Undefined key pressed");
                 return false;
             case 669: // This value corresponds to the "Globe" or "Language" key on most Apple branded iPad keyboards.
                 keyCode = GenericUtils.globeAsEscape ? 0x1B : 0XFF; // This value corresponds to "Escape", which is missing from most Apple branded iPad keyboards.
                 break;
             default:
-                NSLog(@"Unhandled HID usage: %lu", (unsigned long)key.keyCode);
+                VLLogRateLimited(LOG_D, "input.keyboard", @"keyboard.hid.unhandled", @"kbd.unhandled", 1.0, @"Unhandled non-character HID key event");
                 assert(0);
                 return false;
         }

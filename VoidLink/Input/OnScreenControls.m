@@ -347,7 +347,7 @@ static float L3_Y;
 
 - (void) showLegacyWidgetsWith:(OSCProfile* )profile {
     _visible = YES;
-    NSLog(@"show updateControls %f", CACurrentMediaTime());
+    VLLog(LOG_D, "layout.profile", @"osc.controls.show", @"Updating legacy on-screen controls");
     [self updateLegacyWidgetsWith:profile];
 }
 
@@ -468,9 +468,9 @@ static float L3_Y;
             }
         }
         
-        NSLog(@"OSCButtonLayerPool count: %ld", OSCButtonLayerPool.count);
+        VLLog(LOG_D, "layout.profile", @"osc.pool.count", @"OSCButtonLayerPool count=%ld", (long)OSCButtonLayerPool.count);
         for(CALayer* layer in OSCButtonLayerPool){
-            NSLog(@"OSCButtonLayerPool name: %@", layer.name);
+            VLLog(LOG_T, "layout.profile", @"osc.pool.layer", @"OSCButtonLayerPool layer=%@", layer.name ?: @"unnamed");
         }
         
     }
@@ -2068,7 +2068,7 @@ static float L3_Y;
     if (layer == self._rightStickBackground) {
         self._rightStick.opacity = targetAlpha;
         self._rightStickBackground.opacity = targetAlpha + 1.0f/6.0f;
-        NSLog(@"right stick init opacity: %f", targetAlpha);
+        VLLog(LOG_T, "layout.profile", @"osc.stick.opacity", @"Right stick initial opacity=%.2f", targetAlpha);
     }
 
     if (layer == self._leftStickBackground){

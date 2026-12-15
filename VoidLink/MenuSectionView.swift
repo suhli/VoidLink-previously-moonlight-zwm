@@ -141,7 +141,7 @@ class MenuSectionView: UIView {
         updateViewForFoldState()
 
         lockedSectionHandler = {
-            NSLog("Null execution of lockedSectionHandler")
+            AppLogger.shared.debug(.uiInteraction, event: "menu_section.locked_handler_missing", "Null execution of lockedSectionHandler")
         }
     }
 

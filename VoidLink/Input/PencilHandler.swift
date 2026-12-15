@@ -124,7 +124,7 @@ import UIKit
         if squeezeShortcutEnabled {
             PencilHandler.squeezeStartShortcut = selectedProfile.squeezeStartShortcut
             PencilHandler.squeezeEndShortcut = selectedProfile.squeezeEndShortcut
-            print("squeezeShorcutEnabled \(CACurrentMediaTime())")
+            AppLogger.shared.debug(.inputTouch, event: "pencil.squeeze.triggered", "Apple Pencil squeeze shortcut triggered")
         }
         
         // PencilHandler.autoHoverTermination = selectedProfile.autoPencilHoverTermination
@@ -524,7 +524,7 @@ import UIKit
         }
         guard pencilProEnabled, !doubleTapShorcuts.isEmpty else { return }
         let keyStrings = CommandManager.shared.extractAutoReleaseButtonStrings(from: doubleTapShorcuts[shortcutIndex])
-        print("pencilInteractionDidTap \(CACurrentMediaTime())")
+        AppLogger.shared.debug(.inputTouch, event: "pencil.double_tap.triggered", "Apple Pencil double-tap interaction triggered")
         CommandManager.shared.sendAutoReleaseComboCommand(cmdStrings: keyStrings, delay: 0.1)
         shortcutIndex = (shortcutIndex + 1) % doubleTapShorcuts.count
     }

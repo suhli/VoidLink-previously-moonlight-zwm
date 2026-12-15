@@ -114,7 +114,7 @@ final class KishiV3ProXLRumbler: NSObject, StreamDelegate {
               let created = EASession(accessory: device, forProtocol: Self.accessoryProtocol),
               let input = created.inputStream, let output = created.outputStream else { return false }
         session = created
-        NSLog("[KishiRumble] opening %@", device.name)
+        AppLogger.shared.info(.inputHaptics, event: "haptics.kishi.session_opening", "Opening Kishi rumble EASession", fields: ["device": .string(device.name)])
         for stream in [input as Stream, output as Stream] {
             stream.delegate = self
             stream.schedule(in: .main, forMode: .common)
@@ -141,7 +141,7 @@ final class KishiV3ProXLRumbler: NSObject, StreamDelegate {
                 output.write($0.bindMemory(to: UInt8.self).baseAddress!.advanced(by: offset), maxLength: bytes.count - offset)
             }
             if written < 0 {
-                NSLog("[KishiRumble] write error: %@", String(describing: output.streamError))
+                AppLogger.shared.warn(.inputHaptics, event: "haptics.kishi.write_error", "Kishi rumble write error", fields: ["error": .string(output.streamError?.localizedDescription ?? "unknown")], rateLimitKey: "kishi.write_err", minInterval: 1.0)
                 closeSession()
                 return
             }
@@ -165,7 +165,9 @@ final class KishiV3ProXLRumbler: NSObject, StreamDelegate {
             queued = Self.motorPayload(low: 0, high: 0)
             closeTimer?.invalidate()
             closeTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [self] _ in
-                if packet != nil || queued != nil { NSLog("[KishiRumble] stop write incomplete before close") }
+                if packet != nil || queued != nil {
+                    AppLogger.shared.warn(.inputHaptics, event: "haptics.kishi.stop_incomplete", "Kishi stop packet write incomplete before close")
+                }
                 closeSession()
             }
             flush()
@@ -228,7 +230,7 @@ final class KishiV3ProXLRumbler: NSObject, StreamDelegate {
                 if reply[0] != 2 || reply[6] != 0x16 || reply[7] != 0x0E ||
                     Int(reply[5]) != length - 10 || reply[length - 1] != 0 ||
                     reply[2..<length - 2].reduce(0, ^) != reply[length - 2] {
-                    NSLog("[KishiRumble] rejected or malformed reply, status=%u", reply[0])
+                    AppLogger.shared.warn(.inputHaptics, event: "haptics.kishi.malformed_reply", "Kishi rejected or malformed reply", fields: ["status": .int(Int64(reply[0]))], rateLimitKey: "kishi.malformed", minInterval: 1.0)
                     lastSent = nil
                 }
                 incoming.removeFirst(length)

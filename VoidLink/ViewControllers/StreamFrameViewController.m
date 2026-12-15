@@ -329,7 +329,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     }
     else [toolBoxViewController.specialEntries removeObject:@"enterPip"];
     
-    NSLog(@"toolBoxViewController.specialEntries %@", toolBoxViewController.specialEntries);
+    VLLog(LOG_D, "ui.presentation", @"toolbox.entries.configured", @"Toolbox special entries count=%lu", (unsigned long)toolBoxViewController.specialEntries.count);
 }
 
 - (void)prepareGameProfileSelector{
@@ -933,8 +933,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
         ControllerNavigator.streamingRadialMenuDelay = (NSTimeInterval)_settings.streamingRadialMenuDelay.floatValue;
     }
 
-    NSLog(@"frameview gestures: %d", (uint32_t)[self.view.gestureRecognizers count]);
-    NSLog(@"streamview gestures: %d", (uint32_t)[_streamView.gestureRecognizers count]);
+    VLLog(LOG_D, "input.gesture", @"stream_frame.gestures.count", @"Gesture recognizer counts: frameView=%u streamView=%u", (uint32_t)[self.view.gestureRecognizers count], (uint32_t)[_streamView.gestureRecognizers count]);
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -966,7 +965,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     self->_streamView.originalFrame = self->_streamView.frame;
     
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC), dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        NSLog(@"pausing...");
+        VLLog(LOG_D, "stream.session", @"stream_frame.pausing", @"Stream frame pausing");
         nil;
     });
     
@@ -1716,7 +1715,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
             [self.metalViewController.view removeFromSuperview];
             [self.metalViewController removeFromParentViewController];
             self.metalViewController = nil;
-            NSLog(@"Metal renderer stopped and cleaned up.");
+            VLLog(LOG_I, "media.video.renderer", @"metal.renderer.stopped", @"Metal renderer stopped and cleaned up");
         }
         [NativeTouchPointer cleanUpContext];
         [[NSNotificationCenter defaultCenter] removeObserver:self];
@@ -2058,7 +2057,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     if(_settings.framePacingMode.intValue == FramePacingModeQueue) appDidEnterBackgroundWithoutPip = true;
     PublicUtils.appDidEnterBackground = true;
     
-    NSLog(@"applicationWillResignActive %f", CACurrentMediaTime());
+    VLLog(LOG_I, "app.lifecycle", @"stream_frame.will_resign_active", @"StreamFrameViewController received applicationWillResignActive");
     [_streamView resetTouchAndVirtualInputState];
     [_streamView saveStreamingGameProfileChanges];
 
@@ -2449,7 +2448,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     if (strcmp(stageName, "mic stream unsupported or unintialized") == 0) {
         _micStreamInitialized = false;
 #if TARGET_OS_TV
-        NSLog(@"[TVMic] host microphone channel unavailable");
+        VLLog(LOG_W, "media.audio.microphone", @"mic.tv.host_channel_unavailable", @"Host microphone channel unavailable on tvOS");
 #endif
     }
 }
@@ -3056,7 +3055,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     if (VLSharedStreamFrameViewController == self) {
         VLSharedStreamFrameViewController = nil;
     }
-    NSLog(@"dealloc StreamFrameViewController %f", CACurrentMediaTime());
+    VLLog(LOG_D, "stream.session", @"stream_frame.dealloc", @"Deallocated StreamFrameViewController");
 }
 
 - (void)setupTimer {

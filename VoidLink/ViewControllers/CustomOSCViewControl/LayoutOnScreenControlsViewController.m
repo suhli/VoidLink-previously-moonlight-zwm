@@ -150,7 +150,7 @@ typedef NS_ENUM(NSUInteger, DecelerationRateSliderMode) {
         
         // _activeCustomOscButtonPositionDict will be updated every time when the osc profile is reloaded
         OSCProfile *oscProfile = [self->profilesManager getSelectedProfile]; //returns the currently selected OSCProfile
-        NSLog(@"reloadOnScreenWidgets %lu", oscProfile.buttonStatesEncoded.count);
+        VLLog(LOG_D, "layout.editor", @"layout_editor.widgets.reload", @"Reloading editor widgets: count=%lu", (unsigned long)oscProfile.buttonStatesEncoded.count);
         
         if(!_quickSwitchEnabled){
             self->originalTrackPointEnabled = OnScreenWidgetView.trackPointEnabled;
@@ -161,7 +161,7 @@ typedef NS_ENUM(NSUInteger, DecelerationRateSliderMode) {
         for (NSData *buttonStateEncoded in oscProfile.buttonStatesEncoded) {
             // OnScreenButtonState* buttonState = [NSKeyedUnarchiver unarchivedObjectOfClass:[OnScreenButtonState class] fromData:buttonStateEncoded error:nil];
             OnScreenButtonState* buttonState = [self->profilesManager unarchiveButtonStateEncoded:buttonStateEncoded];
-            NSLog(@"reloadOnScreenWidgets name %@", buttonState.name);
+            VLLog(LOG_T, "layout.editor", @"layout_editor.widget.decoded", @"Decoded editor widget: %@", buttonState.name ?: @"unnamed");
             if(buttonState.widgetType == CustomOnScreenWidget){
                 OnScreenWidgetView* widgetView = [OnScreenWidgetView widgetWithCmdString:buttonState.name buttonLabel:buttonState.alias shape:buttonState.widgetShape profile:oscProfile]; //reconstruct widgetView
                 
@@ -220,7 +220,7 @@ typedef NS_ENUM(NSUInteger, DecelerationRateSliderMode) {
         OnScreenWidgetView.unfoldedExclusiveFolderSequence = oscProfile.unfoldedExclusiveFolderSequence;
         [OnScreenWidgetView setPostExclusiveUnfoldeds:oscProfile.postExclusiveUnfoldedSequences];
         [OnScreenWidgetView restoreFoldedStates];
-        NSLog(@"reloadOnScreenWidgets hasLegacyWidget %d %f", hasLegacyWidget, CACurrentMediaTime());
+        VLLog(LOG_D, "layout.editor", @"layout_editor.widgets.legacy_flag", @"Editor reload complete: hasLegacyWidget=%d", hasLegacyWidget);
         if(hasLegacyWidget) [self reloadLegacyOnScreenControls:oscProfile];
         else{
             for(CALayer* layer in self.layoutOSC.OSCButtonLayerPool){
@@ -236,7 +236,7 @@ typedef NS_ENUM(NSUInteger, DecelerationRateSliderMode) {
 - (void) viewDidLoad {
     [super viewDidLoad];
     profilesManager = [OSCProfilesManager sharedManager:self.view.bounds];
-    NSLog(@"self.view.bounds %f, %f", self.view.bounds.size.width, self.view.bounds.size.height);
+    VLLog(LOG_D, "layout.geometry", @"layout_editor.view.bounds", @"Layout editor bounds: %.1fx%.1f", self.view.bounds.size.width, self.view.bounds.size.height);
     self.onScreenWidgetViews = [[NSMutableSet alloc] init]; // will be revised to read persisted data , somewhere else
     [OSCProfilesManager setOnScreenWidgetViewsSet:self.onScreenWidgetViews];   // pass the keyboard button dict to profiles manager
     
@@ -1588,7 +1588,7 @@ typedef NS_ENUM(NSUInteger, DecelerationRateSliderMode) {
             button.tintColor = [UIColor systemTealColor];
             if(@available(iOS 13.0, *)) nil;
             else{
-                NSLog(@"missing image %d", button==_saveButton);
+                VLLog(LOG_W, "layout.editor", @"layout_editor.toolbar.missing_image", @"Toolbar button missing image: isSaveButton=%d", button == _saveButton);
                 button.titleLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightMedium];
                 [button setImage:nil forState:UIControlStateNormal];
                 if(button==_exitButton) [button setTitle:[LocalizationHelper localizedStringForKey:@"Exit"] forState:UIControlStateNormal];
@@ -1894,7 +1894,7 @@ typedef NS_ENUM(NSUInteger, DecelerationRateSliderMode) {
     
     [self reloadOnScreenWidgetViews];
 
-    NSLog(@"profileRefresh %f", CACurrentMediaTime());
+    VLLog(LOG_D, "layout.profile", @"layout_editor.profile.refreshed", @"Refreshed profile in layout editor");
     // [self reloadOnScreenWidgetViews];
 
     // [self presentViewController:vc animated:YES completion:nil];
@@ -2077,7 +2077,7 @@ typedef NS_ENUM(NSUInteger, DecelerationRateSliderMode) {
 }
 
 - (void)dealloc{
-    NSLog(@"dealloc layoutToolVC %f ...", CACurrentMediaTime());
+    VLLog(LOG_D, "layout.editor", @"layout_editor.dealloc", @"Deallocated legacy LayoutOnScreenControlsViewController");
 }
 
 
