@@ -10,15 +10,15 @@ import UIKit
 
 // MARK: - Pure Configuration & Stick Math (Unit-Testable Core)
 
-public struct FloatingStickAxisConfig: Equatable {
-    public var enabled: Bool
-    public var radius: CGFloat          // default 40pt
-    public var sensitivity: CGFloat     // default 1.0
-    public var deadzone: CGFloat        // default 0.05 (5%)
-    public var invertX: Bool
-    public var invertY: Bool
+struct FloatingStickAxisConfig: Equatable {
+    var enabled: Bool
+    var radius: CGFloat          // default 40pt
+    var sensitivity: CGFloat     // default 1.0
+    var deadzone: CGFloat        // default 0.05 (5%)
+    var invertX: Bool
+    var invertY: Bool
 
-    public init(
+    init(
         enabled: Bool = true,
         radius: CGFloat = 40.0,
         sensitivity: CGFloat = 1.0,
@@ -35,18 +35,18 @@ public struct FloatingStickAxisConfig: Equatable {
     }
 }
 
-public struct FloatingJoystickConfig: Equatable {
-    public var enabled: Bool
-    public var splitRatio: CGFloat
-    public var left: FloatingStickAxisConfig
-    public var right: FloatingStickAxisConfig
-    public var dynamicOrigin: Bool
-    public var showIndicator: Bool
-    public var indicatorSize: CGFloat
-    public var indicatorAlpha: CGFloat
-    public var doubleTapL3R3: Bool
+struct FloatingJoystickConfig: Equatable {
+    var enabled: Bool
+    var splitRatio: CGFloat
+    var left: FloatingStickAxisConfig
+    var right: FloatingStickAxisConfig
+    var dynamicOrigin: Bool
+    var showIndicator: Bool
+    var indicatorSize: CGFloat
+    var indicatorAlpha: CGFloat
+    var doubleTapL3R3: Bool
 
-    public init(
+    init(
         enabled: Bool = false,
         splitRatio: CGFloat = 0.5,
         left: FloatingStickAxisConfig = FloatingStickAxisConfig(),
@@ -68,7 +68,7 @@ public struct FloatingJoystickConfig: Equatable {
         self.doubleTapL3R3 = doubleTapL3R3
     }
 
-    public static func from(profile: OSCProfile) -> FloatingJoystickConfig {
+    static func from(profile: OSCProfile) -> FloatingJoystickConfig {
         FloatingJoystickConfig(
             enabled: profile.floatingJoystickEnabled,
             splitRatio: profile.floatingJoystickSplitRatio,
@@ -96,7 +96,7 @@ public struct FloatingJoystickConfig: Equatable {
         )
     }
 
-    public func apply(to profile: OSCProfile) {
+    func apply(to profile: OSCProfile) {
         profile.floatingJoystickEnabled = enabled
         profile.floatingJoystickSplitRatio = splitRatio
         profile.floatingLeftJoystickEnabled = left.enabled
@@ -119,15 +119,15 @@ public struct FloatingJoystickConfig: Equatable {
     }
 }
 
-public struct FloatingStickOutput: Equatable {
-    public let origin: CGPoint
-    public let clampedThumbPoint: CGPoint
-    public let normalizedX: CGFloat   // -1...1 (screen-right positive unless inverted)
-    public let normalizedY: CGFloat   // -1...1 (gamepad-up positive unless inverted)
-    public let stickX: Int16          // -32766...32766
-    public let stickY: Int16          // -32766...32766
+struct FloatingStickOutput: Equatable {
+    let origin: CGPoint
+    let clampedThumbPoint: CGPoint
+    let normalizedX: CGFloat   // -1...1 (screen-right positive unless inverted)
+    let normalizedY: CGFloat   // -1...1 (gamepad-up positive unless inverted)
+    let stickX: Int16          // -32766...32766
+    let stickY: Int16          // -32766...32766
 
-    public static let zero = FloatingStickOutput(
+    static let zero = FloatingStickOutput(
         origin: .zero,
         clampedThumbPoint: .zero,
         normalizedX: 0,
@@ -137,12 +137,12 @@ public struct FloatingStickOutput: Equatable {
     )
 }
 
-public enum FloatingJoystickMath {
-    public static let maxStickValue: CGFloat = 32766.0 // 0x7FFE, matching OnScreenWidgetView
+enum FloatingJoystickMath {
+    static let maxStickValue: CGFloat = 32766.0 // 0x7FFE, matching OnScreenWidgetView
 
     /// Computes updated origin (if dynamic origin is enabled), circularly-clamped thumb point,
     /// deadzone-compensated normalized vector, and Moonlight Int16 stick values.
-    public static func evaluate(
+    static func evaluate(
         origin: CGPoint,
         touchPoint: CGPoint,
         axisConfig: FloatingStickAxisConfig,
@@ -297,11 +297,11 @@ private final class FloatingStickIndicatorView: UIView {
 // MARK: - Runtime Floating Joystick Controller
 
 @objcMembers
-public final class FloatingJoystickController: NSObject {
-    public var config = FloatingJoystickConfig()
-    public weak var hostOverlayContainer: UIView?
-    public weak var motionHandler: MotionHandler?
-    public weak var oscProfile: OSCProfile?
+final class FloatingJoystickController: NSObject {
+    var config = FloatingJoystickConfig()
+    weak var hostOverlayContainer: UIView?
+    weak var motionHandler: MotionHandler?
+    weak var oscProfile: OSCProfile?
 
     private struct ActiveStickSession {
         let touchId: UInt
@@ -331,12 +331,12 @@ public final class FloatingJoystickController: NSObject {
     private let leftIndicator = FloatingStickIndicatorView(frame: .zero)
     private let rightIndicator = FloatingStickIndicatorView(frame: .zero)
 
-    public var isEnabled: Bool {
+    var isEnabled: Bool {
         config.enabled
     }
 
     @objc(configureWithProfile:overlayContainer:motionHandler:)
-    public func configure(with profile: OSCProfile, overlayContainer: UIView?, motionHandler: MotionHandler?) {
+    func configure(with profile: OSCProfile, overlayContainer: UIView?, motionHandler: MotionHandler?) {
         let wasEnabled = config.enabled
         self.oscProfile = profile
         self.config = FloatingJoystickConfig.from(profile: profile)
@@ -368,7 +368,7 @@ public final class FloatingJoystickController: NSObject {
 
     /// Determines whether an `OnScreenWidgetView` should be transiently suppressed while Floating Joystick mode is active.
     /// Keeps normal buttons, combos, D-Pads, triggers, functional buttons, folders, and gyro buttons active!
-    public static func shouldSuppressWidget(_ widget: OnScreenWidgetView) -> Bool {
+    static func shouldSuppressWidget(_ widget: OnScreenWidgetView) -> Bool {
         guard widget.widgetType == .touchPad else { return false }
         let cmd = widget.touchPadString
         if CommandManager.stickTouchPads.contains(cmd) || CommandManager.stickWheels.contains(cmd) {
@@ -387,7 +387,7 @@ public final class FloatingJoystickController: NSObject {
     }
 
     @objc(applyMutualExclusionWithWidgets:onScreenControls:)
-    public func applyMutualExclusion(widgets: [OnScreenWidgetView], onScreenControls: OnScreenControls?) {
+    func applyMutualExclusion(widgets: [OnScreenWidgetView], onScreenControls: OnScreenControls?) {
         restoreSuppressedWidgetsAndLegacyLayers()
         guard config.enabled else { return }
 
@@ -414,7 +414,7 @@ public final class FloatingJoystickController: NSObject {
         }
     }
 
-    public func restoreSuppressedWidgetsAndLegacyLayers() {
+    func restoreSuppressedWidgetsAndLegacyLayers() {
         for entry in suppressedWidgetOriginalHidden.values {
             entry.widget.isHidden = entry.wasHidden
             entry.widget.isUserInteractionEnabled = entry.wasUserInteractionEnabled
@@ -430,7 +430,7 @@ public final class FloatingJoystickController: NSObject {
     // MARK: - Stick Touch Lifecycle
 
     @objc(beginStickSide:touchId:origin:currentPoint:timestamp:)
-    public func beginStick(
+    func beginStick(
         side: FloatingJoystickSide,
         touchId: UInt,
         origin: CGPoint,
@@ -485,7 +485,7 @@ public final class FloatingJoystickController: NSObject {
     }
 
     @objc(moveStickSide:touchId:currentPoint:)
-    public func moveStick(
+    func moveStick(
         side: FloatingJoystickSide,
         touchId: UInt,
         currentPoint: CGPoint
@@ -524,7 +524,7 @@ public final class FloatingJoystickController: NSObject {
     }
 
     @objc(endStickSide:touchId:)
-    public func endStick(side: FloatingJoystickSide, touchId: UInt) {
+    func endStick(side: FloatingJoystickSide, touchId: UInt) {
         if side == .left {
             guard leftSession?.touchId == touchId else { return }
             clearStick(.left)
@@ -534,7 +534,7 @@ public final class FloatingJoystickController: NSObject {
         }
     }
 
-    public func clearStick(_ side: FloatingJoystickSide) {
+    func clearStick(_ side: FloatingJoystickSide) {
         if side == .left {
             leftStickGeneration &+= 1
             leftSession = nil
@@ -551,7 +551,7 @@ public final class FloatingJoystickController: NSObject {
     }
 
     @objc(resetAllSticks)
-    public func resetAllSticks() {
+    func resetAllSticks() {
         clearStick(.left)
         clearStick(.right)
     }
@@ -653,9 +653,9 @@ public final class FloatingJoystickController: NSObject {
 // MARK: - Layout Editor Split-Zone Divider Overlay (Edit Mode ONLY)
 
 #if !os(tvOS)
-public final class FloatingJoystickEditorDividerView: UIView {
-    public var onSplitRatioChanged: ((CGFloat) -> Void)?
-    public var onSplitRatioDragEnded: ((CGFloat) -> Void)?
+final class FloatingJoystickEditorDividerView: UIView {
+    var onSplitRatioChanged: ((CGFloat) -> Void)?
+    var onSplitRatioDragEnded: ((CGFloat) -> Void)?
 
     private var canvasRect: CGRect = .zero
     private var config = FloatingJoystickConfig()
@@ -669,7 +669,7 @@ public final class FloatingJoystickEditorDividerView: UIView {
 
     private var isDraggingDivider = false
 
-    public override init(frame: CGRect) {
+    override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
         isHidden = true
@@ -712,7 +712,7 @@ public final class FloatingJoystickEditorDividerView: UIView {
         label.isUserInteractionEnabled = false
     }
 
-    public func update(config: FloatingJoystickConfig, canvasRect: CGRect) {
+    func update(config: FloatingJoystickConfig, canvasRect: CGRect) {
         self.config = config
         self.canvasRect = canvasRect
         isHidden = !config.enabled
@@ -751,18 +751,18 @@ public final class FloatingJoystickEditorDividerView: UIView {
     }
 
     // Only intercept touches directly on the divider handle / vertical strip so widgets remain freely editable!
-    public override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         guard !isHidden, config.enabled, canvasRect.width > 0 else { return false }
         let splitX = canvasRect.minX + canvasRect.width * config.splitRatio
         let strip = CGRect(x: splitX - 20, y: canvasRect.minY, width: 40, height: canvasRect.height)
         return handleView.frame.insetBy(dx: -10, dy: -10).contains(point) || strip.contains(point)
     }
 
-    public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         isDraggingDivider = true
     }
 
-    public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard isDraggingDivider, let touch = touches.first, canvasRect.width > 0 else { return }
         let x = touch.location(in: self).x
         let ratio = min(max((x - canvasRect.minX) / canvasRect.width, 0.15), 0.85)
@@ -771,20 +771,20 @@ public final class FloatingJoystickEditorDividerView: UIView {
         onSplitRatioChanged?(ratio)
     }
 
-    public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard isDraggingDivider else { return }
         isDraggingDivider = false
         onSplitRatioDragEnded?(config.splitRatio)
     }
 
-    public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         isDraggingDivider = false
     }
 }
 
 // MARK: - Floating Joystick Settings Sheet (iOS/iPadOS)
 
-public final class FloatingJoystickSettingsViewController: UIViewController {
+final class FloatingJoystickSettingsViewController: UIViewController {
     private var config: FloatingJoystickConfig
     private let onChanged: (FloatingJoystickConfig) -> Void
 
@@ -826,7 +826,7 @@ public final class FloatingJoystickSettingsViewController: UIViewController {
     private let indicatorAlphaLabel = UILabel()
     private let doubleTapL3R3Switch = UISwitch()
 
-    public init(config: FloatingJoystickConfig, onChanged: @escaping (FloatingJoystickConfig) -> Void) {
+    init(config: FloatingJoystickConfig, onChanged: @escaping (FloatingJoystickConfig) -> Void) {
         self.config = config
         self.onChanged = onChanged
         super.init(nibName: nil, bundle: nil)
@@ -838,7 +838,7 @@ public final class FloatingJoystickSettingsViewController: UIViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
-    public override func viewDidLoad() {
+    override func viewDidLoad() {
         super.viewDidLoad()
         if #available(iOS 13.0, *) {
             view.backgroundColor = .systemBackground

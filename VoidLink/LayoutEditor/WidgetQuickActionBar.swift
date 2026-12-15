@@ -10,7 +10,7 @@ import UIKit
 
 #if !os(tvOS)
 
-public protocol WidgetQuickActionBarDelegate: AnyObject {
+protocol WidgetQuickActionBarDelegate: AnyObject {
     func quickActionBarDidTapUndo(_ bar: WidgetQuickActionBar)
     func quickActionBarDidTapDelete(_ bar: WidgetQuickActionBar)
     func quickActionBarDidTapDetailConfig(_ bar: WidgetQuickActionBar)
@@ -22,12 +22,12 @@ public protocol WidgetQuickActionBarDelegate: AnyObject {
 
 /// Compact floating quick action bar triggered by long-pressing a component in the layout editor.
 /// Provides Undo, Delete, Open Detail Config, and Background Opacity slider without occluding the component.
-public final class WidgetQuickActionBar: UIView {
-    public static let preferredBarSize = CGSize(width: 244, height: 84)
-    public static let componentMargin: CGFloat = 10
-    public static let edgePadding: CGFloat = 8
+final class WidgetQuickActionBar: UIView {
+    static let preferredBarSize = CGSize(width: 244, height: 84)
+    static let componentMargin: CGFloat = 10
+    static let edgePadding: CGFloat = 8
 
-    public weak var delegate: WidgetQuickActionBarDelegate?
+    weak var delegate: WidgetQuickActionBarDelegate?
 
     private let blurView: UIVisualEffectView
     private let rootStack = UIStackView()
@@ -45,7 +45,7 @@ public final class WidgetQuickActionBar: UIView {
 
     private var isAdjustingAlpha = false
 
-    public override init(frame: CGRect) {
+    override init(frame: CGRect) {
         if #available(iOS 13.0, *) {
             blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
         } else {
@@ -200,7 +200,7 @@ public final class WidgetQuickActionBar: UIView {
         button.addTarget(self, action: action, for: .touchUpInside)
     }
 
-    public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if #available(iOS 13.0, *) {
             blurView.layer.borderColor = UIColor.separator.cgColor
@@ -208,12 +208,12 @@ public final class WidgetQuickActionBar: UIView {
     }
 
     // Consume all touches on the bar so underlying components never receive them.
-    public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {}
-    public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {}
-    public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {}
-    public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {}
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {}
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {}
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {}
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {}
 
-    public func configure(
+    func configure(
         canUndo: Bool,
         currentAlpha: CGFloat,
         minAlpha: Float = -1.0,
@@ -227,7 +227,7 @@ public final class WidgetQuickActionBar: UIView {
         updateAlphaReadout(alphaSlider.value)
     }
 
-    public func show(near targetFrame: CGRect, in containerView: UIView, animated: Bool = true) {
+    func show(near targetFrame: CGRect, in containerView: UIView, animated: Bool = true) {
         let computed = Self.computeFrame(
             targetFrame: targetFrame,
             barSize: Self.preferredBarSize,
@@ -252,7 +252,7 @@ public final class WidgetQuickActionBar: UIView {
         }
     }
 
-    public func reposition(near targetFrame: CGRect, in containerView: UIView) {
+    func reposition(near targetFrame: CGRect, in containerView: UIView) {
         guard !isHidden else { return }
         frame = Self.computeFrame(
             targetFrame: targetFrame,
@@ -262,7 +262,7 @@ public final class WidgetQuickActionBar: UIView {
         )
     }
 
-    public func hide(animated: Bool = true) {
+    func hide(animated: Bool = true) {
         guard !isHidden else { return }
         isAdjustingAlpha = false
         if animated {
@@ -281,7 +281,7 @@ public final class WidgetQuickActionBar: UIView {
     }
 
     /// Pure placement algorithm that keeps the bar inside safe bounds and avoids occluding `targetFrame`.
-    public static func computeFrame(
+    static func computeFrame(
         targetFrame: CGRect,
         barSize: CGSize = preferredBarSize,
         containerBounds: CGRect,

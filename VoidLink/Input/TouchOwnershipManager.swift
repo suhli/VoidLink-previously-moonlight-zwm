@@ -10,7 +10,7 @@ import UIKit
 
 // MARK: - Touch Ownership Types
 
-@objc public enum TouchOwnership: Int {
+@objc enum TouchOwnership: Int {
     case systemOrUI = 0
     case widget = 1
     case pendingGesture = 2
@@ -21,22 +21,22 @@ import UIKit
     case ignored = 7
 }
 
-@objc public enum FloatingJoystickSide: Int {
+@objc enum FloatingJoystickSide: Int {
     case left = 0
     case right = 1
 }
 
-public struct TrackedTouchState: Equatable {
-    public let touchId: UInt
-    public let initialLocation: CGPoint
-    public var currentLocation: CGPoint
-    public let beganTimestamp: TimeInterval
-    public var lastTimestamp: TimeInterval
-    public var ownership: TouchOwnership
-    public let initialSide: FloatingJoystickSide
-    public let sessionGeneration: UInt64
+struct TrackedTouchState: Equatable {
+    let touchId: UInt
+    let initialLocation: CGPoint
+    var currentLocation: CGPoint
+    let beganTimestamp: TimeInterval
+    var lastTimestamp: TimeInterval
+    var ownership: TouchOwnership
+    let initialSide: FloatingJoystickSide
+    let sessionGeneration: UInt64
 
-    public init(
+    init(
         touchId: UInt,
         initialLocation: CGPoint,
         currentLocation: CGPoint,
@@ -56,23 +56,23 @@ public struct TrackedTouchState: Equatable {
         self.sessionGeneration = sessionGeneration
     }
 
-    public var displacementFromStart: CGFloat {
+    var displacementFromStart: CGFloat {
         hypot(currentLocation.x - initialLocation.x, currentLocation.y - initialLocation.y)
     }
 }
 
-public struct TouchArbitrationConfig: Equatable {
-    public var floatingJoystickEnabled: Bool
-    public var leftFloatingJoystickEnabled: Bool
-    public var rightFloatingJoystickEnabled: Bool
-    public var splitRatio: CGFloat
-    public var hasBoundMultiFingerGestures: Bool
-    public var maxGestureCoarrivalWindow: TimeInterval
-    public var maxGestureHorizontalSpacing: CGFloat
-    public var maxGestureVerticalDeviation: CGFloat
-    public var joystickEarlyCommitDisplacement: CGFloat
+struct TouchArbitrationConfig: Equatable {
+    var floatingJoystickEnabled: Bool
+    var leftFloatingJoystickEnabled: Bool
+    var rightFloatingJoystickEnabled: Bool
+    var splitRatio: CGFloat
+    var hasBoundMultiFingerGestures: Bool
+    var maxGestureCoarrivalWindow: TimeInterval
+    var maxGestureHorizontalSpacing: CGFloat
+    var maxGestureVerticalDeviation: CGFloat
+    var joystickEarlyCommitDisplacement: CGFloat
 
-    public init(
+    init(
         floatingJoystickEnabled: Bool = false,
         leftFloatingJoystickEnabled: Bool = true,
         rightFloatingJoystickEnabled: Bool = true,
@@ -106,34 +106,34 @@ public struct TouchArbitrationConfig: Equatable {
 /// 3. Multi-finger Gesture (when bound & side-by-side criteria can be satisfied)
 /// 4. Floating Joystick (left/right half, at most 1 touch per side, locked to initial side)
 /// 5. Existing Mouse / Native Touch (disabled for finger touches when Floating Joystick is enabled)
-public final class TouchOwnershipArbitrator {
-    public var config: TouchArbitrationConfig
-    public private(set) var sessionGeneration: UInt64 = 1
+final class TouchOwnershipArbitrator {
+    var config: TouchArbitrationConfig
+    private(set) var sessionGeneration: UInt64 = 1
 
     private var tracked: [UInt: TrackedTouchState] = [:]
-    public private(set) var leftJoystickTouchId: UInt?
-    public private(set) var rightJoystickTouchId: UInt?
+    private(set) var leftJoystickTouchId: UInt?
+    private(set) var rightJoystickTouchId: UInt?
 
-    public init(config: TouchArbitrationConfig = TouchArbitrationConfig()) {
+    init(config: TouchArbitrationConfig = TouchArbitrationConfig()) {
         self.config = config
     }
 
-    public var activeTouches: [UInt: TrackedTouchState] {
+    var activeTouches: [UInt: TrackedTouchState] {
         tracked
     }
 
-    public func state(for touchId: UInt) -> TrackedTouchState? {
+    func state(for touchId: UInt) -> TrackedTouchState? {
         tracked[touchId]
     }
 
-    public func side(for point: CGPoint, in canvasBounds: CGRect) -> FloatingJoystickSide {
+    func side(for point: CGPoint, in canvasBounds: CGRect) -> FloatingJoystickSide {
         let splitX = canvasBounds.minX + canvasBounds.width * config.splitRatio
         return point.x < splitX ? .left : .right
     }
 
     /// Registers a new touch and assigns its initial ownership according to priority rules.
     @discardableResult
-    public func registerTouchBegan(
+    func registerTouchBegan(
         touchId: UInt,
         location: CGPoint,
         timestamp: TimeInterval,
@@ -199,7 +199,7 @@ public final class TouchOwnershipArbitrator {
     /// `joystickEarlyCommitDisplacement` without a side-by-side partner, promotes it immediately
     /// to floating joystick (or mouse/native touch) to minimize joystick latency.
     @discardableResult
-    public func registerTouchMoved(
+    func registerTouchMoved(
         touchId: UInt,
         location: CGPoint,
         timestamp: TimeInterval
@@ -224,7 +224,7 @@ public final class TouchOwnershipArbitrator {
     /// Promotes a set of `.pendingGesture` touches to confirmed `.gesture` ownership.
     /// Already-confirmed joystick touches are NEVER stolen!
     @discardableResult
-    public func claimTouchesForGesture(_ touchIds: Set<UInt>) -> Set<UInt> {
+    func claimTouchesForGesture(_ touchIds: Set<UInt>) -> Set<UInt> {
         var claimed = Set<UInt>()
         for id in touchIds {
             guard var record = tracked[id], record.ownership == .pendingGesture else { continue }
@@ -238,7 +238,7 @@ public final class TouchOwnershipArbitrator {
     /// Releases failed `.pendingGesture` touches back to normal fallback input (Floating Joystick
     /// or Mouse/Native Touch), preserving each touch's original `initialLocation` and current position!
     @discardableResult
-    public func releasePendingTouchesToFallback(_ touchIds: Set<UInt>) -> [TrackedTouchState] {
+    func releasePendingTouchesToFallback(_ touchIds: Set<UInt>) -> [TrackedTouchState] {
         var released: [TrackedTouchState] = []
         let sortedIds = touchIds.sorted { lhs, rhs in
             (tracked[lhs]?.beganTimestamp ?? 0) < (tracked[rhs]?.beganTimestamp ?? 0)
@@ -254,7 +254,7 @@ public final class TouchOwnershipArbitrator {
 
     /// Ends or cancels a touch and releases any floating joystick slot it held.
     @discardableResult
-    public func registerTouchEndedOrCancelled(touchId: UInt) -> TrackedTouchState? {
+    func registerTouchEndedOrCancelled(touchId: UInt) -> TrackedTouchState? {
         guard let removed = tracked.removeValue(forKey: touchId) else { return nil }
         if leftJoystickTouchId == touchId {
             leftJoystickTouchId = nil
@@ -266,14 +266,14 @@ public final class TouchOwnershipArbitrator {
     }
 
     /// Resets all tracked touches and increments `sessionGeneration` so stale async tasks are invalidated.
-    public func resetAll() {
+    func resetAll() {
         sessionGeneration &+= 1
         tracked.removeAll()
         leftJoystickTouchId = nil
         rightJoystickTouchId = nil
     }
 
-    public func isGenerationCurrent(_ generation: UInt64) -> Bool {
+    func isGenerationCurrent(_ generation: UInt64) -> Bool {
         generation == sessionGeneration
     }
 
@@ -302,21 +302,21 @@ public final class TouchOwnershipArbitrator {
 // MARK: - Runtime ObjC-Accessible Touch Ownership Manager
 
 @objcMembers
-public final class TouchOwnershipManager: NSObject {
-    public let arbitrator = TouchOwnershipArbitrator()
+final class TouchOwnershipManager: NSObject {
+    let arbitrator = TouchOwnershipArbitrator()
     private var liveTouchesById: [UInt: UITouch] = [:]
 
     @objc(touchIdentifierForTouch:)
-    public static func touchIdentifier(for touch: UITouch) -> UInt {
+    static func touchIdentifier(for touch: UITouch) -> UInt {
         UInt(bitPattern: Unmanaged.passUnretained(touch).toOpaque())
     }
 
-    public func liveTouch(for id: UInt) -> UITouch? {
+    func liveTouch(for id: UInt) -> UITouch? {
         liveTouchesById[id]
     }
 
     @objc(updateConfigurationWithProfile:hasBoundGestures:maxCoarrivalWindow:maxHorizontalSpacing:maxVerticalDeviation:)
-    public func updateConfiguration(
+    func updateConfiguration(
         profile: OSCProfile,
         hasBoundGestures: Bool,
         maxCoarrivalWindow: TimeInterval,
@@ -337,7 +337,7 @@ public final class TouchOwnershipManager: NSObject {
 
     @objc(registerBeganTouch:inView:isSystemOrUI:isWidgetHit:)
     @discardableResult
-    public func registerBegan(
+    func registerBegan(
         touch: UITouch,
         in view: UIView,
         isSystemOrUI: Bool,
@@ -358,25 +358,25 @@ public final class TouchOwnershipManager: NSObject {
     }
 
     @objc(ownershipForTouch:)
-    public func ownership(for touch: UITouch) -> TouchOwnership {
+    func ownership(for touch: UITouch) -> TouchOwnership {
         let id = Self.touchIdentifier(for: touch)
         return arbitrator.state(for: id)?.ownership ?? .ignored
     }
 
     @objc(initialLocationForTouch:)
-    public func initialLocation(for touch: UITouch) -> CGPoint {
+    func initialLocation(for touch: UITouch) -> CGPoint {
         let id = Self.touchIdentifier(for: touch)
         return arbitrator.state(for: id)?.initialLocation ?? .zero
     }
 
     @objc(beganTimestampForTouch:)
-    public func beganTimestamp(for touch: UITouch) -> TimeInterval {
+    func beganTimestamp(for touch: UITouch) -> TimeInterval {
         let id = Self.touchIdentifier(for: touch)
         return arbitrator.state(for: id)?.beganTimestamp ?? 0
     }
 
     @objc(registerMovedTouch:inView:)
-    public func registerMoved(touch: UITouch, in view: UIView) -> TouchOwnership {
+    func registerMoved(touch: UITouch, in view: UIView) -> TouchOwnership {
         let id = Self.touchIdentifier(for: touch)
         liveTouchesById[id] = touch
         let loc = touch.location(in: view)
@@ -385,14 +385,14 @@ public final class TouchOwnershipManager: NSObject {
 
     @objc(registerEndedOrCancelledTouch:)
     @discardableResult
-    public func registerEndedOrCancelled(touch: UITouch) -> TouchOwnership {
+    func registerEndedOrCancelled(touch: UITouch) -> TouchOwnership {
         let id = Self.touchIdentifier(for: touch)
         liveTouchesById.removeValue(forKey: id)
         return arbitrator.registerTouchEndedOrCancelled(touchId: id)?.ownership ?? .ignored
     }
 
     @objc(resetAll)
-    public func resetAll() {
+    func resetAll() {
         arbitrator.resetAll()
         liveTouchesById.removeAll()
     }

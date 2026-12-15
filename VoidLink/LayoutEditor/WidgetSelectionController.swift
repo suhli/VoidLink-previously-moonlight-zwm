@@ -10,13 +10,13 @@ import UIKit
 
 // MARK: - Pure Overlap Cycling Resolver (UIKit-Free Logic for Unit Tests)
 
-public struct OverlapCycleDecision: Equatable {
-    public let selectedIdentifier: String?
-    public let selectedIndex: Int?
-    public let didCycle: Bool
-    public let candidateCount: Int
+struct OverlapCycleDecision: Equatable {
+    let selectedIdentifier: String?
+    let selectedIndex: Int?
+    let didCycle: Bool
+    let candidateCount: Int
 
-    public init(selectedIdentifier: String?, selectedIndex: Int?, didCycle: Bool, candidateCount: Int) {
+    init(selectedIdentifier: String?, selectedIndex: Int?, didCycle: Bool, candidateCount: Int) {
         self.selectedIdentifier = selectedIdentifier
         self.selectedIndex = selectedIndex
         self.didCycle = didCycle
@@ -24,21 +24,21 @@ public struct OverlapCycleDecision: Equatable {
     }
 }
 
-public final class OverlapSelectionResolver {
-    public var doubleTapThreshold: TimeInterval
-    public var locationTolerance: CGFloat
+final class OverlapSelectionResolver {
+    var doubleTapThreshold: TimeInterval
+    var locationTolerance: CGFloat
 
     private var lastTapLocation: CGPoint?
     private var lastTapTimestamp: TimeInterval = 0
     private var lastCandidateIds: [String] = []
     private var currentCycleIndex: Int = 0
 
-    public init(doubleTapThreshold: TimeInterval = 0.42, locationTolerance: CGFloat = 24) {
+    init(doubleTapThreshold: TimeInterval = 0.42, locationTolerance: CGFloat = 24) {
         self.doubleTapThreshold = doubleTapThreshold
         self.locationTolerance = locationTolerance
     }
 
-    public func reset() {
+    func reset() {
         lastTapLocation = nil
         lastTapTimestamp = 0
         lastCandidateIds = []
@@ -49,7 +49,7 @@ public final class OverlapSelectionResolver {
     /// - Single tap selects the top-most component (`index 0`).
     /// - Rapid double-tap at the same location cycles to the next underlying component without altering Z-order.
     /// - Moving outside `locationTolerance` or exceeding `doubleTapThreshold` resets cycling back to top-most.
-    public func resolveSelection(
+    func resolveSelection(
         hitIdentifiersFrontToBack candidates: [String],
         at location: CGPoint,
         timestamp: TimeInterval,
@@ -102,12 +102,12 @@ public final class OverlapSelectionResolver {
 
 // MARK: - Selectable Target Abstraction & Selection Overlay
 
-public enum EditorSelectionTarget: Equatable {
+enum EditorSelectionTarget: Equatable {
     case none
     case widget(OnScreenWidgetView)
     case legacyLayer(CALayer)
 
-    public var identifier: String? {
+    var identifier: String? {
         switch self {
         case .none:
             return nil
@@ -118,7 +118,7 @@ public enum EditorSelectionTarget: Equatable {
         }
     }
 
-    public func frame(in view: UIView) -> CGRect {
+    func frame(in view: UIView) -> CGRect {
         switch self {
         case .none:
             return .zero
@@ -129,7 +129,7 @@ public enum EditorSelectionTarget: Equatable {
         }
     }
 
-    public var isCircular: Bool {
+    var isCircular: Bool {
         switch self {
         case .widget(let w):
             return w.shape == "round"
@@ -142,7 +142,7 @@ public enum EditorSelectionTarget: Equatable {
         }
     }
 
-    public static func == (lhs: EditorSelectionTarget, rhs: EditorSelectionTarget) -> Bool {
+    static func == (lhs: EditorSelectionTarget, rhs: EditorSelectionTarget) -> Bool {
         switch (lhs, rhs) {
         case (.none, .none):
             return true
@@ -159,14 +159,14 @@ public enum EditorSelectionTarget: Equatable {
 /// Non-interactive overlay rendering clear selection borders and dashed visibility outlines
 /// for fully transparent components in edit mode, without altering any component's actual
 /// streaming appearance or alpha.
-public final class EditorSelectionOverlayView: UIView {
+final class EditorSelectionOverlayView: UIView {
     private let selectionBorderLayer = CAShapeLayer()
     private let cornerHandlesLayer = CAShapeLayer()
     private let transparentOutlinesLayer = CAShapeLayer()
     private let badgeContainer = UIView()
     private let badgeLabel = UILabel()
 
-    public override init(frame: CGRect) {
+    override init(frame: CGRect) {
         super.init(frame: frame)
         commonInit()
     }
@@ -213,14 +213,14 @@ public final class EditorSelectionOverlayView: UIView {
         badgeContainer.addSubview(badgeLabel)
     }
 
-    public override func layoutSubviews() {
+    override func layoutSubviews() {
         super.layoutSubviews()
         transparentOutlinesLayer.frame = bounds
         selectionBorderLayer.frame = bounds
         cornerHandlesLayer.frame = bounds
     }
 
-    public func update(
+    func update(
         selectedTarget: EditorSelectionTarget,
         allWidgets: [OnScreenWidgetView],
         in hostView: UIView,
@@ -302,16 +302,16 @@ public final class EditorSelectionOverlayView: UIView {
 
 // MARK: - Selection Coordinator
 
-public final class WidgetSelectionController {
-    public let resolver = OverlapSelectionResolver()
-    public private(set) var selectedTarget: EditorSelectionTarget = .none
-    public private(set) var lastCycleDecision: OverlapCycleDecision?
+final class WidgetSelectionController {
+    let resolver = OverlapSelectionResolver()
+    private(set) var selectedTarget: EditorSelectionTarget = .none
+    private(set) var lastCycleDecision: OverlapCycleDecision?
 
-    public init() {}
+    init() {}
 
     /// Collects all eligible components under `point` (in `hostView` coordinates) ordered front-to-back
     /// by actual Z-order, including fully transparent custom widgets, folders, combo widgets, and Legacy OSC layers.
-    public func hitTestTargets(
+    func hitTestTargets(
         at point: CGPoint,
         in hostView: UIView,
         layoutOSC: LayoutOnScreenControls?
@@ -368,7 +368,7 @@ public final class WidgetSelectionController {
     }
 
     @discardableResult
-    public func handleTap(
+    func handleTap(
         at point: CGPoint,
         timestamp: TimeInterval,
         in hostView: UIView,
@@ -392,7 +392,7 @@ public final class WidgetSelectionController {
         return (selectedTarget, decision)
     }
 
-    public func select(_ target: EditorSelectionTarget, resetCycle: Bool = true) {
+    func select(_ target: EditorSelectionTarget, resetCycle: Bool = true) {
         selectedTarget = target
         lastCycleDecision = nil
         if resetCycle {
@@ -400,7 +400,7 @@ public final class WidgetSelectionController {
         }
     }
 
-    public func clearSelection() {
+    func clearSelection() {
         selectedTarget = .none
         lastCycleDecision = nil
         resolver.reset()

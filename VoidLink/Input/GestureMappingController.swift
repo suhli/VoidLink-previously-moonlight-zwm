@@ -10,28 +10,28 @@ import UIKit
 
 // MARK: - Gesture Mapping Data Model & Profile Persistence
 
-public enum MappedGestureKind: String, CaseIterable, Codable, Hashable {
+enum MappedGestureKind: String, CaseIterable, Codable, Hashable {
     case twoFingerPress
     case threeFingerPress
     case twoFingerSwipeDown
     case threeFingerSwipeDown
 
-    public var requiredFingerCount: Int {
+    var requiredFingerCount: Int {
         switch self {
         case .twoFingerPress, .twoFingerSwipeDown: return 2
         case .threeFingerPress, .threeFingerSwipeDown: return 3
         }
     }
 
-    public var isSwipeDown: Bool {
+    var isSwipeDown: Bool {
         self == .twoFingerSwipeDown || self == .threeFingerSwipeDown
     }
 
-    public var isPress: Bool {
+    var isPress: Bool {
         self == .twoFingerPress || self == .threeFingerPress
     }
 
-    public var localizedTitle: String {
+    var localizedTitle: String {
         switch self {
         case .twoFingerPress:
             return LocalizationHelper.localizedString(forKey: "Two-Finger Side-by-Side Press")
@@ -45,38 +45,38 @@ public enum MappedGestureKind: String, CaseIterable, Codable, Hashable {
     }
 }
 
-public enum GestureOutputMode: String, Codable, Equatable {
+enum GestureOutputMode: String, Codable, Equatable {
     case pulse
     case holdUntilGestureEnd
 }
 
-public struct GestureBinding: Codable, Equatable {
+struct GestureBinding: Codable, Equatable {
     /// VoidLink command string (e.g. "OSCA", "LB", "LT", "L3", "OSCSTART", "OSCUP", or "" for unbound).
-    public var commandString: String
-    public var outputMode: GestureOutputMode
+    var commandString: String
+    var outputMode: GestureOutputMode
 
-    public init(commandString: String = "", outputMode: GestureOutputMode = .pulse) {
+    init(commandString: String = "", outputMode: GestureOutputMode = .pulse) {
         self.commandString = commandString
         self.outputMode = outputMode
     }
 
-    public var isBound: Bool {
+    var isBound: Bool {
         !commandString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
 
-public struct GestureMappingParameters: Codable, Equatable {
-    public var maxCoarrivalTimeMs: Double           // default 100ms
-    public var maxAdjacentHorizontalSpacing: CGFloat // default 80pt
-    public var maxInitialVerticalDeviation: CGFloat  // default 45pt
-    public var minSwipeDownDistance: CGFloat         // default 40pt
-    public var maxSwipeHorizontalDrift: CGFloat      // default 35pt
-    public var movementConsistencyThreshold: CGFloat // default 0.60
-    public var maxPressDisplacement: CGFloat         // default 16pt
-    public var pressConfirmDurationMs: Double        // default 140ms
-    public var keyPulseDurationMs: Double            // default 80ms
+struct GestureMappingParameters: Codable, Equatable {
+    var maxCoarrivalTimeMs: Double           // default 100ms
+    var maxAdjacentHorizontalSpacing: CGFloat // default 80pt
+    var maxInitialVerticalDeviation: CGFloat  // default 45pt
+    var minSwipeDownDistance: CGFloat         // default 40pt
+    var maxSwipeHorizontalDrift: CGFloat      // default 35pt
+    var movementConsistencyThreshold: CGFloat // default 0.60
+    var maxPressDisplacement: CGFloat         // default 16pt
+    var pressConfirmDurationMs: Double        // default 140ms
+    var keyPulseDurationMs: Double            // default 80ms
 
-    public init(
+    init(
         maxCoarrivalTimeMs: Double = 100,
         maxAdjacentHorizontalSpacing: CGFloat = 80,
         maxInitialVerticalDeviation: CGFloat = 45,
@@ -98,13 +98,13 @@ public struct GestureMappingParameters: Codable, Equatable {
         self.keyPulseDurationMs = min(max(keyPulseDurationMs, 20), 500)
     }
 
-    public var maxCoarrivalSeconds: TimeInterval { maxCoarrivalTimeMs / 1000.0 }
-    public var pressConfirmSeconds: TimeInterval { pressConfirmDurationMs / 1000.0 }
-    public var keyPulseSeconds: TimeInterval { keyPulseDurationMs / 1000.0 }
+    var maxCoarrivalSeconds: TimeInterval { maxCoarrivalTimeMs / 1000.0 }
+    var pressConfirmSeconds: TimeInterval { pressConfirmDurationMs / 1000.0 }
+    var keyPulseSeconds: TimeInterval { keyPulseDurationMs / 1000.0 }
 
     /// Scales point-based thresholds gently to the active layout canvas (baseline short side 390pt)
     /// while remaining clamped within sensible physical bounds across iPhone & iPad sizes.
-    public func scaled(forCanvasBounds bounds: CGRect) -> GestureMappingParameters {
+    func scaled(forCanvasBounds bounds: CGRect) -> GestureMappingParameters {
         let shortSide = min(bounds.width, bounds.height)
         guard shortSide > 0 else { return self }
         let factor = min(max(shortSide / 390.0, 0.85), 1.45)
@@ -122,14 +122,14 @@ public struct GestureMappingParameters: Codable, Equatable {
     }
 }
 
-public struct GestureMappingConfiguration: Codable, Equatable {
-    public static let schemaVersion: Int = 1
+struct GestureMappingConfiguration: Codable, Equatable {
+    static let schemaVersion: Int = 1
 
-    public var version: Int
-    public var bindings: [MappedGestureKind: GestureBinding]
-    public var parameters: GestureMappingParameters
+    var version: Int
+    var bindings: [MappedGestureKind: GestureBinding]
+    var parameters: GestureMappingParameters
 
-    public init(
+    init(
         version: Int = schemaVersion,
         bindings: [MappedGestureKind: GestureBinding] = [:],
         parameters: GestureMappingParameters = GestureMappingParameters()
@@ -143,27 +143,27 @@ public struct GestureMappingConfiguration: Codable, Equatable {
         self.parameters = parameters
     }
 
-    public var hasAnyBinding: Bool {
+    var hasAnyBinding: Bool {
         bindings.values.contains { $0.isBound }
     }
 
-    public func binding(for kind: MappedGestureKind) -> GestureBinding {
+    func binding(for kind: MappedGestureKind) -> GestureBinding {
         bindings[kind] ?? GestureBinding()
     }
 
-    public func isBound(_ kind: MappedGestureKind) -> Bool {
+    func isBound(_ kind: MappedGestureKind) -> Bool {
         binding(for: kind).isBound
     }
 
-    public var hasThreeFingerBinding: Bool {
+    var hasThreeFingerBinding: Bool {
         isBound(.threeFingerPress) || isBound(.threeFingerSwipeDown)
     }
 
-    public var hasTwoFingerBinding: Bool {
+    var hasTwoFingerBinding: Bool {
         isBound(.twoFingerPress) || isBound(.twoFingerSwipeDown)
     }
 
-    public static func from(profile: OSCProfile) -> GestureMappingConfiguration {
+    static func from(profile: OSCProfile) -> GestureMappingConfiguration {
         guard let data = profile.gestureMappingConfigData,
               let decoded = try? JSONDecoder().decode(GestureMappingConfiguration.self, from: data) else {
             return GestureMappingConfiguration()
@@ -175,14 +175,14 @@ public struct GestureMappingConfiguration: Codable, Equatable {
         )
     }
 
-    public func apply(to profile: OSCProfile) {
+    func apply(to profile: OSCProfile) {
         if let data = try? JSONEncoder().encode(self) {
             profile.gestureMappingConfigData = data
         }
     }
 
     /// Standard gamepad command options reusing VoidLink's `CommandManager` token namespace.
-    public static let standardGamepadOptions: [(title: String, command: String)] = [
+    static let standardGamepadOptions: [(title: String, command: String)] = [
         ("Unbound", ""),
         ("A", "OSCA"),
         ("B", "OSCB"),
@@ -205,20 +205,20 @@ public struct GestureMappingConfiguration: Codable, Equatable {
 
 // MARK: - Pure Multi-Finger Gesture Recognition State Machine (Unit-Testable Core)
 
-public struct GestureFingerSample: Equatable {
-    public let touchId: UInt
-    public let initialLocation: CGPoint
-    public var currentLocation: CGPoint
-    public let beganTimestamp: TimeInterval
-    public var lastTimestamp: TimeInterval
-    public var isEnded: Bool
+struct GestureFingerSample: Equatable {
+    let touchId: UInt
+    let initialLocation: CGPoint
+    var currentLocation: CGPoint
+    let beganTimestamp: TimeInterval
+    var lastTimestamp: TimeInterval
+    var isEnded: Bool
 
-    public var dx: CGFloat { currentLocation.x - initialLocation.x }
-    public var dy: CGFloat { currentLocation.y - initialLocation.y }
-    public var displacement: CGFloat { hypot(dx, dy) }
+    var dx: CGFloat { currentLocation.x - initialLocation.x }
+    var dy: CGFloat { currentLocation.y - initialLocation.y }
+    var displacement: CGFloat { hypot(dx, dy) }
 }
 
-public enum GestureEngineEvent: Equatable {
+enum GestureEngineEvent: Equatable {
     case recognized(kind: MappedGestureKind, binding: GestureBinding, touchIds: Set<UInt>)
     case failedToFallback(touchIds: Set<UInt>)
     case gestureEnded(kind: MappedGestureKind, touchIds: Set<UInt>)
@@ -232,33 +232,33 @@ public enum GestureEngineEvent: Equatable {
 /// - Press vs Swipe-Down prefix disambiguation (never fires a speculative press then cancels it)
 /// - Single trigger per gesture lifecycle
 /// - Clean failure fallback preserving initial touch locations
-public final class MultiFingerGestureStateMachine {
-    public enum Phase: Equatable {
+final class MultiFingerGestureStateMachine {
+    enum Phase: Equatable {
         case idle
         case collecting
         case confirmed(MappedGestureKind)
     }
 
-    public var config: GestureMappingConfiguration
-    public var canvasBounds: CGRect
-    public private(set) var phase: Phase = .idle
-    public private(set) var activeTouchIds: Set<UInt> = []
+    var config: GestureMappingConfiguration
+    var canvasBounds: CGRect
+    private(set) var phase: Phase = .idle
+    private(set) var activeTouchIds: Set<UInt> = []
 
     private var samples: [UInt: GestureFingerSample] = [:]
     private var firstBeganTimestamp: TimeInterval = 0
     private var clusterCompleteTimestamp: TimeInterval = 0
     private var confirmedKind: MappedGestureKind?
 
-    public init(config: GestureMappingConfiguration = GestureMappingConfiguration(), canvasBounds: CGRect = CGRect(x: 0, y: 0, width: 844, height: 390)) {
+    init(config: GestureMappingConfiguration = GestureMappingConfiguration(), canvasBounds: CGRect = CGRect(x: 0, y: 0, width: 844, height: 390)) {
         self.config = config
         self.canvasBounds = canvasBounds
     }
 
-    public var effectiveParams: GestureMappingParameters {
+    var effectiveParams: GestureMappingParameters {
         config.parameters.scaled(forCanvasBounds: canvasBounds)
     }
 
-    public func reset() -> [GestureEngineEvent] {
+    func reset() -> [GestureEngineEvent] {
         var events: [GestureEngineEvent] = []
         if let kind = confirmedKind {
             events.append(.gestureCancelled(kind: kind, touchIds: activeTouchIds))
@@ -269,7 +269,7 @@ public final class MultiFingerGestureStateMachine {
         return events
     }
 
-    public func handleTouchBegan(touchId: UInt, location: CGPoint, timestamp: TimeInterval) -> [GestureEngineEvent] {
+    func handleTouchBegan(touchId: UInt, location: CGPoint, timestamp: TimeInterval) -> [GestureEngineEvent] {
         guard config.hasAnyBinding else {
             return [.failedToFallback(touchIds: [touchId])]
         }
@@ -340,7 +340,7 @@ public final class MultiFingerGestureStateMachine {
         return []
     }
 
-    public func handleTouchMoved(touchId: UInt, location: CGPoint, timestamp: TimeInterval) -> [GestureEngineEvent] {
+    func handleTouchMoved(touchId: UInt, location: CGPoint, timestamp: TimeInterval) -> [GestureEngineEvent] {
         guard var sample = samples[touchId] else { return [] }
         sample.currentLocation = location
         sample.lastTimestamp = timestamp
@@ -391,7 +391,7 @@ public final class MultiFingerGestureStateMachine {
     }
 
     /// Periodic / timer tick evaluated at `timestamp` to resolve co-arrival timeout and press confirmation.
-    public func evaluateTimeouts(at timestamp: TimeInterval) -> [GestureEngineEvent] {
+    func evaluateTimeouts(at timestamp: TimeInterval) -> [GestureEngineEvent] {
         guard case .collecting = phase else { return [] }
         let params = effectiveParams
         let count = samples.count
@@ -450,7 +450,7 @@ public final class MultiFingerGestureStateMachine {
         return []
     }
 
-    public func handleTouchEnded(touchId: UInt, timestamp: TimeInterval) -> [GestureEngineEvent] {
+    func handleTouchEnded(touchId: UInt, timestamp: TimeInterval) -> [GestureEngineEvent] {
         guard var sample = samples[touchId] else { return [] }
         sample.isEnded = true
         sample.lastTimestamp = timestamp
@@ -515,7 +515,7 @@ public final class MultiFingerGestureStateMachine {
         }
     }
 
-    public func handleTouchCancelled(touchId: UInt) -> [GestureEngineEvent] {
+    func handleTouchCancelled(touchId: UInt) -> [GestureEngineEvent] {
         guard samples[touchId] != nil else { return [] }
         let kind = confirmedKind
         let allIds = Set(samples.keys)
@@ -529,7 +529,7 @@ public final class MultiFingerGestureStateMachine {
 
     // MARK: - Geometry Predicates
 
-    public func isSideBySide(_ fingerSamples: [GestureFingerSample], params: GestureMappingParameters) -> Bool {
+    func isSideBySide(_ fingerSamples: [GestureFingerSample], params: GestureMappingParameters) -> Bool {
         guard fingerSamples.count >= 2 else { return true }
         let sortedByX = fingerSamples.sorted { $0.initialLocation.x < $1.initialLocation.x }
         for i in 1..<sortedByX.count {
@@ -546,7 +546,7 @@ public final class MultiFingerGestureStateMachine {
         return true
     }
 
-    public func matchesSwipeDown(_ fingerSamples: [GestureFingerSample], params: GestureMappingParameters) -> Bool {
+    func matchesSwipeDown(_ fingerSamples: [GestureFingerSample], params: GestureMappingParameters) -> Bool {
         guard fingerSamples.count >= 2 else { return false }
         var deltasY: [CGFloat] = []
         for s in fingerSamples {
@@ -602,8 +602,8 @@ public final class MultiFingerGestureStateMachine {
 // MARK: - Runtime Gesture Mapping Controller (Bridged to StreamView & TouchOwnershipManager)
 
 @objcMembers
-public final class GestureMappingController: NSObject {
-    public let stateMachine = MultiFingerGestureStateMachine()
+final class GestureMappingController: NSObject {
+    let stateMachine = MultiFingerGestureStateMachine()
     private let inputState: VirtualInputStateManager
     private weak var ownershipManager: TouchOwnershipManager?
 
@@ -612,15 +612,20 @@ public final class GestureMappingController: NSObject {
     private var pendingPulseWorkItems: [DispatchWorkItem] = []
 
     /// Callback invoked when failed pending touches should be replayed into Floating Joystick or Mouse/Native Touch.
-    public var onTouchesFallback: (([TrackedTouchState]) -> Void)?
+    var onTouchesFallback: (([TrackedTouchState]) -> Void)?
     /// ObjC-friendly callback when a failed pending touch falls back to a Floating Joystick.
-    @objc public var onJoystickFallback: ((FloatingJoystickSide, UInt, CGPoint, CGPoint, TimeInterval) -> Void)?
+    @objc var onJoystickFallback: ((FloatingJoystickSide, UInt, CGPoint, CGPoint, TimeInterval) -> Void)?
     /// ObjC-friendly callback when failed pending touches fall back to the legacy mouse/native touch handler.
-    @objc public var onLegacyTouchFallback: ((NSSet) -> Void)?
+    @objc var onLegacyTouchFallback: ((NSSet) -> Void)?
     /// Callback invoked when a multi-finger gesture is confirmed so conflicting system/custom tap recognizers can be suppressed.
-    @objc public var onGestureConfirmed: ((Int) -> Void)?
+    @objc var onGestureConfirmed: ((Int) -> Void)?
 
-    public init(inputState: VirtualInputStateManager = .shared) {
+    @objc override init() {
+        self.inputState = .shared
+        super.init()
+    }
+
+    init(inputState: VirtualInputStateManager) {
         self.inputState = inputState
         super.init()
     }
@@ -629,24 +634,24 @@ public final class GestureMappingController: NSObject {
         resetAll()
     }
 
-    public var hasAnyBinding: Bool {
+    var hasAnyBinding: Bool {
         stateMachine.config.hasAnyBinding
     }
 
-    public var maxCoarrivalWindow: TimeInterval {
+    var maxCoarrivalWindow: TimeInterval {
         stateMachine.config.parameters.maxCoarrivalSeconds
     }
 
-    public var maxHorizontalSpacing: CGFloat {
+    var maxHorizontalSpacing: CGFloat {
         stateMachine.config.parameters.maxAdjacentHorizontalSpacing
     }
 
-    public var maxVerticalDeviation: CGFloat {
+    var maxVerticalDeviation: CGFloat {
         stateMachine.config.parameters.maxInitialVerticalDeviation
     }
 
     @objc(configureWithProfile:canvasBounds:ownershipManager:)
-    public func configure(with profile: OSCProfile, canvasBounds: CGRect, ownershipManager: TouchOwnershipManager?) {
+    func configure(with profile: OSCProfile, canvasBounds: CGRect, ownershipManager: TouchOwnershipManager?) {
         resetAll()
         self.ownershipManager = ownershipManager
         stateMachine.config = GestureMappingConfiguration.from(profile: profile)
@@ -654,25 +659,25 @@ public final class GestureMappingController: NSObject {
     }
 
     @objc(updateCanvasBounds:)
-    public func updateCanvasBounds(_ bounds: CGRect) {
+    func updateCanvasBounds(_ bounds: CGRect) {
         stateMachine.canvasBounds = bounds
     }
 
     @objc(handlePendingTouchBegan:location:timestamp:)
-    public func handlePendingTouchBegan(touchId: UInt, location: CGPoint, timestamp: TimeInterval) {
+    func handlePendingTouchBegan(touchId: UInt, location: CGPoint, timestamp: TimeInterval) {
         let events = stateMachine.handleTouchBegan(touchId: touchId, location: location, timestamp: timestamp)
         processEvents(events)
         ensureTimeoutPollingIfCollecting()
     }
 
     @objc(handlePendingTouchMoved:location:timestamp:)
-    public func handlePendingTouchMoved(touchId: UInt, location: CGPoint, timestamp: TimeInterval) {
+    func handlePendingTouchMoved(touchId: UInt, location: CGPoint, timestamp: TimeInterval) {
         let events = stateMachine.handleTouchMoved(touchId: touchId, location: location, timestamp: timestamp)
         processEvents(events)
     }
 
     @objc(handleTouchEnded:timestamp:)
-    public func handleTouchEnded(touchId: UInt, timestamp: TimeInterval) {
+    func handleTouchEnded(touchId: UInt, timestamp: TimeInterval) {
         let events = stateMachine.handleTouchEnded(touchId: touchId, timestamp: timestamp)
         processEvents(events)
         if stateMachine.phase == .idle {
@@ -681,7 +686,7 @@ public final class GestureMappingController: NSObject {
     }
 
     @objc(handleTouchCancelled:)
-    public func handleTouchCancelled(touchId: UInt) {
+    func handleTouchCancelled(touchId: UInt) {
         let events = stateMachine.handleTouchCancelled(touchId: touchId)
         processEvents(events)
         if stateMachine.phase == .idle {
@@ -690,7 +695,7 @@ public final class GestureMappingController: NSObject {
     }
 
     @objc(resetAll)
-    public func resetAll() {
+    func resetAll() {
         stopTimeoutPolling()
         for item in pendingPulseWorkItems {
             item.cancel()
@@ -802,7 +807,7 @@ public final class GestureMappingController: NSObject {
 // MARK: - Gesture Mapping Configuration Panel UI (iOS/iPadOS)
 
 #if !os(tvOS)
-public final class GestureMappingSettingsViewController: UIViewController {
+final class GestureMappingSettingsViewController: UIViewController {
     private var config: GestureMappingConfiguration
     private let keyboardToggleFingers: Int
     private let onChanged: (GestureMappingConfiguration) -> Void
@@ -833,7 +838,7 @@ public final class GestureMappingSettingsViewController: UIViewController {
     private let pulseSlider = UISlider()
     private let pulseLabel = UILabel()
 
-    public init(
+    init(
         config: GestureMappingConfiguration,
         keyboardToggleFingers: Int = 3,
         onChanged: @escaping (GestureMappingConfiguration) -> Void
@@ -850,7 +855,7 @@ public final class GestureMappingSettingsViewController: UIViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
-    public override func viewDidLoad() {
+    override func viewDidLoad() {
         super.viewDidLoad()
         if #available(iOS 13.0, *) {
             view.backgroundColor = .systemBackground

@@ -10,24 +10,24 @@ import UIKit
 
 // MARK: - Configuration & Persistence
 
-public struct GridSnapConfiguration: Codable, Equatable {
-    public static let spacingPresets: [CGFloat] = [4, 8, 16, 24, 32, 48, 64]
-    public static let minSpacing: CGFloat = 2
-    public static let maxSpacing: CGFloat = 256
-    public static let minThreshold: CGFloat = 1
-    public static let maxThreshold: CGFloat = 32
+struct GridSnapConfiguration: Codable, Equatable {
+    static let spacingPresets: [CGFloat] = [4, 8, 16, 24, 32, 48, 64]
+    static let minSpacing: CGFloat = 2
+    static let maxSpacing: CGFloat = 256
+    static let minThreshold: CGFloat = 1
+    static let maxThreshold: CGFloat = 32
 
-    public var showGrid: Bool
-    public var snapToGridEnabled: Bool
-    public var gridSpacing: CGFloat
-    public var smartGuidelinesEnabled: Bool
-    public var snapCenterEnabled: Bool
-    public var snapEdgesEnabled: Bool
-    public var snapSizeEnabled: Bool
-    public var snapThreshold: CGFloat
-    public var hapticFeedbackEnabled: Bool
+    var showGrid: Bool
+    var snapToGridEnabled: Bool
+    var gridSpacing: CGFloat
+    var smartGuidelinesEnabled: Bool
+    var snapCenterEnabled: Bool
+    var snapEdgesEnabled: Bool
+    var snapSizeEnabled: Bool
+    var snapThreshold: CGFloat
+    var hapticFeedbackEnabled: Bool
 
-    public init(
+    init(
         showGrid: Bool = false,
         snapToGridEnabled: Bool = false,
         gridSpacing: CGFloat = 16,
@@ -49,26 +49,26 @@ public struct GridSnapConfiguration: Codable, Equatable {
         self.hapticFeedbackEnabled = hapticFeedbackEnabled
     }
 
-    public static func clampedSpacing(_ value: CGFloat) -> CGFloat {
+    static func clampedSpacing(_ value: CGFloat) -> CGFloat {
         guard value.isFinite else { return 16 }
         return min(max(value, minSpacing), maxSpacing)
     }
 
-    public static func clampedThreshold(_ value: CGFloat) -> CGFloat {
+    static func clampedThreshold(_ value: CGFloat) -> CGFloat {
         guard value.isFinite else { return 6 }
         return min(max(value, minThreshold), maxThreshold)
     }
 }
 
 @objcMembers
-public final class GridSnapPreferences: NSObject {
-    public static let shared = GridSnapPreferences()
-    public static let didChangeNotification = Notification.Name("LayoutEditorGridSettingsChanged")
+final class GridSnapPreferences: NSObject {
+    static let shared = GridSnapPreferences()
+    static let didChangeNotification = Notification.Name("LayoutEditorGridSettingsChanged")
 
     private static let defaultsKey = "VoidLink.LayoutEditor.GridSnapConfiguration"
     private let defaults: UserDefaults
 
-    public var configuration: GridSnapConfiguration {
+    var configuration: GridSnapConfiguration {
         didSet {
             var sanitized = configuration
             sanitized.gridSpacing = GridSnapConfiguration.clampedSpacing(sanitized.gridSpacing)
@@ -84,7 +84,7 @@ public final class GridSnapPreferences: NSObject {
         }
     }
 
-    public init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         if let data = defaults.data(forKey: Self.defaultsKey),
            let decoded = try? JSONDecoder().decode(GridSnapConfiguration.self, from: data) {
@@ -105,47 +105,47 @@ public final class GridSnapPreferences: NSObject {
         super.init()
     }
 
-    public var showGrid: Bool {
+    var showGrid: Bool {
         get { configuration.showGrid }
         set { configuration.showGrid = newValue }
     }
 
-    public var snapToGridEnabled: Bool {
+    var snapToGridEnabled: Bool {
         get { configuration.snapToGridEnabled }
         set { configuration.snapToGridEnabled = newValue }
     }
 
-    public var gridSpacing: CGFloat {
+    var gridSpacing: CGFloat {
         get { configuration.gridSpacing }
         set { configuration.gridSpacing = GridSnapConfiguration.clampedSpacing(newValue) }
     }
 
-    public var smartGuidelinesEnabled: Bool {
+    var smartGuidelinesEnabled: Bool {
         get { configuration.smartGuidelinesEnabled }
         set { configuration.smartGuidelinesEnabled = newValue }
     }
 
-    public var snapCenterEnabled: Bool {
+    var snapCenterEnabled: Bool {
         get { configuration.snapCenterEnabled }
         set { configuration.snapCenterEnabled = newValue }
     }
 
-    public var snapEdgesEnabled: Bool {
+    var snapEdgesEnabled: Bool {
         get { configuration.snapEdgesEnabled }
         set { configuration.snapEdgesEnabled = newValue }
     }
 
-    public var snapSizeEnabled: Bool {
+    var snapSizeEnabled: Bool {
         get { configuration.snapSizeEnabled }
         set { configuration.snapSizeEnabled = newValue }
     }
 
-    public var snapThreshold: CGFloat {
+    var snapThreshold: CGFloat {
         get { configuration.snapThreshold }
         set { configuration.snapThreshold = GridSnapConfiguration.clampedThreshold(newValue) }
     }
 
-    public func resetToDefaults() {
+    func resetToDefaults() {
         configuration = GridSnapConfiguration()
     }
 
@@ -158,18 +158,18 @@ public final class GridSnapPreferences: NSObject {
 
 // MARK: - Core Pure Snap Calculation & Hysteresis
 
-public enum SnapSource: Int, Equatable {
+enum SnapSource: Int, Equatable {
     case none = 0
     case smartCenter = 1
     case smartEdge = 2
     case gridCenter = 3
     case gridEdge = 4
 
-    public var isSmartGuideline: Bool {
+    var isSmartGuideline: Bool {
         self == .smartCenter || self == .smartEdge
     }
 
-    public var isGrid: Bool {
+    var isGrid: Bool {
         self == .gridCenter || self == .gridEdge
     }
 
@@ -185,36 +185,36 @@ public enum SnapSource: Int, Equatable {
     }
 }
 
-public struct SnapTargetRect: Equatable {
-    public let rect: CGRect
-    public let identifier: String
+struct SnapTargetRect: Equatable {
+    let rect: CGRect
+    let identifier: String
 
-    public init(rect: CGRect, identifier: String = "") {
+    init(rect: CGRect, identifier: String = "") {
         self.rect = rect
         self.identifier = identifier
     }
 }
 
-public struct SnapAxisLock: Equatable {
-    public let snappedCenterCoord: CGFloat
-    public let guideLineCoord: CGFloat
-    public let source: SnapSource
+struct SnapAxisLock: Equatable {
+    let snappedCenterCoord: CGFloat
+    let guideLineCoord: CGFloat
+    let source: SnapSource
 
-    public init(snappedCenterCoord: CGFloat, guideLineCoord: CGFloat, source: SnapSource) {
+    init(snappedCenterCoord: CGFloat, guideLineCoord: CGFloat, source: SnapSource) {
         self.snappedCenterCoord = snappedCenterCoord
         self.guideLineCoord = guideLineCoord
         self.source = source
     }
 }
 
-public struct SnapHysteresisState: Equatable {
-    public var lockX: SnapAxisLock?
-    public var lockY: SnapAxisLock?
-    public var lockedWidth: CGFloat?
-    public var lockedHeight: CGFloat?
-    public var lockedUniformScale: CGFloat?
+struct SnapHysteresisState: Equatable {
+    var lockX: SnapAxisLock?
+    var lockY: SnapAxisLock?
+    var lockedWidth: CGFloat?
+    var lockedHeight: CGFloat?
+    var lockedUniformScale: CGFloat?
 
-    public init(
+    init(
         lockX: SnapAxisLock? = nil,
         lockY: SnapAxisLock? = nil,
         lockedWidth: CGFloat? = nil,
@@ -228,7 +228,7 @@ public struct SnapHysteresisState: Equatable {
         self.lockedUniformScale = lockedUniformScale
     }
 
-    public mutating func reset() {
+    mutating func reset() {
         lockX = nil
         lockY = nil
         lockedWidth = nil
@@ -237,28 +237,28 @@ public struct SnapHysteresisState: Equatable {
     }
 }
 
-public struct PositionSnapResult: Equatable {
-    public let snappedCenter: CGPoint
-    public let xSource: SnapSource
-    public let ySource: SnapSource
-    public let verticalGuideX: CGFloat?
-    public let horizontalGuideY: CGFloat?
-    public let didEnterNewSnapX: Bool
-    public let didEnterNewSnapY: Bool
+struct PositionSnapResult: Equatable {
+    let snappedCenter: CGPoint
+    let xSource: SnapSource
+    let ySource: SnapSource
+    let verticalGuideX: CGFloat?
+    let horizontalGuideY: CGFloat?
+    let didEnterNewSnapX: Bool
+    let didEnterNewSnapY: Bool
 
-    public var didSnapX: Bool { xSource != .none }
-    public var didSnapY: Bool { ySource != .none }
-    public var didEnterAnyNewSnap: Bool { didEnterNewSnapX || didEnterNewSnapY }
+    var didSnapX: Bool { xSource != .none }
+    var didSnapY: Bool { ySource != .none }
+    var didEnterAnyNewSnap: Bool { didEnterNewSnapX || didEnterNewSnapY }
 }
 
-public struct SizeSnapResult: Equatable {
-    public let snappedSize: CGSize
-    public let didSnapWidth: Bool
-    public let didSnapHeight: Bool
-    public let didEnterNewSnap: Bool
+struct SizeSnapResult: Equatable {
+    let snappedSize: CGSize
+    let didSnapWidth: Bool
+    let didSnapHeight: Bool
+    let didEnterNewSnap: Bool
 }
 
-public enum GridSnapCalculator {
+enum GridSnapCalculator {
     private struct AxisCandidate {
         let snappedCenter: CGFloat
         let guideCoord: CGFloat
@@ -276,13 +276,13 @@ public enum GridSnapCalculator {
 
     /// Release distance multiplier for hysteresis so minor finger jitter near a snap boundary
     /// does not rapidly toggle between snapped and unsnapped states.
-    public static func releaseThreshold(for snapThreshold: CGFloat) -> CGFloat {
+    static func releaseThreshold(for snapThreshold: CGFloat) -> CGFloat {
         let clamped = GridSnapConfiguration.clampedThreshold(snapThreshold)
         return clamped + max(2.0, clamped * 0.45)
     }
 
     /// Computes a snapped center coordinate for a dragged component inside `canvasBounds`.
-    public static func snapPosition(
+    static func snapPosition(
         proposedCenter: CGPoint,
         size: CGSize,
         canvasBounds: CGRect,
@@ -357,7 +357,7 @@ public enum GridSnapCalculator {
     /// Computes a snapped size during resizing.
     /// When `preserveAspectRatio` is true, width and height are NEVER snapped independently
     /// so the original `aspectRatio` (`width / height`) is strictly preserved.
-    public static func snapSize(
+    static func snapSize(
         proposedSize: CGSize,
         aspectRatio: CGFloat?,
         minSize: CGSize,
@@ -679,7 +679,7 @@ public enum GridSnapCalculator {
         return (clampedProposed, nil)
     }
 
-    public static func nearestGridCoord(for value: CGFloat, origin: CGFloat, spacing: CGFloat) -> CGFloat {
+    static func nearestGridCoord(for value: CGFloat, origin: CGFloat, spacing: CGFloat) -> CGFloat {
         let index = ((value - origin) / spacing).rounded()
         return origin + index * spacing
     }
@@ -687,8 +687,8 @@ public enum GridSnapCalculator {
 
 // MARK: - Debounced Haptic Feedback
 
-public final class GridSnapHapticFeedback {
-    public static let shared = GridSnapHapticFeedback()
+final class GridSnapHapticFeedback {
+    static let shared = GridSnapHapticFeedback()
     private let cooldown: TimeInterval = 0.08
     private var lastTriggerTime: TimeInterval = 0
 #if !os(tvOS)
@@ -697,13 +697,13 @@ public final class GridSnapHapticFeedback {
 
     private init() {}
 
-    public func prepare() {
+    func prepare() {
 #if !os(tvOS)
         generator.prepare()
 #endif
     }
 
-    public func triggerIfNeeded(didEnterNewSnap: Bool, enabled: Bool) {
+    func triggerIfNeeded(didEnterNewSnap: Bool, enabled: Bool) {
         guard didEnterNewSnap, enabled else { return }
         let now = CACurrentMediaTime()
         guard now - lastTriggerTime >= cooldown else { return }
@@ -718,42 +718,42 @@ public final class GridSnapHapticFeedback {
 // MARK: - ObjC / Shared Runtime Coordinator Bridge
 
 @objcMembers
-public final class GridSnapRuntimeCoordinator: NSObject {
-    public static let shared = GridSnapRuntimeCoordinator()
+final class GridSnapRuntimeCoordinator: NSObject {
+    static let shared = GridSnapRuntimeCoordinator()
 
     private var dragState = SnapHysteresisState()
     private var resizeState = SnapHysteresisState()
 
-    public private(set) var lastVerticalGuideX: CGFloat = .nan
-    public private(set) var lastHorizontalGuideY: CGFloat = .nan
-    public private(set) var lastVerticalIsSmart: Bool = false
-    public private(set) var lastHorizontalIsSmart: Bool = false
+    private(set) var lastVerticalGuideX: CGFloat = .nan
+    private(set) var lastHorizontalGuideY: CGFloat = .nan
+    private(set) var lastVerticalIsSmart: Bool = false
+    private(set) var lastHorizontalIsSmart: Bool = false
 
     private override init() {
         super.init()
     }
 
-    public func beginDragSession() {
+    func beginDragSession() {
         dragState.reset()
         clearGuides()
         GridSnapHapticFeedback.shared.prepare()
     }
 
-    public func endDragSession() {
+    func endDragSession() {
         dragState.reset()
         clearGuides()
     }
 
-    public func beginResizeSession() {
+    func beginResizeSession() {
         resizeState.reset()
         GridSnapHapticFeedback.shared.prepare()
     }
 
-    public func endResizeSession() {
+    func endResizeSession() {
         resizeState.reset()
     }
 
-    public func clearGuides() {
+    func clearGuides() {
         lastVerticalGuideX = .nan
         lastHorizontalGuideY = .nan
         lastVerticalIsSmart = false
@@ -761,7 +761,7 @@ public final class GridSnapRuntimeCoordinator: NSObject {
     }
 
     @objc(snapDraggedWidgetWithProposedCenter:widgetSize:canvasBounds:peerRects:)
-    public func snapDraggedWidget(
+    func snapDraggedWidget(
         proposedCenter: CGPoint,
         widgetSize: CGSize,
         canvasBounds: CGRect,
@@ -793,7 +793,7 @@ public final class GridSnapRuntimeCoordinator: NSObject {
         return result.snappedCenter
     }
 
-    public func snapResizedSize(
+    func snapResizedSize(
         proposedSize: CGSize,
         aspectRatio: CGFloat,
         minSize: CGSize,
@@ -820,12 +820,12 @@ public final class GridSnapRuntimeCoordinator: NSObject {
 
 // MARK: - Grid Overlay View (Edit Mode Only, Non-Interactive)
 
-public final class GridOverlayView: UIView {
+final class GridOverlayView: UIView {
     private let minorGridLayer = CAShapeLayer()
     private let majorGridLayer = CAShapeLayer()
     private let borderLayer = CAShapeLayer()
 
-    public var gridSpacing: CGFloat = 16 {
+    var gridSpacing: CGFloat = 16 {
         didSet {
             if abs(oldValue - gridSpacing) > 0.01 {
                 rebuildGridPaths()
@@ -833,7 +833,7 @@ public final class GridOverlayView: UIView {
         }
     }
 
-    public var canvasRect: CGRect = .zero {
+    var canvasRect: CGRect = .zero {
         didSet {
             if oldValue != canvasRect {
                 rebuildGridPaths()
@@ -841,7 +841,7 @@ public final class GridOverlayView: UIView {
         }
     }
 
-    public override init(frame: CGRect) {
+    override init(frame: CGRect) {
         super.init(frame: frame)
         commonInit()
     }
@@ -873,7 +873,7 @@ public final class GridOverlayView: UIView {
         updateStrokeColors()
     }
 
-    public override func layoutSubviews() {
+    override func layoutSubviews() {
         super.layoutSubviews()
         minorGridLayer.frame = bounds
         majorGridLayer.frame = bounds
@@ -881,12 +881,12 @@ public final class GridOverlayView: UIView {
         rebuildGridPaths()
     }
 
-    public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         updateStrokeColors()
     }
 
-    public func applyPreferences(_ config: GridSnapConfiguration, canvasRect: CGRect) {
+    func applyPreferences(_ config: GridSnapConfiguration, canvasRect: CGRect) {
         isHidden = !config.showGrid
         self.gridSpacing = GridSnapConfiguration.clampedSpacing(config.gridSpacing)
         self.canvasRect = canvasRect
@@ -946,7 +946,7 @@ public final class GridOverlayView: UIView {
 // MARK: - Grid Settings Panel UI (iOS/iPadOS Layout Editor)
 
 #if !os(tvOS)
-public final class GridSettingsViewController: UIViewController {
+final class GridSettingsViewController: UIViewController {
     private let preferences: GridSnapPreferences
     private let onChanged: (() -> Void)?
 
@@ -966,7 +966,7 @@ public final class GridSettingsViewController: UIViewController {
     private let thresholdSlider = UISlider()
     private let thresholdValueLabel = UILabel()
 
-    public init(preferences: GridSnapPreferences = .shared, onChanged: (() -> Void)? = nil) {
+    init(preferences: GridSnapPreferences = .shared, onChanged: (() -> Void)? = nil) {
         self.preferences = preferences
         self.onChanged = onChanged
         super.init(nibName: nil, bundle: nil)
@@ -978,7 +978,7 @@ public final class GridSettingsViewController: UIViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
-    public override func viewDidLoad() {
+    override func viewDidLoad() {
         super.viewDidLoad()
         if #available(iOS 13.0, *) {
             view.backgroundColor = .systemBackground

@@ -11,14 +11,14 @@ import CoreGraphics
 
 // MARK: - Unified Layout Snapshot Undo Records
 
-public struct LayoutWidgetUndoRecord: Equatable {
-    public let sequence: Int16
-    public let zIndex: Int
-    public let isHidden: Bool
-    public let storedCenter: CGPoint
-    public let encodedButtonState: Data
+struct LayoutWidgetUndoRecord: Equatable {
+    let sequence: Int16
+    let zIndex: Int
+    let isHidden: Bool
+    let storedCenter: CGPoint
+    let encodedButtonState: Data
 
-    public init(
+    init(
         sequence: Int16,
         zIndex: Int,
         isHidden: Bool,
@@ -33,15 +33,15 @@ public struct LayoutWidgetUndoRecord: Equatable {
     }
 }
 
-public struct LayoutLegacyLayerUndoRecord: Equatable {
-    public let name: String
-    public let position: CGPoint
-    public let isHidden: Bool
-    public let sizeFactor: CGFloat
-    public let opacity: Float
-    public let vibrationStyle: UInt8
+struct LayoutLegacyLayerUndoRecord: Equatable {
+    let name: String
+    let position: CGPoint
+    let isHidden: Bool
+    let sizeFactor: CGFloat
+    let opacity: Float
+    let vibrationStyle: UInt8
 
-    public init(
+    init(
         name: String,
         position: CGPoint,
         isHidden: Bool,
@@ -58,16 +58,16 @@ public struct LayoutLegacyLayerUndoRecord: Equatable {
     }
 }
 
-public struct LayoutEditorSnapshot: Equatable {
-    public let actionName: String
-    public let widgets: [LayoutWidgetUndoRecord]
-    public let legacyLayers: [LayoutLegacyLayerUndoRecord]
-    public let unfoldedExclusiveFolderSequence: Int16
-    public let postExclusiveUnfoldedSequences: Set<Int16>
-    public let selectedWidgetSequence: Int16?
-    public let selectedLegacyLayerName: String?
+struct LayoutEditorSnapshot: Equatable {
+    let actionName: String
+    let widgets: [LayoutWidgetUndoRecord]
+    let legacyLayers: [LayoutLegacyLayerUndoRecord]
+    let unfoldedExclusiveFolderSequence: Int16
+    let postExclusiveUnfoldedSequences: Set<Int16>
+    let selectedWidgetSequence: Int16?
+    let selectedLegacyLayerName: String?
 
-    public init(
+    init(
         actionName: String,
         widgets: [LayoutWidgetUndoRecord],
         legacyLayers: [LayoutLegacyLayerUndoRecord],
@@ -87,7 +87,7 @@ public struct LayoutEditorSnapshot: Equatable {
 
     /// Compares layout state ignoring `actionName` and selection metadata so no-op drags/sliders
     /// never pollute the undo history.
-    public func hasSameLayoutContent(as other: LayoutEditorSnapshot) -> Bool {
+    func hasSameLayoutContent(as other: LayoutEditorSnapshot) -> Bool {
         widgets == other.widgets
             && legacyLayers == other.legacyLayers
             && unfoldedExclusiveFolderSequence == other.unfoldedExclusiveFolderSequence
@@ -98,26 +98,26 @@ public struct LayoutEditorSnapshot: Equatable {
 /// Lightweight snapshot-based unified undo manager for the layout editor.
 /// Supports discrete edits (add, delete, config, Z-order, folder actions) and coalesced continuous
 /// edits (drag, two-finger pinch resize, slider adjustment) with bounded capacity and re-entrancy protection.
-public final class LayoutUndoManager {
-    public let maxHistoryCount: Int
+final class LayoutUndoManager {
+    let maxHistoryCount: Int
     private var undoStack: [LayoutEditorSnapshot] = []
     private var pendingContinuousBeforeSnapshot: LayoutEditorSnapshot?
-    public private(set) var isRestoring: Bool = false
+    private(set) var isRestoring: Bool = false
 
-    public var canUndo: Bool {
+    var canUndo: Bool {
         !undoStack.isEmpty
     }
 
-    public var historyCount: Int {
+    var historyCount: Int {
         undoStack.count
     }
 
-    public init(maxHistoryCount: Int = 50) {
+    init(maxHistoryCount: Int = 50) {
         self.maxHistoryCount = max(1, maxHistoryCount)
     }
 
     /// Records a discrete snapshot taken immediately BEFORE mutating the layout.
-    public func recordBeforeChange(_ snapshot: LayoutEditorSnapshot) {
+    func recordBeforeChange(_ snapshot: LayoutEditorSnapshot) {
         guard !isRestoring else { return }
         if let top = undoStack.last, top.hasSameLayoutContent(as: snapshot) {
             return
@@ -128,7 +128,7 @@ public final class LayoutUndoManager {
 
     /// Starts a continuous operation (drag, pinch resize, or slider adjustment).
     /// Only one undo entry will be recorded when `commitContinuousEdit(afterSnapshot:)` detects a real change.
-    public func beginContinuousEdit(beforeSnapshot: LayoutEditorSnapshot) {
+    func beginContinuousEdit(beforeSnapshot: LayoutEditorSnapshot) {
         guard !isRestoring else { return }
         if pendingContinuousBeforeSnapshot == nil {
             pendingContinuousBeforeSnapshot = beforeSnapshot
@@ -137,7 +137,7 @@ public final class LayoutUndoManager {
 
     /// Commits a continuous operation if `afterSnapshot` differs from the captured pre-edit state.
     @discardableResult
-    public func commitContinuousEdit(afterSnapshot: LayoutEditorSnapshot) -> Bool {
+    func commitContinuousEdit(afterSnapshot: LayoutEditorSnapshot) -> Bool {
         guard !isRestoring, let before = pendingContinuousBeforeSnapshot else {
             pendingContinuousBeforeSnapshot = nil
             return false
@@ -151,14 +151,14 @@ public final class LayoutUndoManager {
         return true
     }
 
-    public func cancelContinuousEdit() {
+    func cancelContinuousEdit() {
         pendingContinuousBeforeSnapshot = nil
     }
 
     /// Pops the latest snapshot and runs `restore` while `isRestoring == true` so restoration never
     /// creates a new undo record.
     @discardableResult
-    public func performUndo(_ restore: (LayoutEditorSnapshot) -> Void) -> LayoutEditorSnapshot? {
+    func performUndo(_ restore: (LayoutEditorSnapshot) -> Void) -> LayoutEditorSnapshot? {
         guard !isRestoring, let snapshot = undoStack.popLast() else {
             return nil
         }
@@ -169,7 +169,7 @@ public final class LayoutUndoManager {
         return snapshot
     }
 
-    public func clear() {
+    func clear() {
         undoStack.removeAll()
         pendingContinuousBeforeSnapshot = nil
         isRestoring = false

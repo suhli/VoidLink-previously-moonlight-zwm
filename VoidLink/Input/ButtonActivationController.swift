@@ -10,7 +10,7 @@ import UIKit
 
 // MARK: - Multi-Source Logical Input Ownership Registry (Pure Logic + Dispatch)
 
-public enum LogicalInputKey: Hashable {
+enum LogicalInputKey: Hashable {
     case gamepadButton(Int32)
     case leftTrigger
     case rightTrigger
@@ -18,7 +18,7 @@ public enum LogicalInputKey: Hashable {
     case mouseButton(Int32)
 }
 
-public enum InputSourceKind: String, Hashable {
+enum InputSourceKind: String, Hashable {
     case normalTouch
     case longPressLock
     case continuousAutoTap
@@ -27,17 +27,17 @@ public enum InputSourceKind: String, Hashable {
     case otherVirtual
 }
 
-public struct InputSourceToken: Hashable {
-    public let kind: InputSourceKind
-    public let ownerId: String
+struct InputSourceToken: Hashable {
+    let kind: InputSourceKind
+    let ownerId: String
 
-    public init(kind: InputSourceKind, ownerId: String) {
+    init(kind: InputSourceKind, ownerId: String) {
         self.kind = kind
         self.ownerId = ownerId
     }
 }
 
-public protocol LogicalInputSink: AnyObject {
+protocol LogicalInputSink: AnyObject {
     func setGamepadButton(_ flag: Int32, pressed: Bool)
     func setLeftTrigger(_ value: UInt8)
     func setRightTrigger(_ value: UInt8)
@@ -50,8 +50,8 @@ public protocol LogicalInputSink: AnyObject {
 /// Physical controller inputs live on separate `VoidController` instances and are OR-merged
 /// inside `ControllerSupport.updateFinished:`, so releasing virtual sources never disturbs
 /// physical controllers.
-public final class VirtualInputStateManager {
-    public static let shared = VirtualInputStateManager()
+final class VirtualInputStateManager {
+    static let shared = VirtualInputStateManager()
 
     private let lock = NSRecursiveLock()
     private var buttonOwners: [LogicalInputKey: Set<InputSourceToken>] = [:]
@@ -61,9 +61,9 @@ public final class VirtualInputStateManager {
     private var currentRightTrigger: UInt8 = 0
 
     /// Injectable sink for unit testing; defaults to live VoidLink `OnScreenControls` / `Limelight` sink.
-    public var sink: LogicalInputSink?
+    var sink: LogicalInputSink?
 
-    public init(sink: LogicalInputSink? = nil) {
+    init(sink: LogicalInputSink? = nil) {
         self.sink = sink
     }
 
@@ -71,7 +71,7 @@ public final class VirtualInputStateManager {
         sink ?? DefaultVoidLinkInputSink.shared
     }
 
-    public func isPressed(_ key: LogicalInputKey) -> Bool {
+    func isPressed(_ key: LogicalInputKey) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         switch key {
@@ -84,7 +84,7 @@ public final class VirtualInputStateManager {
         }
     }
 
-    public func ownerCount(for key: LogicalInputKey) -> Int {
+    func ownerCount(for key: LogicalInputKey) -> Int {
         lock.lock()
         defer { lock.unlock() }
         switch key {
@@ -97,7 +97,7 @@ public final class VirtualInputStateManager {
         }
     }
 
-    public func press(_ key: LogicalInputKey, source: InputSourceToken) {
+    func press(_ key: LogicalInputKey, source: InputSourceToken) {
         lock.lock()
         defer { lock.unlock() }
         switch key {
@@ -132,7 +132,7 @@ public final class VirtualInputStateManager {
         }
     }
 
-    public func release(_ key: LogicalInputKey, source: InputSourceToken) {
+    func release(_ key: LogicalInputKey, source: InputSourceToken) {
         lock.lock()
         defer { lock.unlock() }
         switch key {
@@ -169,7 +169,7 @@ public final class VirtualInputStateManager {
 
     /// Transfers ownership of `key` from `fromSource` to `toSource` atomically without emitting
     /// a brief release-then-repress gap (critical for entering long-press lock seamlessly).
-    public func transferOwnership(of key: LogicalInputKey, from fromSource: InputSourceToken, to toSource: InputSourceToken) {
+    func transferOwnership(of key: LogicalInputKey, from fromSource: InputSourceToken, to toSource: InputSourceToken) {
         guard fromSource != toSource else { return }
         lock.lock()
         defer { lock.unlock() }
@@ -199,7 +199,7 @@ public final class VirtualInputStateManager {
         }
     }
 
-    public func setAnalogTrigger(_ value: UInt8, isLeft: Bool, source: InputSourceToken) {
+    func setAnalogTrigger(_ value: UInt8, isLeft: Bool, source: InputSourceToken) {
         lock.lock()
         defer { lock.unlock() }
         setTriggerValue(value, isLeft: isLeft, source: source)
@@ -239,7 +239,7 @@ public final class VirtualInputStateManager {
         }
     }
 
-    public func releaseAll(forSource source: InputSourceToken) {
+    func releaseAll(forSource source: InputSourceToken) {
         lock.lock()
         defer { lock.unlock() }
         let keysToRelease = buttonOwners.compactMap { (key, owners) in
@@ -256,7 +256,7 @@ public final class VirtualInputStateManager {
         }
     }
 
-    public func releaseAll(forOwnerId ownerId: String) {
+    func releaseAll(forOwnerId ownerId: String) {
         lock.lock()
         defer { lock.unlock() }
         var matchedSources = Set<InputSourceToken>()
@@ -276,7 +276,7 @@ public final class VirtualInputStateManager {
         }
     }
 
-    public func releaseAll(ofKind kind: InputSourceKind) {
+    func releaseAll(ofKind kind: InputSourceKind) {
         lock.lock()
         defer { lock.unlock() }
         var matchedSources = Set<InputSourceToken>()
@@ -296,7 +296,7 @@ public final class VirtualInputStateManager {
         }
     }
 
-    public func releaseAllVirtualInputs() {
+    func releaseAllVirtualInputs() {
         lock.lock()
         defer { lock.unlock() }
         let allKeys = Array(buttonOwners.keys)
@@ -322,7 +322,7 @@ public final class VirtualInputStateManager {
     }
 
     /// Resolves a VoidLink command token (e.g. `"OSCA"`, `"LT"`, `"W"`, `"M_LEFT"`) into a `LogicalInputKey`.
-    public static func logicalKey(forCommandToken rawToken: String) -> LogicalInputKey? {
+    static func logicalKey(forCommandToken rawToken: String) -> LogicalInputKey? {
         let token = rawToken.split(separator: ".").first.map(String.init)?.uppercased() ?? rawToken.uppercased()
         if token.isEmpty || token == "NULL" { return nil }
         if token == "OSCL2" || token == "L2" || token == "LT" {
@@ -371,15 +371,15 @@ private final class DefaultVoidLinkInputSink: LogicalInputSink {
     }
 
     func setMouseButton(_ button: Int32, pressed: Bool) {
-        LiSendMouseButtonEvent(pressed ? Int8(BUTTON_ACTION_PRESS) : Int8(BUTTON_ACTION_RELEASE), button)
+        LiSendMouseButtonEvent(pressed ? CChar(BUTTON_ACTION_PRESS) : CChar(BUTTON_ACTION_RELEASE), button)
     }
 }
 
 // MARK: - ObjC Bridge for Cleanup
 
 @objcMembers
-public final class VirtualInputCleanupBridge: NSObject {
-    public static func releaseAllVirtualInputs() {
+final class VirtualInputCleanupBridge: NSObject {
+    static func releaseAllVirtualInputs() {
         ButtonActivationRegistry.shared.stopAllActiveWidgets()
         VirtualInputStateManager.shared.releaseAllVirtualInputs()
     }
@@ -387,15 +387,15 @@ public final class VirtualInputCleanupBridge: NSObject {
 
 // MARK: - Long-Press Lock & Continuous Auto-Tap Configuration & State Machine
 
-public struct ButtonActivationConfig: Equatable {
-    public var longPressLockEnabled: Bool
-    public var continuousAutoTapEnabled: Bool
-    public var longPressTriggerDurationMs: UInt16
-    public var continuousAutoTapIntervalMs: UInt16
-    public var continuousAutoTapHoldDurationMs: UInt16
-    public var continuousAutoTapRepeatCount: UInt32 // 0 = infinite
+struct ButtonActivationConfig: Equatable {
+    var longPressLockEnabled: Bool
+    var continuousAutoTapEnabled: Bool
+    var longPressTriggerDurationMs: UInt16
+    var continuousAutoTapIntervalMs: UInt16
+    var continuousAutoTapHoldDurationMs: UInt16
+    var continuousAutoTapRepeatCount: UInt32 // 0 = infinite
 
-    public init(
+    init(
         longPressLockEnabled: Bool = false,
         continuousAutoTapEnabled: Bool = false,
         longPressTriggerDurationMs: UInt16 = 450,
@@ -412,60 +412,60 @@ public struct ButtonActivationConfig: Equatable {
         self.continuousAutoTapRepeatCount = continuousAutoTapRepeatCount
     }
 
-    public var isAnyFeatureEnabled: Bool {
+    var isAnyFeatureEnabled: Bool {
         longPressLockEnabled || continuousAutoTapEnabled
     }
 
-    public var triggerDurationSeconds: TimeInterval {
+    var triggerDurationSeconds: TimeInterval {
         TimeInterval(longPressTriggerDurationMs) / 1000.0
     }
 
-    public var intervalSeconds: TimeInterval {
+    var intervalSeconds: TimeInterval {
         TimeInterval(max(50, continuousAutoTapIntervalMs)) / 1000.0
     }
 
-    public var holdDurationSeconds: TimeInterval {
+    var holdDurationSeconds: TimeInterval {
         let maxHold = max(10, Int(continuousAutoTapIntervalMs) - 10)
         return TimeInterval(min(Int(continuousAutoTapHoldDurationMs), maxHold)) / 1000.0
     }
 }
 
-public enum ButtonActivationMode: Int, Equatable {
+enum ButtonActivationMode: Int, Equatable {
     case idle = 0
     case locked = 1
     case continuousAutoTap = 2
 }
 
-public enum ButtonActivationTargetKind: Equatable {
+enum ButtonActivationTargetKind: Equatable {
     case lock
     case continuousAutoTap
 }
 
-public struct ButtonActivationTargetPlacement: Equatable {
-    public let kind: ButtonActivationTargetKind
-    public let center: CGPoint
-    public let hitRadius: CGFloat
+struct ButtonActivationTargetPlacement: Equatable {
+    let kind: ButtonActivationTargetKind
+    let center: CGPoint
+    let hitRadius: CGFloat
 
-    public init(kind: ButtonActivationTargetKind, center: CGPoint, hitRadius: CGFloat) {
+    init(kind: ButtonActivationTargetKind, center: CGPoint, hitRadius: CGFloat) {
         self.kind = kind
         self.center = center
         self.hitRadius = hitRadius
     }
 
-    public func contains(_ point: CGPoint) -> Bool {
+    func contains(_ point: CGPoint) -> Bool {
         hypot(point.x - center.x, point.y - center.y) <= hitRadius
     }
 }
 
 /// Pure placement & state-transition engine for long-press Lock / Continuous Auto-Tap targets.
-public enum ButtonActivationTargetLayout {
-    public static let iconDiameter: CGFloat = 46
-    public static let hitRadius: CGFloat = 34
-    public static let radialDistance: CGFloat = 72
-    public static let edgePadding: CGFloat = 28
+enum ButtonActivationTargetLayout {
+    static let iconDiameter: CGFloat = 46
+    static let hitRadius: CGFloat = 34
+    static let radialDistance: CGFloat = 72
+    static let edgePadding: CGFloat = 28
 
     /// Computes edge-safe target icon centers near `widgetFrame` inside `containerBounds`.
-    public static func computeTargets(
+    static func computeTargets(
         for widgetFrame: CGRect,
         in containerBounds: CGRect,
         safeAreaInsets: UIEdgeInsets,
@@ -538,26 +538,26 @@ public enum ButtonActivationTargetLayout {
 
 // MARK: - Global Registry for Active Activation Controllers (Cleanup on Disconnect / Profile Switch)
 
-public final class ButtonActivationRegistry {
-    public static let shared = ButtonActivationRegistry()
+final class ButtonActivationRegistry {
+    static let shared = ButtonActivationRegistry()
     private let lock = NSLock()
     private let table = NSHashTable<ButtonActivationController>.weakObjects()
 
     private init() {}
 
-    public func register(_ controller: ButtonActivationController) {
+    func register(_ controller: ButtonActivationController) {
         lock.lock()
         table.add(controller)
         lock.unlock()
     }
 
-    public func unregister(_ controller: ButtonActivationController) {
+    func unregister(_ controller: ButtonActivationController) {
         lock.lock()
         table.remove(controller)
         lock.unlock()
     }
 
-    public func stopAllActiveWidgets() {
+    func stopAllActiveWidgets() {
         lock.lock()
         let controllers = table.allObjects
         lock.unlock()
@@ -655,11 +655,11 @@ private final class ActivationTargetOverlayView: UIView {
 
 // MARK: - Per-Widget Long-Press Lock & Continuous Auto-Tap Controller
 
-public final class ButtonActivationController: NSObject {
-    public let ownerId: String
-    public var config: ButtonActivationConfig
-    public private(set) var activeMode: ButtonActivationMode = .idle
-    public private(set) var isTargetOverlayVisible: Bool = false
+final class ButtonActivationController: NSObject {
+    let ownerId: String
+    var config: ButtonActivationConfig
+    private(set) var activeMode: ButtonActivationMode = .idle
+    private(set) var isTargetOverlayVisible: Bool = false
 
     private weak var hostWidget: UIView?
     private let inputState: VirtualInputStateManager
@@ -680,9 +680,9 @@ public final class ButtonActivationController: NSObject {
     private let badgeIcon = UIImageView()
 #endif
 
-    public var onVisualStateChanged: ((ButtonActivationMode) -> Void)?
+    var onVisualStateChanged: ((ButtonActivationMode) -> Void)?
 
-    public init(
+    init(
         ownerId: String,
         hostWidget: UIView?,
         config: ButtonActivationConfig = ButtonActivationConfig(),
@@ -725,7 +725,7 @@ public final class ButtonActivationController: NSObject {
 #endif
     }
 
-    public func updateBadgeFrame() {
+    func updateBadgeFrame() {
 #if !os(tvOS)
         guard let widget = hostWidget else { return }
         if badgeView.superview !== widget {
@@ -771,7 +771,7 @@ public final class ButtonActivationController: NSObject {
     /// Call on `touchesBegan` for a widget supporting lock / continuous auto-tap.
     /// Returns `true` if this tap was consumed solely to cancel an active lock/auto-tap state
     /// (so the caller MUST NOT send an extra normal press!).
-    public func handleTouchBegan(
+    func handleTouchBegan(
         touch: UITouch?,
         keys: [LogicalInputKey],
         containerView: UIView?
@@ -805,7 +805,7 @@ public final class ButtonActivationController: NSObject {
         return false
     }
 
-    public func handleTouchMoved(touch: UITouch?, locationInContainer: CGPoint) {
+    func handleTouchMoved(touch: UITouch?, locationInContainer: CGPoint) {
         guard touch == nil || touch === activeTouch else { return }
         guard isTargetOverlayVisible else { return }
         updateTargetHover(at: locationInContainer)
@@ -816,7 +816,7 @@ public final class ButtonActivationController: NSObject {
     /// - If ended while hovering a target icon, transitions cleanly to `.locked` (zero release gap!)
     ///   or `.continuousAutoTap`!
     /// - Otherwise releases normal press as usual (long press alone NEVER auto-locks).
-    public func handleTouchEnded(touch: UITouch?, locationInContainer: CGPoint?, cancelled: Bool) {
+    func handleTouchEnded(touch: UITouch?, locationInContainer: CGPoint?, cancelled: Bool) {
         guard touch == nil || activeTouch == nil || touch === activeTouch else { return }
         cancelPendingLongPress()
 
@@ -840,7 +840,7 @@ public final class ButtonActivationController: NSObject {
     }
 
     /// Pure programmatic trigger helper (for unit tests without UIKit touches).
-    public func simulateLongPressTargetDrop(
+    func simulateLongPressTargetDrop(
         keys: [LogicalInputKey],
         target: ButtonActivationTargetKind?
     ) {
@@ -946,7 +946,7 @@ public final class ButtonActivationController: NSObject {
         }
     }
 
-    public func stopAllActiveModes(releaseInputs: Bool) {
+    func stopAllActiveModes(releaseInputs: Bool) {
         cancelPendingLongPress()
         dismissTargetOverlay()
         activeTouch = nil

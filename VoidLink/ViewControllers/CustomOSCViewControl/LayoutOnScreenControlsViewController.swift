@@ -2076,7 +2076,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         let profile = profilesManager.getSelectedProfile()
         let currentConfig = GestureMappingConfiguration.from(profile: profile)
         let dataMan = DataManager()
-        let kbFingers = dataMan.retrieveSettings()?.keyboardToggleFingers?.intValue ?? 3
+        let kbFingers = dataMan.getSettings()?.keyboardToggleFingers?.intValue ?? 3
         let vc = GestureMappingSettingsViewController(config: currentConfig, keyboardToggleFingers: kbFingers) { [weak self] updated in
             guard let self else { return }
             let activeProfile = self.profilesManager.getSelectedProfile()
