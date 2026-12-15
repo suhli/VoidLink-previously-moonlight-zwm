@@ -808,7 +808,7 @@ final class AppLogger {
         flushPendingDuplicateSyncLockedWrapper()
 
         os_unfair_lock_lock(&lock)
-        guard var session = activeDiagnosticSession else {
+        guard let session = activeDiagnosticSession else {
             os_unfair_lock_unlock(&lock)
             return
         }
