@@ -10,26 +10,29 @@
 
 | 验证类别 | 覆盖对象 | 自动化程度 | 当前状态与说明 |
 | --- | --- | --- | --- |
-| **Python 单元测试与日志策略检查** | `BuildScripts/tests/test_generate_app_metadata.py`、`BuildScripts/tests/test_check_logging_policy.py`、`BuildScripts/check-logging-policy.py` | CI 自动执行 | **可执行（CI 已接入）**：每次运行 `.github/workflows/build.yml` 自动执行；需本机或 Runner 安装 Python 3。 |
-| **CI 构建与产物校验** | iOS `arm64` Release Unsigned IPA | CI 自动执行 | **已执行（历史预发布 `v3.5.23-cus.rc1` / `v3.5.23-cus.rc2` 经 CI 产出）**；`v3.5.23-cus.rc2` 之后的 `dev` 新增提交（含 Backport、About/AppMetadata 改造与统一日志诊断系统）待下一次 CI 运行验证。 |
-| **静态与工程一致性检查** | EasyTier 防回退、`.xcstrings` JSON、`project.pbxproj` 配平、Core Data 兼容、文档链接 | 手动命令行 | **已执行**：`2026-12-15` Backport 及本次文档一致性审计均已执行并记录结果。 |
-| **XCTest 单元测试** | `VoidLinkTests/*.swift`（8 个已提交测试文件，共 49 项用例） | **尚未接入 Xcode Target / CI** | **尚未在 Xcode / CI 中自动化执行**：当前 `VoidLink.xcodeproj` 未配置 XCTest Target，`VoidLink.xcscheme` `<Testables>` 为空，需在 macOS 手动挂载 Target 后运行。 |
-| **iOS / iPadOS 真机功能测试** | 串流、虚拟手柄、布局编辑器、引导、About、日志与诊断导出 | 手动测试 | **需开发者自签真机验证**：CI 仅产出无签名 IPA，不包含真机运行测试。 |
-| **iOS Simulator / tvOS / tvOS Simulator** | `VoidLink`（Simulator）、`VoidLink TV` | **当前阻塞** | **尚未验证（当前无法构建）**：缺失对应平台的 OpenSSL 静态库且非 iOS `arm64` 源码构建尚未覆盖（见 [`docs/BUILD.md`](BUILD.md)）。 |
+| **Python 单元测试与日志策略检查** | `BuildScripts/tests/test_generate_app_metadata.py`、`BuildScripts/tests/test_check_logging_policy.py`、`BuildScripts/tests/test_build_ios_deps_script.py`、`BuildScripts/check-logging-policy.py` | CI 自动执行 | **已执行（15/15 通过）**：已在本地 Python 3.12 环境运行通过，并接入 `.github/workflows/test.yml`（Linux 快速检查）与 `.github/workflows/build.yml`。 |
+| **CI 构建与产物校验** | iOS `arm64` Release Unsigned IPA | CI 自动执行 | **已执行（历史预发布 `v3.5.23-cus.rc1` / `v3.5.23-cus.rc2` 经 CI 产出）**；`v3.5.23-cus.rc2` 之后的 `dev` 新增提交（含 Backport、About/AppMetadata 改造、统一日志诊断系统及二次 Review 整改）待下一次 CI 运行验证。 |
+| **静态与工程一致性检查** | EasyTier 防回退、`.xcstrings` JSON、`project.pbxproj` 配平、Core Data 兼容、文档链接、全量一阶日志策略 | CI 自动执行 | **已执行**：`2026-12-15` 及本次二次 Review 整改已全部通过，并纳入 `.github/workflows/test.yml` Linux Job。 |
+| **XCTest 单元测试与微基准** | `VoidLinkTests/*.swift`（9 个测试文件，含 `DiagnosticsBenchmarkTests.swift`） | **已正式接入 `VoidLinkTests` Target、共享 Scheme 与 `.github/workflows/test.yml`** | **工程与 CI 已接入，待 macOS / CI 首次实跑验证**：当前 Windows 环境无 macOS / Xcode / iOS Simulator，尚未本地实跑 `xcodebuild test`，不得标为已实跑通过。 |
+| **iOS / iPadOS 真机功能测试与性能基准** | 串流、虚拟手柄、布局编辑器、引导、About、日志与诊断导出、真机性能基准 | 手动测试 | **需开发者自签真机验证**：CI 仅产出无签名 IPA 与 Simulator 测试，不包含真机实测。 |
+| **iOS Simulator（`iphonesimulator` `arm64`）** | `VoidLink`（Debug XCTest + Release 编译验证） | CI 自动执行（`.github/workflows/test.yml`，按路径过滤） | **脚本与工程配置已完备，待 macOS / CI 首次实跑验证**：`BuildScripts/build-ios-deps.sh --platform iphonesimulator` 提供独立 `include-iOS-Sim`/`lib/iOS-Sim` 与 Mach-O 平台校验。 |
+| **tvOS / tvOS Simulator** | `VoidLink TV`（`appletvos` / `appletvsimulator`） | **当前暂缓 / 阻塞** | **尚未验证（当前无法构建）**：缺失对应平台的 OpenSSL 静态库且非 iOS 平台源码构建暂未覆盖（见 [`docs/BUILD.md`](BUILD.md)）。 |
 
 ---
 
 ## 二、Python 自动化测试与日志策略检查（BuildScripts）
 
-当前 `dev` 分支包含两套 Python 3 标准库 `unittest` 测试及一套静态策略检查脚本，均已接入 `.github/workflows/build.yml`：
+当前 `dev` 分支包含三套 Python 3 标准库 `unittest` 测试及一套全仓库第一方日志策略检查脚本，已接入 `.github/workflows/test.yml` 与 `.github/workflows/build.yml`：
 
 1. [`BuildScripts/tests/test_generate_app_metadata.py`](../BuildScripts/tests/test_generate_app_metadata.py)：
    - 验证 CI 与本地模式下 `AppMetadata.json`、`BuildInfo.json`、`Contributors.json`、`Dependencies.json`、`CHANGELOG.md` 及许可证文件生成；
    - 验证 `swift-log` 归类为 `notBuilt`、`swift-collections` 标为 `unverified`、EasyTier 缺失、`--verify-bundle` 完整版本一致性、敏感路径/凭证拦截及上游公司/ICP 字符串拦截。
 2. [`BuildScripts/tests/test_check_logging_policy.py`](../BuildScripts/tests/test_check_logging_policy.py)：
-   - 验证日志策略检查脚本对 `#ifdef DEBUG` 剥离日志、`LogCategory` 命名冲突/重复、受控目录残留 `NSLog`/`print` 以及明文 PIN/salt 日志回退的检出能力。
-3. [`BuildScripts/check-logging-policy.py`](../BuildScripts/check-logging-policy.py)：
-   - 校验 Release 日志未被 `#ifdef DEBUG` 剥离、必需文档与测试文件存在、`LogCategory` 命名唯一合法、受控/已迁移源码未回退至原生 `NSLog`/`print`/`fprintf(stderr)`、无已知明文凭据日志回归。
+   - 验证日志策略检查脚本对 `#ifdef DEBUG` 剥离日志、`LogCategory` 命名冲突/重复、第一方代码残留 `NSLog`/`print` 以及明文 PIN/salt 日志回退的检出能力。
+3. [`BuildScripts/tests/test_build_ios_deps_script.py`](../BuildScripts/tests/test_build_ios_deps_script.py)：
+   - 验证 `BuildScripts/build-ios-deps.sh` 的 LF 行尾、iOS / Simulator 隔离目录与 Mach-O 平台校验逻辑、`VoidLink.xcodeproj` / `moonlight-common.xcodeproj` 的配平与 Simulator 隔离配置、`VoidLinkTests` Target 完整纳入全部测试文件、`VoidLink.xcscheme` `<Testables>` 合法性以及 `.github/workflows/test.yml` 独立 Simulator 缓存配置。
+4. [`BuildScripts/check-logging-policy.py`](../BuildScripts/check-logging-policy.py)：
+   - 覆盖 `VoidLink/` 下**全部第一方应用源码**（仅保留第三方库与底层日志桥接/存储自诊断 4 处显式例外），校验 Release 日志未被 `#ifdef DEBUG` 剥离、必需文档与测试文件存在、`LogCategory` 命名唯一合法、无未迁移 `NSLog`/`print`/`printf`/`fprintf(stderr)`、无已知明文凭据日志回归。
 
 执行命令（macOS / Linux / 已安装 Python 3 的 Windows）：
 
@@ -44,28 +47,41 @@ python3 BuildScripts/check-logging-policy.py
 
 ### 1. 当前仓库中的测试文件清册
 
-当前 `dev` 分支已提交 **8 个 UI 无关的 XCTest 套件**（共 49 个测试方法），覆盖本 Fork 核心纯逻辑模块：
+当前 `dev` 分支已提交并正式注册至 `VoidLinkTests` Target 的 **9 个 UI 无关 XCTest 套件**，覆盖本 Fork 核心纯逻辑模块、日志与诊断整改回归测试以及微基准测试：
 
-| 测试文件 | 覆盖模块 | 测试数量 |
-| --- | --- | ---: |
-| [`VoidLinkTests/AppMetadataTests.swift`](../VoidLinkTests/AppMetadataTests.swift) | `AppMetadataLoader`、`AppMetadataModels`、完整版本优先展示、Schema 回退、诊断摘要 | 4 |
-| [`VoidLinkTests/ButtonActivationTests.swift`](../VoidLinkTests/ButtonActivationTests.swift) | `VirtualInputStateManager` 引用计数、无间隙长按锁定、模拟扳机最大值聚合、双目标布局 | 5 |
-| [`VoidLinkTests/DiagnosticsLoggingTests.swift`](../VoidLinkTests/DiagnosticsLoggingTests.swift) | `AppLogger` 默认等级与层级覆盖、临时诊断过期、惰性求值、限速、轮转恢复、ZIP 导出与隐私脱敏 | 12 |
-| [`VoidLinkTests/FloatingJoystickAndOwnershipTests.swift`](../VoidLinkTests/FloatingJoystickAndOwnershipTests.swift) | `FloatingJoystickMath`、`TouchOwnershipArbitrator` 优先级与分界线双摇杆锁定 | 4 |
-| [`VoidLinkTests/GestureMappingStateMachineTests.swift`](../VoidLinkTests/GestureMappingStateMachineTests.swift) | `MultiFingerGestureStateMachine` 2/3 指区分、按下/下滑前缀消歧、回退与取消 | 5 |
-| [`VoidLinkTests/GridSnapEngineTests.swift`](../VoidLinkTests/GridSnapEngineTests.swift) | `GridSnapEngine` 画布网格吸附、对齐线优先级、滞回防抖、等比尺寸吸附 | 6 |
-| [`VoidLinkTests/LayoutEditorLogicTests.swift`](../VoidLinkTests/LayoutEditorLogicTests.swift) | 重叠组件 Z-Order 循环选择、快捷栏边缘避让、`LayoutUndoManager` 合并与容量上限 | 4 |
-| [`VoidLinkTests/UpstreamBackportRegressionTests.swift`](../VoidLinkTests/UpstreamBackportRegressionTests.swift) | `FoldedWidgetInteractionPolicy`、4:7 竖屏比例限定、`LayoutSaveConfirmationState`、`OSCProfileSelectionResolver` | 9 |
+| 测试文件 | 覆盖模块 |
+| --- | --- |
+| [`VoidLinkTests/AppMetadataTests.swift`](../VoidLinkTests/AppMetadataTests.swift) | `AppMetadataLoader`、`AppMetadataModels`、完整版本优先展示、Schema 回退、诊断摘要 |
+| [`VoidLinkTests/ButtonActivationTests.swift`](../VoidLinkTests/ButtonActivationTests.swift) | `VirtualInputStateManager` 引用计数、无间隙长按锁定、模拟扳机最大值聚合、双目标布局 |
+| [`VoidLinkTests/DiagnosticsLoggingTests.swift`](../VoidLinkTests/DiagnosticsLoggingTests.swift) | 端到端有界单消费者队列（事件+字节上限、慢盘/满盘/优先级淘汰）、`CircularBuffer`、非阻塞断流与异步 Flush、严格导出范围（空范围不回退、会话隔离、前置上下文、历史 Unknown 元数据）、Attempt/Session 生命周期与过期回调防护、上下文感知去重与定时提交、不消耗状态 `logOnce`、并发配置/Timer 代次保护、实时数值通道、HMAC-SHA256 与截断前脱敏 |
+| [`VoidLinkTests/DiagnosticsBenchmarkTests.swift`](../VoidLinkTests/DiagnosticsBenchmarkTests.swift) | 禁用快路径、单模块 DEBUG、限速 TRACE、多线程并发与环形缓冲回绕、慢速消费者背压、去重与流式 ZIP 并发导出微基准 |
+| [`VoidLinkTests/FloatingJoystickAndOwnershipTests.swift`](../VoidLinkTests/FloatingJoystickAndOwnershipTests.swift) | `FloatingJoystickMath`、`TouchOwnershipArbitrator` 优先级与分界线双摇杆锁定 |
+| [`VoidLinkTests/GestureMappingStateMachineTests.swift`](../VoidLinkTests/GestureMappingStateMachineTests.swift) | `MultiFingerGestureStateMachine` 2/3 指区分、按下/下滑前缀消歧、回退与取消 |
+| [`VoidLinkTests/GridSnapEngineTests.swift`](../VoidLinkTests/GridSnapEngineTests.swift) | `GridSnapEngine` 画布网格吸附、对齐线优先级、滞回防抖、等比尺寸吸附 |
+| [`VoidLinkTests/LayoutEditorLogicTests.swift`](../VoidLinkTests/LayoutEditorLogicTests.swift) | 重叠组件 Z-Order 循环选择、快捷栏边缘避让、`LayoutUndoManager` 合并与容量上限 |
+| [`VoidLinkTests/UpstreamBackportRegressionTests.swift`](../VoidLinkTests/UpstreamBackportRegressionTests.swift) | `FoldedWidgetInteractionPolicy`、4:7 竖屏比例限定、`LayoutSaveConfirmationState`、`OSCProfileSelectionResolver` |
 
-### 2. 实际执行方式与当前限制（重要）
+### 2. 实际执行方式（本地 macOS & CI）
 
-经核查 [`VoidLink.xcodeproj/project.pbxproj`](../VoidLink.xcodeproj/project.pbxproj) 与 [`VoidLink.xcodeproj/xcshareddata/xcschemes/VoidLink.xcscheme`](../VoidLink.xcodeproj/xcshareddata/xcschemes/VoidLink.xcscheme)：
+`VoidLink.xcodeproj` 现已配置正式 Unit Testing Bundle Target **`VoidLinkTests`**（宿主为 `VoidLink.app`，支持 `@testable import VoidLink`），并已注册至共享 Scheme `VoidLink.xcscheme` `<Testables>` 与 [`.github/workflows/test.yml`](../.github/workflows/test.yml)：
 
-- **当前工程未包含 XCTest Unit Testing Bundle Target**，`VoidLink.xcscheme` 的 `<Testables>` 为空，且 `.github/workflows/build.yml` **尚未执行 `xcodebuild test`**。
-- 因此，**当前直接执行 `xcodebuild test -project VoidLink.xcodeproj -scheme VoidLink` 不会运行上述测试**。
-- 在 macOS 上执行这些测试的实际途径：
-  1. 在 Xcode 中新建本地无宿主（logic-only）Unit Testing Bundle Target，加入上述 `VoidLinkTests/*.swift` 与对应纯 Swift 逻辑源文件后在 Xcode Test Navigator 中运行（可避免受限于当前缺少 `iphonesimulator` OpenSSL 静态库）；
-  2. 长期建议：在补齐 `iphonesimulator` 依赖源码构建后，向 `VoidLink.xcodeproj` 添加正式 `VoidLinkTests` Target 并接入共享 Scheme 与 CI。
+1. 准备 iOS Simulator（`arm64`）源码构建原生依赖（不会覆盖 `iphoneos` 产物与头文件）：
+   ```bash
+   bash BuildScripts/build-ios-deps.sh --platform iphonesimulator --install-to-repo
+   ```
+2. 执行全量 XCTest：
+   ```bash
+   xcodebuild test \
+     -project VoidLink.xcodeproj \
+     -scheme VoidLink \
+     -configuration Debug \
+     -destination 'platform=iOS Simulator,arch=arm64,name=iPhone 16' \
+     -onlyUsePackageVersionsFromResolvedFile \
+     CODE_SIGNING_ALLOWED=NO
+   ```
+3. CI 自动化分层（`.github/workflows/test.yml`）：
+   - **Linux 快速检查 Job（`ubuntu-latest`）**：每次 push / PR 到 `dev` 均运行 Python 单测、`check-logging-policy.py`、`bash -n`、JSON/XML 及 EasyTier/ICP 防回退检查；
+   - **macOS Simulator XCTest Job（`macos-26`）**：按代码/测试/构建文件路径过滤触发（纯文档修改自动跳过以节省 Runner 耗时），使用独立缓存 `ios-sim-arm64-deps-v1-sdk-*`，执行全部 `VoidLinkTests`、上传 `.xcresult` 产物，并验证 iOS Simulator `Release` 编译通过。
 
 ---
 
@@ -121,9 +137,9 @@ CI 产出的 `VoidLink-<version>-unsigned.ipa` 需使用个人证书或自签工
 
 ## 七、尚未验证的场景汇总
 
-以下场景当前**未完成实测验证**，后续变更或发布前应重点补齐：
+以下场景当前**尚未完成实测验证**（本地 Windows 环境无 macOS / Xcode / iOS Simulator 工具链），后续推进至 CI 或 macOS 真机时应优先验证：
 
-1. **自 `v3.5.23-cus.rc2` 之后 `dev` 新增提交的实机与 CI 端到端验证**：包括 `2026-12-15` 选择性 Backport 修复（`25318cc6`、`f7305235`、`d9a4621c`）、About / `AppMetadata` 自动化生成链路（`656048fb`、`aa7f839c`）及统一日志与运行时诊断系统（`205809dd`–`2a0c979d`），尚未在新一轮 macOS / GitHub Actions 运行与真机上验证。
-2. **`VoidLinkTests/` 全量 XCTest 编译与执行**：因缺少 Xcode XCTest Target 及当前 Windows 核查环境无 macOS/Xcode 工具链，49 项已提交 XCTest 用例尚未执行。
-3. **iOS Simulator、tvOS 与 tvOS Simulator 编译与运行**：受限于缺失对应平台 OpenSSL 静态库及未覆盖的跨平台原生依赖源码构建。
-4. **Python 单元测试在本机 Windows 的直接执行**：当前 Windows 核查环境未安装 Python 3 解释器，需在 macOS / 已配置 Python 3 环境或 GitHub Actions Runner 中执行。
+1. **macOS / CI 首次实跑 `build-ios-deps.sh --platform iphonesimulator` 与 `VoidLinkTests`（`.github/workflows/test.yml`）**：包含 4 项原生依赖 `iphonesimulator` `arm64` 编译、Mach-O `IOSSIMULATOR` 校验、全部 9 个 XCTest 套件（含 `DiagnosticsLoggingTests` 与 `DiagnosticsBenchmarkTests`）及 Simulator `Release` 编译验证。
+2. **自 `v3.5.23-cus.rc2` 之后 `dev` 新增提交的真机与 Unsigned IPA 发布端到端验证**：包括选择性 Backport、About / `AppMetadata` 管道、统一日志诊断系统及本次二次 Review 整改，待下一次 `.github/workflows/build.yml` 与真机自签实测。
+3. **iOS / iPadOS 真机 Release 串流性能基准测试**：需在物理设备上按 [`docs/DIAGNOSTICS.md`](DIAGNOSTICS.md) 第 10 节执行默认关闭 / 单模块 DEBUG / TRACE / 多模块 + Metrics 对照实测，并记录实际测得数据。
+4. **tvOS 与 tvOS Simulator 编译与运行**：本周期暂缓，仍受限于缺少 `appletvos` / `appletvsimulator` 源码构建原生依赖。

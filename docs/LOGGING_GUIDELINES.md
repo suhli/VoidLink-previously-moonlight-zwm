@@ -11,9 +11,11 @@ For current iOS/tvOS implementation details and API wiring, see [`docs/DIAGNOSTI
 1. **Unified Logger Only**: All application code MUST use the unified logger (`AppLogger.shared` in Swift, `VLLog` / `VLLogRateLimited` / `VLLogOnce` in ObjC/C). Do NOT add ad-hoc `print(...)`, `debugPrint(...)`, `NSLog(...)`, `printf(...)`, or `fprintf(stderr, ...)`.
 2. **English-Only Log Content**: Log messages, Event IDs, category names, and structured field keys MUST be written in English and MUST NOT be localized. (User-facing diagnostics UI labels continue to use `Localizable.xcstrings`.)
 3. **Release Runtime Diagnostics**: Release builds MUST retain full runtime `DEBUG`/`TRACE` capability. Never strip necessary logging behind `#ifdef DEBUG` or require a separate Debug IPA to diagnose issues.
-4. **Filter Before Work**: Level and category checks MUST execute before string formatting, interpolation, dictionary allocation, or diagnostic-only computation.
-5. **Zero Side Effects**: Log arguments and closures MUST NOT perform required business mutations; disabling a log must never alter program behavior.
-6. **Privacy Always Enforced**: No log level — including `TRACE` — may bypass sensitive-data redaction rules.
+4. **Filter & Rate-Limit Before Work**: Level checks, category checks, and rate-limit gates MUST execute before string formatting, interpolation, dictionary allocation, or diagnostic-only computation.
+5. **Zero Side Effects**: Log arguments and closures MUST NOT perform required business mutations; disabling or rate-limiting a log must never alter program behavior.
+6. **End-to-End Bounded Memory & Non-Blocking Hot Paths**: Every log buffer and disk write queue MUST be strictly bounded in both event count and memory bytes. Producers MUST never transfer bounded batches into unbounded downstream `DispatchQueue` tasks, and stream teardown / UI / real-time audio-video threads MUST never block on synchronous log I/O (`flushSync` / `ioQueue.sync`).
+7. **Privacy Always Enforced (Redact Before Truncate)**: No log level — including `TRACE` — may bypass sensitive-data redaction rules. Redaction MUST execute before length truncation so trailing tokens/keys cannot leak in partial form.
+8. **Strict Scope & Measured-Only Claims**: Diagnostic exports MUST respect explicit session/time/file scopes without falling back to unrelated sessions or fabricating build metadata for historical logs. Documentation and reviews MUST NOT cite unmeasured performance numbers.
 
 ---
 
@@ -57,7 +59,9 @@ For current iOS/tvOS implementation details and API wiring, see [`docs/DIAGNOSTI
 - Keys: lowercase `snake_case` (`touch_id`, `bitrate_kbps`, `error_code`).
 - Allowed primitive value types: `string`, `int`, `double`, `bool` (no UIKit/Swift-only objects or memory addresses).
 - Always attach correlation identifiers when applicable:
-  - `session_id`: stream session lifecycle (automatically attached by `AppLogger`).
+  - `connection_attempt_id`: created on connection/launch/resume initiation (`beginConnectionAttempt`) and preserved on connection failure.
+  - `session_id`: stream session lifecycle (`beginStreamSession` / `endStreamSession`, logged before clearing ID, guarded against stale callbacks).
+  - `diagnostic_session_id`: active diagnostic recording scope (persisted in history after stop/auto-expiry).
   - `operation_id`: cross-step interaction (e.g. `touch-<id>`, pairing attempt, layout save).
 
 ---
@@ -101,9 +105,10 @@ Do NOT mechanically log every function entry/exit. Coverage is judged by **diagn
 - Raw audio/video buffers or unnecessary persistent device identifiers
 
 ### Mandatory Redaction Rules
-- **Redact at creation time** (not only at export time):
-  - Sanitize URLs with `PrivacyRedactor.sanitizeURLString` / `[VLDiagnosticsBridge sanitizeURL:]`.
-  - Anonymize host IPs, hostnames, and MAC addresses with session-salted tokens (`host_<hash>`, `mac_<hash>`).
+- **Redact at creation time, BEFORE truncation** (not only at export time):
+  - Sanitize URLs with `PrivacyRedactor.sanitizeURLString` / `[VLDiagnosticsBridge sanitizeURL:]` (strips userinfo, anonymizes host, redacts sensitive query values).
+  - Anonymize host IPs (IPv4 & IPv6), hostnames, and MAC addresses using ephemeral-key **HMAC-SHA256** (`PrivacyRedactor.anonymizeIdentifier`, never export the ephemeral key).
+  - Redact HTTP `Authorization`/`Bearer`/`Cookie`, XML secret tags, JSON secret fields, PEM keys, and local user filesystem paths across messages, fields, `operationId`, markers, and snapshots before truncating to `maxMessageLength`.
   - Never serialize arbitrary `NSError`, `NSURLRequest`, `UserDefaults`, or raw HTTP XML bodies directly into logs.
 - **Opt-In Behavioral Data**: Detailed touch coordinates and joystick axis values are OFF by default and gated behind explicit user opt-in (`includeDetailedInputCoordinates`) + rate limiting.
 
@@ -125,7 +130,7 @@ Before merging any feature or bug fix, verify:
 - [ ] `DEBUG` logs capture key branches, state transitions, and decision reasons (not just success/fail).
 - [ ] Cross-step operations share `session_id` / `operation_id` where relevant.
 - [ ] Zero sensitive data leaks (PIN, tokens, `rikey`, raw URLs, IPs/MACs, clipboard, typed text).
-- [ ] High-frequency / real-time paths are fast-path gated, rate-limited, and non-blocking.
-- [ ] Disabled logs do zero formatting, closure evaluation, or diagnostic-only work.
-- [ ] Works in normal Release builds at runtime (no `#ifdef DEBUG` log stripping).
-- [ ] Unit tests and `docs/DIAGNOSTICS.md` / `docs/LOGGING_GUIDELINES.md` updated if architecture or contracts changed.
+- [ ] High-frequency / real-time paths are fast-path gated, pre-format rate-limited, and never perform synchronous disk I/O (`flushSync` / `ioQueue.sync`).
+- [ ] Disabled or rate-limited logs do zero formatting, closure evaluation, or diagnostic-only work.
+- [ ] Works in normal Release builds at runtime (no `#ifdef DEBUG` log stripping) and passes `python3 BuildScripts/check-logging-policy.py`.
+- [ ] Unit tests (in formal `VoidLinkTests` target) and `docs/DIAGNOSTICS.md` / `docs/LOGGING_GUIDELINES.md` updated if architecture or contracts changed.

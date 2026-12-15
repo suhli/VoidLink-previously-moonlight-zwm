@@ -20,15 +20,15 @@
 
 ## 二、目标平台支持范围与现有限制
 
-当前构建体系**仅完整支持 iOS / iPadOS `arm64` 真机（`iphoneos`）**；其他平台存在明确构建阻塞，不得误认为已开箱支持：
+当前构建体系支持 **iOS / iPadOS `arm64` 真机（`iphoneos`）** 以及 **iOS Simulator `arm64`（`iphonesimulator`，用于自动化 XCTest 与 Release 编译校验）**；tvOS 相关平台仍存在明确阻塞，不得误认为已支持：
 
 | 目标平台 / 构建方式 | 当前支持状态 | 实际说明与限制 |
 | --- | --- | --- |
 | **iOS / iPadOS `arm64` Release（CI）** | **完整支持** | `.github/workflows/build.yml` 自动准备源码构建原生依赖、解析锁定 SwiftPM、注入版本与元数据、打包并校验 `VoidLink-<version>-unsigned.ipa`。 |
-| **iOS / iPadOS `arm64`（本地 Xcode）** | **需先运行前置脚本** | 仓库 `.gitignore` 排除了 `libs/OpenSSL/`，新克隆仓库缺失 OpenSSL 头文件与静态库，**无法直接点击 Xcode Build**；须先初始化递归 Submodule 并执行 `bash BuildScripts/build-ios-deps.sh --install-to-repo`。 |
-| **iOS Simulator（`iphonesimulator`）** | **当前无法完成构建** | `BuildScripts/build-ios-deps.sh` 不构建 `iphonesimulator`；仓库缺失 `libs/OpenSSL/lib/iOS-Sim/lib{ssl,crypto}.a`，且 `libs/{FFmpeg,SDL2,opus}/lib/iOS-Sim/` 仍为历史预编译库（运行 `--install-to-repo` 还会覆盖共享 `include/` 目录，带来头文件/ABI 失配风险）。 |
-| **tvOS（`appletvos`）** | **当前无法完成构建** | 无 CI 覆盖，脚本不构建 `appletvos`，仓库缺失 `libs/OpenSSL/lib/tvOS/lib{ssl,crypto}.a`，其余三项为历史预编译库。 |
-| **tvOS Simulator（`appletvsimulator`）** | **当前无法完成构建** | 同 tvOS，缺失 `libs/OpenSSL/lib/tvOS-Sim/lib{ssl,crypto}.a`。 |
+| **iOS / iPadOS `arm64`（本地 Xcode）** | **需先运行前置脚本** | 仓库 `.gitignore` 排除了 `libs/OpenSSL/`，新克隆仓库缺失 OpenSSL 头文件与静态库，**无法直接点击 Xcode Build**；须先初始化递归 Submodule 并执行 `bash BuildScripts/build-ios-deps.sh --platform iphoneos --install-to-repo`。 |
+| **iOS Simulator `arm64`（`iphonesimulator`）** | **源码构建与 CI 测试已接入（待 macOS/CI 首次实跑验证）** | `BuildScripts/build-ios-deps.sh --platform iphonesimulator --install-to-repo` 独立输出至 `build/deps-ios-sim-arm64/` 并安装至隔离的 `libs/*/include-iOS-Sim` 与 `libs/*/lib/iOS-Sim`，经 `vtool`/`otool` 校验 Mach-O `IOSSIMULATOR` 平台，不覆盖真机目录；`.github/workflows/test.yml` 使用独立缓存运行 `VoidLinkTests` 与 Simulator `Release` 编译验证（暂不额外支持历史 `x86_64` Simulator）。 |
+| **tvOS（`appletvos`）** | **当前无法完成构建（暂缓）** | 无 CI 覆盖，脚本暂不构建 `appletvos`，仓库缺失 `libs/OpenSSL/lib/tvOS/lib{ssl,crypto}.a`，其余三项为历史预编译库。 |
+| **tvOS Simulator（`appletvsimulator`）** | **当前无法完成构建（暂缓）** | 同 tvOS，缺失 `libs/OpenSSL/lib/tvOS-Sim/lib{ssl,crypto}.a`。 |
 
 > 注：仓库根目录遗留的 [`appveyor.yml`](../appveyor.yml) 引用旧工程 `Moonlight.xcodeproj`，为上游历史残留文件，当前不可用。`libs/Build.txt`、`libs/Build-OpenSSL.txt` 与 `BuildScripts/build-libopus.sh` 均已标注为历史遗留说明/脚本（原文归档见 [`docs/audits/HISTORICAL_BUILD_NOTES.md`](audits/HISTORICAL_BUILD_NOTES.md)）。
 
@@ -53,19 +53,24 @@ git submodule update --init --recursive
 git submodule status --recursive
 ```
 
-### 2. 从官方源码编译并安装 iOS `arm64` 原生依赖
+### 2. 从官方源码编译并安装原生依赖（iOS 真机 / Simulator 平台隔离）
 
-执行 [`BuildScripts/build-ios-deps.sh`](../BuildScripts/build-ios-deps.sh) 从官方 SHA256 校验源码归档编译 `FFmpeg 6.1.2`、`SDL2 2.32.10`、`Opus 1.4`、`OpenSSL 3.3.2` 并安装至 `libs/`：
+执行 [`BuildScripts/build-ios-deps.sh`](../BuildScripts/build-ios-deps.sh) 从官方 SHA256 校验源码归档编译 `FFmpeg 6.1.2`、`SDL2 2.32.10`、`Opus 1.4`、`OpenSSL 3.3.2` 并安装至平台隔离目录：
 
 ```bash
-bash BuildScripts/build-ios-deps.sh --install-to-repo
+# iOS / iPadOS arm64 真机（默认 --platform iphoneos）
+bash BuildScripts/build-ios-deps.sh --platform iphoneos --install-to-repo
+
+# iOS Simulator arm64（用于本地 / CI 运行 VoidLinkTests）
+bash BuildScripts/build-ios-deps.sh --platform iphonesimulator --install-to-repo
 ```
 
-脚本行为与可用选项：
+脚本行为与平台隔离说明：
 
-- **默认输出路径**：构建产物与 `manifest.txt` 写入 `build/deps-ios-arm64/`（可通过 `DEPS_OUTPUT_DIR`、`DEPS_WORK_DIR`、`MIN_IOS_VERSION` 环境变量覆盖，默认 `MIN_IOS_VERSION=14.0`）。
-- **仅重新安装已编译产物**：若 `build/deps-ios-arm64/` 已存在且包含 `manifest.txt`，可执行 `bash BuildScripts/build-ios-deps.sh --install-only` 直接覆盖安装至 `libs/` 并逐项校验全部 7 个 `.a` 的 SHA256 一致性。
-- **安装覆盖与工作区提示**：`--install-to-repo` / `--install-only` 会覆盖 Git 已跟踪的 `libs/{FFmpeg,SDL2,opus}/{include,lib/iOS}` 及 `libs/opus/lib/libopus.a`，并创建被 `.gitignore` 忽略的 `libs/OpenSSL/`（含 `include/OpenSSL -> openssl` 符号链接）。**提交代码前请勿误提交被覆盖的 `libs/` 二进制或头文件。**
+- **输出与缓存隔离**：`iphoneos` 输出至 `build/deps-ios-arm64/` 并安装到 `libs/*/include` 与 `libs/*/lib/iOS`；`iphonesimulator` 输出至 `build/deps-ios-sim-arm64/` 并安装到 `libs/*/include-iOS-Sim` 与 `libs/*/lib/iOS-Sim`。安装任一平台均不会清空另一平台的 OpenSSL、头文件或静态库目录；Xcode 通过 `HEADER_SEARCH_PATHS[sdk=iphonesimulator*]` 与 `OTHER_LDFLAGS[sdk=iphoneos*]` / `OTHER_LDFLAGS[sdk=iphonesimulator*]` 严格隔离链接。
+- **Mach-O 平台校验**：除 `lipo -archs == arm64` 外，`build-ios-deps.sh` 会提取各静态库内的 `.o` 目标文件并调用 `vtool -show-build`（回退 `otool -l`）强制断言 `IOS` 与 `IOSSIMULATOR` 平台元数据不混用，并校验全部 7 个 `.a` 安装前后 SHA256 一致。
+- **仅重新安装已编译产物**：若对应平台的 `manifest.txt` 已存在，可执行 `bash BuildScripts/build-ios-deps.sh --platform <iphoneos|iphonesimulator> --install-only`。
+- **工作区提示**：`--install-to-repo` / `--install-only` 会覆盖 Git 已跟踪的 `libs/{FFmpeg,SDL2,opus}` 静态库或头文件。**提交代码前请勿误提交被覆盖的 `libs/` 二进制或头文件。**
 
 ### 3. 严格按 `Package.resolved` 解析 SwiftPM 依赖
 

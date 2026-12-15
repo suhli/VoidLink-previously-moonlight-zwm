@@ -87,6 +87,8 @@
   - Sunshine / Sunshine-Foundation 特性（含 `FoundationClipboardSession`）；
   - USB 有线直连（`USBStreamVideoChannel`）；
   - `PublicUtils.swift` 中的 `VLHostDiscoveryTitleAnimator`（供 `MainFrameViewController` 使用）与 `hardwareModelName`。
+- **自动化测试与日志策略门禁**：
+  - `VoidLink.xcodeproj` 的正式 `VoidLinkTests` Target、`VoidLink.xcscheme` `<Testables>`、`.github/workflows/test.yml` 及 `BuildScripts/build-ios-deps.sh` 的 `--platform iphonesimulator` 平台隔离机制由本 Fork 独立维护；未来上游 Backport 不得破坏 `VoidLinkTests`、重新引入未迁移的第一方 `NSLog`/`print` 或弱化 `BuildScripts/check-logging-policy.py`。
 - **Core Data 历史兼容约束（不可破坏）**：
   - `VoidLink/Limelight.xcdatamodeld/VoidLink v1.0.xcdatamodel/contents` 中的可选属性 `virtualIP` 与 `VoidLink/Database/DataManager.swift` 中的历史迁移兼容项 `virtualIPAttribute` **必须继续保留**（不读取、不写入），确保已有用户升级后不破坏本地数据库。
 
