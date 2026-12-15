@@ -48,6 +48,21 @@ Dates below reflect the actual Git commit timestamps recorded in this repository
 - **2026-12-14 (`7c76d157`) — Localization, Swift/ObjC Bridging Hardening & Unit Test Suites**:
   - Added 65 English and Simplified Chinese (`zh-Hans`) localization keys to `VoidLink/Localization/Localizable.xcstrings`.
   - Added UI-independent XCTest suites under `VoidLinkTests/` (`GridSnapEngineTests.swift`, `LayoutEditorLogicTests.swift`, `ButtonActivationTests.swift`, `FloatingJoystickAndOwnershipTests.swift`, `GestureMappingStateMachineTests.swift`) and explicit `NS_SWIFT_NAME` / `@objc` bridging annotations.
+- **2026-12-15 (`d9a4621c`) — Japanese (`ja`) Localization & Widget Label Polish (Selective Upstream Backport)**:
+  - Structurally merged Japanese (`ja`) localizations from upstream for existing fork features (`1253` keys in `Localizable.xcstrings`, `242` in `iPhone.xcstrings`, `248` in `iPad.xcstrings`) and registered `ja` in `VoidLink.xcodeproj` `knownRegions` without reintroducing EasyTier strings or `ja.lproj/InfoPlist.strings`.
+  - Merged Chinese/Hong Kong label updates for `=pressureCurve` and `=pushToTalk`.
+- **2026-12-15 (`df3c61a1`) — Backport Regression Tests & Selective Upstream Sync Workflow**:
+  - Added `VoidLinkTests/UpstreamBackportRegressionTests.swift` covering folded widget interaction policy, portrait aspect ratio scoping, deferred embedding save confirmation, and stable profile selection resolution.
+  - Updated `docs/UPSTREAM_SYNC.md` to formalize the long-term selective backport workflow, local feature protection inventory, and per-commit upstream sync ledger.
+
+### Fixed
+- **2026-12-15 (`25318cc6`) — Widget Editor Presentation Guard, Default Portrait Aspect Ratio Scoping & Folded Widget Touch State**:
+  - Prevented duplicate presentation of the widget layout editor and profile selector when a single touch/slide crosses overlapping widgets (`beginWidgetToolPresentation`, fresh controller instantiation, main-thread enforcement, and presentation-failure/teardown lock release) while preserving `StreamView.resetTouchAndVirtualInputState`.
+  - Restricted the `4:7` iPhone portrait aspect ratio override (`portraitAspectRatioOverride`) strictly to `Default` base layouts (including embedded layouts using `Default`), preventing standalone custom profiles from being distorted.
+  - Fixed folded widget touch interaction state (`FoldedWidgetInteractionPolicy`) across rapid fold/unfold transitions in streaming and edit modes while respecting `FloatingJoystickController` mutual exclusion, and added `OnScreenWidgetView.releaseActiveStreamingInputState()` to release active touches, locks, auto-tap, `VirtualInputStateManager` holdings, and stick/pad inputs on fold, hide, delete, or global input reset.
+- **2026-12-15 (`f7305235`) — Deferred `embedWithDefaultLayout` Persistence & Stable Profile Selection**:
+  - Updated layout save confirmation (`LayoutSaveConfirmationState` & `presentLayoutSaveConfirmation`) so toggling `embedWithDefaultLayout` modifies temporary state only and persists on explicit confirmation, preventing side effects on cancellation, profile switch, save failure, or duplicate taps.
+  - Updated `OSCProfilesManager` (`OSCProfileSelectionResolver`) to preserve the currently selected profile by stable profile name across default template imports instead of forcing index `0`, with bounds, deletion, and fallback hardening.
 
 ### Changed
 - **2026-12-14 (`85a52319`) — SemVer Prerelease Version Support in CI**:
@@ -87,3 +102,11 @@ Dates below reflect the actual Git commit timestamps recorded in this repository
 | `2026-12-14` | `2eaf41d4` | `feat(input): add unified touch ownership manager and floating joystick mode` |
 | `2026-12-14` | `b1a209cb` | `feat(input): add multi-finger gesture mapping state machine, config UI, and conflict arbitration` |
 | `2026-12-14` | `7c76d157` | `test(input,layout-editor): add localization, Swift/ObjC bridging hardening, and unit test suites` |
+| `2026-12-14` | `0a48ee30` | `docs: update README and CHANGELOG for virtual gamepad, layout editor, and touch input enhancements` |
+| `2026-12-15` | `6809c6b6` | `fix(ci): avoid SIGPIPE under pipefail when checking symbols and IPA entries with grep -q` |
+| `2026-12-15` | `dbcdd2bb` | `fix(build): resolve Swift access control, double-optional unwrap, and ObjC init errors` |
+| `2026-12-15` | `88cf2bee` | `fix(build): remove redundant second optional unwrap on flattened optional chaining` |
+| `2026-12-15` | `25318cc6` | `fix(widgets): backport editor guard, portrait ratio scoping, and folded touch fixes` |
+| `2026-12-15` | `f7305235` | `fix(layout-editor,profiles): defer embed persistence and preserve selected profile by name` |
+| `2026-12-15` | `d9a4621c` | `feat(i18n): merge Japanese localization and widget label polish without EasyTier strings` |
+| `2026-12-15` | `df3c61a1` | `test(backport): add regression tests for folded policy, aspect ratio, save confirmation, and profile selection` |
