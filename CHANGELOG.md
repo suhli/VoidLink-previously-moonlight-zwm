@@ -2,26 +2,57 @@
 
 All notable changes in this unofficial fork (`suhli/VoidLink-previously-moonlight-zwm`, branch `dev`) relative to the upstream fork base (`The-Fried-Fish/VoidLink-previously-moonlight-zwm`, branch `Integration` at commit `201ecd73`, dated `2026-12-13`) are documented in this file.
 
-Dates below reflect the actual Git commit timestamps recorded in this repository.
+Release sections below are organized by actual Git Release Tags verified on `origin` (`v3.5.23-cus.rc1` → `15eba854`, `v3.5.23-cus.rc2` → `88cf2bee`). Dates reflect the actual Git commit timestamps recorded in this repository (GitHub Release publication timestamps were not separately queried via the GitHub API). Historical entries preserve what was true at the time each version was released.
+
+---
 
 ## [Unreleased] - `dev`
 
+Commits on `dev` after tag `v3.5.23-cus.rc2` (`88cf2bee`).
+
 ### Added
-- **2026-12-14 (`3d9bfe9f`) — Optional Automatic Interactive Guides & Immediate Guide Termination**:
-  - Added a global setting toggle **Show Interactive Guides Automatically** (`自动显示教程引导`) under `Settings > Others` (`SettingsSwiftUI.swift`, `TemporarySettings.swift`), enabled by default and persisted via an app/guide-version-independent `UserDefaults` key.
-  - Suppressed all automatic onboarding triggers (`HostCardOnboarding`, `StreamViewOnboarding`, stream widget onboarding, `MagnifierOnboarding`, `LayoutEditorOnboarding`) and related side effects (such as gamepad overlay suppression) when disabled, while preserving manual guide restart in `LayoutOnScreenControlsViewController.swift`.
-  - Added an always-available immediate **End Guide** action across all interactive onboarding modules (`Onboarding.swift`), cleaning up overlays, gesture interceptors, timers, `CADisplayLink`, probes, and temporary states and recording completion for the current guide version without disabling the global toggle.
-  - Added localization entries across supported languages in `VoidLink/Localization/Localizable.xcstrings`.
-- **2026-12-14 (`2f2f642d`) — Fork Notice Documentation**:
-  - Added bilingual Fork Notice to `README.md` declaring the upstream repository, fork branch (`dev`), and changes relative to upstream.
-- **2026-12-14 (`b785572c`) — Manual Unsigned IPA Build & GitHub Release Workflow**:
-  - Added shared Xcode scheme `VoidLink.xcodeproj/xcshareddata/xcschemes/VoidLink.xcscheme` and updated `.gitignore` so `.github/` and shared schemes are tracked.
-  - Reworked `.github/workflows/build.yml` to a manual `workflow_dispatch` workflow (**Build & Release Unsigned IPA**) targeting `macos-26` / Xcode 26 (`iphoneos`, `arm64`, `Release`, unsigned), validating version inputs, mapping 2/3/4-part versions to valid iOS `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` values, packaging `VoidLink-<version>-unsigned.ipa` + SHA256, and creating GitHub Releases tagged `v<version>` pinned to the exact built commit SHA without overwriting existing tags/releases.
-- **2026-12-14 (`c011f2db`) — Upstream Sync Maintenance Documentation**:
-  - Added `docs/UPSTREAM_SYNC.md` documenting removed EasyTier modules, original integration entry points, high-conflict files for future `upstream/Integration` merges, and anti-regression verification commands.
+- **2026-12-15 (`d9a4621c`) — Japanese (`ja`) Localization & Widget Label Polish (Selective Upstream Backport)**:
+  - Structurally merged Japanese (`ja`) localizations from upstream for existing fork features (`1253` keys in `Localizable.xcstrings`, `242` in `iPhone.xcstrings`, `248` in `iPad.xcstrings`) and registered `ja` in `VoidLink.xcodeproj` `knownRegions` without reintroducing EasyTier strings or `ja.lproj/InfoPlist.strings`.
+  - Merged Chinese/Hong Kong label updates for `=pressureCurve` and `=pushToTalk`.
+- **2026-12-15 (`df3c61a1`, `959fa639`) — Backport Regression Tests & Selective Upstream Sync Workflow**:
+  - Added `VoidLinkTests/UpstreamBackportRegressionTests.swift` covering folded widget interaction policy, portrait aspect ratio scoping, deferred embedding save confirmation, and stable profile selection resolution.
+  - Formalized the long-term selective backport workflow, local feature protection inventory, and per-commit upstream sync ledger in `docs/UPSTREAM_SYNC.md`.
+- **2026-12-15 (`656048fb`, `aa7f839c`, `42d9a0ee`) — Redesigned About Screen & Automated Build Metadata Pipeline**:
+  - Removed hardcoded upstream publisher/ICP registration strings, promotional slogans, and QQ/community links from `VoidLink/AboutView.swift` and `VoidLink/Localization/Localizable.xcstrings` while preserving all upstream copyrights, attributions, and existing IAP verification logic.
+  - Added `BuildScripts/app-metadata-static.json` and stdlib-only `BuildScripts/generate-app-metadata.py` (with unit tests in `BuildScripts/tests/test_generate_app_metadata.py`) to generate `BuildMetadata/{AppMetadata.json,BuildInfo.json,Contributors.json,Dependencies.json,CHANGELOG.md}` and bundle `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt`, and `licenses/` directly into `VoidLink.app` via an Xcode Run Script Build Phase without mutating the Git working tree.
+  - Added modular `VoidLink/About/` (`AppMetadataModels.swift`, `AppMetadataLoader.swift`, `AboutComponents.swift`, `AboutDetailViews.swift`) and redesigned `AboutView.swift` / `AboutViewController.swift` with 6 native SwiftUI detail views (Source Code, Changelog, Contributors & Credits, Open Source Licenses, Third-Party Dependencies, Build Information) supporting offline viewing, light/dark themes, Dynamic Type, full release version display, diagnostic copy, iOS/iPadOS/tvOS, and safe local/preview fallbacks.
+  - Updated `.github/workflows/build.yml` to inject full release version and CI metadata into `xcodebuild archive`, run metadata generator unit tests, and verify bundle metadata, license files, version consistency, secret/path hygiene, and absence of upstream publisher/ICP strings.
+  - Added `VoidLinkTests/AppMetadataTests.swift` covering metadata loading, full release version priority, diagnostic formatting, and missing/invalid resource fallbacks.
+- **2026-12-15 (`61ae78af` & subsequent docs audit) — Dependency Provenance Reorganization & Repository Documentation Suite**:
+  - Rewrote `docs/DEPENDENCIES.md` as the current-state dependency & provenance authority with standardized status definitions, platform build coverage, in-app metadata boundaries, licensing/Corresponding Source status, and remaining open tasks.
+  - Archived historical prebuilt binary audit evidence (`docs/audits/HISTORICAL_PREBUILT_DEPENDENCIES.md`) and legacy build notes (`docs/audits/HISTORICAL_BUILD_NOTES.md`), marking `libs/Build.txt`, `libs/Build-OpenSSL.txt`, and `BuildScripts/build-libopus.sh` as legacy.
+  - Added `docs/BUILD.md`, `docs/TESTING.md`, and `AGENTS.md`, streamlined bilingual `README.md`, updated `.github/ISSUE_TEMPLATE/bug_report.md` for this fork, and fixed the invalid `git merge-base` command in `docs/UPSTREAM_SYNC.md`.
+
+### Fixed
+- **2026-12-15 (`25318cc6`) — Widget Editor Presentation Guard, Default Portrait Aspect Ratio Scoping & Folded Widget Touch State**:
+  - Prevented duplicate presentation of the widget layout editor and profile selector when a single touch/slide crosses overlapping widgets (`beginWidgetToolPresentation`, fresh controller instantiation, main-thread enforcement, and presentation-failure/teardown lock release) while preserving `StreamView.resetTouchAndVirtualInputState`.
+  - Restricted the `4:7` iPhone portrait aspect ratio override (`portraitAspectRatioOverride`) strictly to `Default` base layouts (including embedded layouts using `Default`), preventing standalone custom profiles from being distorted.
+  - Fixed folded widget touch interaction state (`FoldedWidgetInteractionPolicy`) across rapid fold/unfold transitions in streaming and edit modes while respecting `FloatingJoystickController` mutual exclusion, and added `OnScreenWidgetView.releaseActiveStreamingInputState()` to release active touches, locks, auto-tap, `VirtualInputStateManager` holdings, and stick/pad inputs on fold, hide, delete, or global input reset.
+- **2026-12-15 (`f7305235`) — Deferred `embedWithDefaultLayout` Persistence & Stable Profile Selection**:
+  - Updated layout save confirmation (`LayoutSaveConfirmationState` & `presentLayoutSaveConfirmation`) so toggling `embedWithDefaultLayout` modifies temporary state only and persists on explicit confirmation, preventing side effects on cancellation, profile switch, save failure, or duplicate taps.
+  - Updated `OSCProfilesManager` (`OSCProfileSelectionResolver`) to preserve the currently selected profile by stable profile name across default template imports instead of forcing index `0`, with bounds, deletion, and fallback hardening.
+
+### Changed
+- **2026-12-15 (`85811e01`) — Ignore Python Bytecode Cache**:
+  - Added `__pycache__/` and `*.py[cod]` to `.gitignore`.
+
+---
+
+## [3.5.23-cus.rc2] - 2026-12-15 *(Pre-release)*
+
+- **Git Tag**: `v3.5.23-cus.rc2`
+- **Target Commit**: `88cf2bee2e2f8b527faf0d554a2586a573aa4555` (`15eba854..88cf2bee`)
+
+### Added
 - **2026-12-14 (`25eb279b`) — Compliance & Provenance Documentation**:
   - Added `CHANGELOG.md`, `docs/DEPENDENCIES.md`, `THIRD-PARTY-NOTICES.txt`, and verbatim `licenses/` (`LGPL-2.1.txt`, `Apache-2.0.txt`, `Swift-Runtime-Library-Exception.txt`).
   - Added GPLv3 Section 5(a) modification notices with dates to the 23 source files modified by this fork.
+  - Updated `.github/workflows/build.yml` to bundle `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt`, and `licenses/` into `Payload/VoidLink.app/`, verify their presence in the packaged IPA, record resolved SwiftPM pins from `Package.resolved`, and expand GitHub Release notes with pinned commit links and recursive submodule instructions.
 - **2026-12-14 (`18c66291`) — Source-Built Native Dependencies & CI Cache Toggle**:
   - Added `BuildScripts/build-ios-deps.sh` to build `FFmpeg 6.1.2` (`LGPL-2.1-or-later`), `SDL2 2.32.10` (`Zlib`), `Opus 1.4` (`BSD-3-Clause`), and `OpenSSL 3.3.2` (`Apache-2.0`) for iOS `arm64` directly from SHA256-verified official upstream source tarballs.
   - Replaced the prebuilt SwiftPM `OpenSSL-Package` binary target in `VoidLink.xcodeproj`, `moonlight-common.xcodeproj`, and `Package.resolved` with locally source-built static `libs/OpenSSL/lib/iOS/lib{ssl,crypto}.a`.
@@ -45,39 +76,42 @@ Dates below reflect the actual Git commit timestamps recorded in this repository
 - **2026-12-14 (`b1a209cb`) — Multi-Finger Gesture Mapping & Conflict Arbitration**:
   - Added `VoidLink/Input/GestureMappingController.swift` (`MultiFingerGestureStateMachine`, `GestureMappingController`, `GestureMappingSettingsViewController`) supporting 2- and 3-finger side-by-side press and swipe-down mapped to `CommandManager` gamepad buttons and analog triggers (`LT`/`RT`), persisted per `OSCProfile` (all unbound by default) with `NSData.self` secure-coding support in `OSCProfilesManager`.
   - Integrated gesture disambiguation with `TouchOwnershipManager` and `StreamView` (zero latency when unbound, strict 2- vs. 3-finger and press-vs.-swipe prefix disambiguation, dual-stick fallback preserving initial touch origins, and `CustomTapGestureRecognizer` suppression for soft-keyboard / right-click coexistence).
-- **2026-12-14 (`7c76d157`) — Localization, Swift/ObjC Bridging Hardening & Unit Test Suites**:
+- **2026-12-14 (`7c76d157`, `0a48ee30`) — Localization, Swift/ObjC Bridging Hardening & Unit Test Suites**:
   - Added 65 English and Simplified Chinese (`zh-Hans`) localization keys to `VoidLink/Localization/Localizable.xcstrings`.
   - Added UI-independent XCTest suites under `VoidLinkTests/` (`GridSnapEngineTests.swift`, `LayoutEditorLogicTests.swift`, `ButtonActivationTests.swift`, `FloatingJoystickAndOwnershipTests.swift`, `GestureMappingStateMachineTests.swift`) and explicit `NS_SWIFT_NAME` / `@objc` bridging annotations.
-- **2026-12-15 (`d9a4621c`) — Japanese (`ja`) Localization & Widget Label Polish (Selective Upstream Backport)**:
-  - Structurally merged Japanese (`ja`) localizations from upstream for existing fork features (`1253` keys in `Localizable.xcstrings`, `242` in `iPhone.xcstrings`, `248` in `iPad.xcstrings`) and registered `ja` in `VoidLink.xcodeproj` `knownRegions` without reintroducing EasyTier strings or `ja.lproj/InfoPlist.strings`.
-  - Merged Chinese/Hong Kong label updates for `=pressureCurve` and `=pushToTalk`.
-- **2026-12-15 (`df3c61a1`) — Backport Regression Tests & Selective Upstream Sync Workflow**:
-  - Added `VoidLinkTests/UpstreamBackportRegressionTests.swift` covering folded widget interaction policy, portrait aspect ratio scoping, deferred embedding save confirmation, and stable profile selection resolution.
-  - Updated `docs/UPSTREAM_SYNC.md` to formalize the long-term selective backport workflow, local feature protection inventory, and per-commit upstream sync ledger.
-- **2026-12-15 (`656048fb`, `aa7f839c`) — Redesigned About Screen & Automated Build Metadata Pipeline**:
-  - Removed hardcoded upstream publisher/ICP registration strings, promotional slogans, and QQ/community links from `VoidLink/AboutView.swift` and `VoidLink/Localization/Localizable.xcstrings` while preserving all upstream copyrights, attributions, and existing IAP verification logic.
-  - Added `BuildScripts/app-metadata-static.json` and stdlib-only `BuildScripts/generate-app-metadata.py` (with unit tests in `BuildScripts/tests/test_generate_app_metadata.py`) to generate `BuildMetadata/{AppMetadata.json,BuildInfo.json,Contributors.json,Dependencies.json,CHANGELOG.md}` and bundle `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt`, and `licenses/` directly into `VoidLink.app` via an Xcode Run Script Build Phase without mutating the Git working tree.
-  - Added modular `VoidLink/About/` (`AppMetadataModels.swift`, `AppMetadataLoader.swift`, `AboutComponents.swift`, `AboutDetailViews.swift`) and redesigned `AboutView.swift` / `AboutViewController.swift` with 6 native SwiftUI detail entries (Source Code, Changelog, Contributors & Credits, Open Source Licenses, Third-Party Dependencies, Build Information) supporting offline viewing, light/dark themes, Dynamic Type, full release version display, diagnostic copy, iOS/iPadOS/tvOS, and safe local/preview fallbacks.
-  - Updated `.github/workflows/build.yml` to inject full release version and CI metadata into `xcodebuild archive`, run metadata generator unit tests, and verify bundle metadata, license files, version consistency, secret/path hygiene, and absence of upstream publisher/ICP strings.
-  - Added `VoidLinkTests/AppMetadataTests.swift` covering metadata loading, full release version priority, diagnostic formatting, and missing/invalid resource fallbacks.
 
 ### Fixed
-- **2026-12-15 (`25318cc6`) — Widget Editor Presentation Guard, Default Portrait Aspect Ratio Scoping & Folded Widget Touch State**:
-  - Prevented duplicate presentation of the widget layout editor and profile selector when a single touch/slide crosses overlapping widgets (`beginWidgetToolPresentation`, fresh controller instantiation, main-thread enforcement, and presentation-failure/teardown lock release) while preserving `StreamView.resetTouchAndVirtualInputState`.
-  - Restricted the `4:7` iPhone portrait aspect ratio override (`portraitAspectRatioOverride`) strictly to `Default` base layouts (including embedded layouts using `Default`), preventing standalone custom profiles from being distorted.
-  - Fixed folded widget touch interaction state (`FoldedWidgetInteractionPolicy`) across rapid fold/unfold transitions in streaming and edit modes while respecting `FloatingJoystickController` mutual exclusion, and added `OnScreenWidgetView.releaseActiveStreamingInputState()` to release active touches, locks, auto-tap, `VirtualInputStateManager` holdings, and stick/pad inputs on fold, hide, delete, or global input reset.
-- **2026-12-15 (`f7305235`) — Deferred `embedWithDefaultLayout` Persistence & Stable Profile Selection**:
-  - Updated layout save confirmation (`LayoutSaveConfirmationState` & `presentLayoutSaveConfirmation`) so toggling `embedWithDefaultLayout` modifies temporary state only and persists on explicit confirmation, preventing side effects on cancellation, profile switch, save failure, or duplicate taps.
-  - Updated `OSCProfilesManager` (`OSCProfileSelectionResolver`) to preserve the currently selected profile by stable profile name across default template imports instead of forcing index `0`, with bounds, deletion, and fallback hardening.
+- **2026-12-15 (`6809c6b6`) — CI `pipefail` SIGPIPE Handling**:
+  - Avoided `SIGPIPE` under `set -o pipefail` when checking static library symbols and IPA archive entries with `grep -q` in `BuildScripts/build-ios-deps.sh` and `.github/workflows/build.yml`.
+- **2026-12-15 (`dbcdd2bb`, `88cf2bee`) — Xcode 26 Swift / ObjC Compilation Fixes**:
+  - Resolved Swift access control, double-optional unwrapping, flattened optional chaining, and Objective-C initializer compilation errors.
+
+---
+
+## [3.5.23-cus.rc1] - 2026-12-14 *(Pre-release)*
+
+- **Git Tag**: `v3.5.23-cus.rc1`
+- **Target Commit**: `15eba8547d1d8b6c27e5fae2d9e821e186108cc0` (`201ecd73..15eba854`)
+
+### Added
+- **2026-12-14 (`3d9bfe9f`) — Optional Automatic Interactive Guides & Immediate Guide Termination**:
+  - Added a global setting toggle **Show Interactive Guides Automatically** (`自动显示教程引导`) under `Settings > Others` (`SettingsSwiftUI.swift`, `TemporarySettings.swift`), enabled by default and persisted via an app/guide-version-independent `UserDefaults` key.
+  - Suppressed all automatic onboarding triggers (`HostCardOnboarding`, `StreamViewOnboarding`, stream widget onboarding, `MagnifierOnboarding`, `LayoutEditorOnboarding`) and related side effects (such as gamepad overlay suppression) when disabled, while preserving manual guide restart in `LayoutOnScreenControlsViewController.swift`.
+  - Added an always-available immediate **End Guide** action across all interactive onboarding modules (`Onboarding.swift`), cleaning up overlays, gesture interceptors, timers, `CADisplayLink`, probes, and temporary states and recording completion for the current guide version without disabling the global toggle.
+  - Added localization entries across supported languages in `VoidLink/Localization/Localizable.xcstrings`.
+- **2026-12-14 (`2f2f642d`) — Fork Notice Documentation**:
+  - Added bilingual Fork Notice to `README.md` declaring the upstream repository, fork branch (`dev`), and changes relative to upstream.
+- **2026-12-14 (`b785572c`) — Manual Unsigned IPA Build & GitHub Release Workflow**:
+  - Added shared Xcode scheme `VoidLink.xcodeproj/xcshareddata/xcschemes/VoidLink.xcscheme` and updated `.gitignore` so `.github/` and shared schemes are tracked.
+  - Reworked `.github/workflows/build.yml` to a manual `workflow_dispatch` workflow (**Build & Release Unsigned IPA**) targeting `macos-26` / Xcode 26 (`iphoneos`, `arm64`, `Release`, unsigned), validating version inputs, mapping 2/3/4-part versions to valid iOS `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` values, packaging `VoidLink-<version>-unsigned.ipa` + SHA256, and creating GitHub Releases tagged `v<version>` pinned to the exact built commit SHA without overwriting existing tags/releases.
+- **2026-12-14 (`c011f2db`) — Upstream Sync Maintenance Documentation**:
+  - Added `docs/UPSTREAM_SYNC.md` documenting removed EasyTier modules, original integration entry points, high-conflict files for future upstream syncs, and anti-regression verification commands.
 
 ### Changed
 - **2026-12-14 (`85a52319`) — SemVer Prerelease Version Support in CI**:
   - Extended version validation in `.github/workflows/build.yml` to accept optional SemVer-style prerelease suffixes (e.g. `3.5.23-cus.rc1`, `3.5.23.1-beta.2`) while mapping the numeric core to iOS `CFBundleShortVersionString` / `CFBundleVersion` and automatically passing `--prerelease` to `gh release create` for suffixed versions.
 - **2026-12-14 (`15eba854`) — Embedded Framework Signature Stripping in CI**:
-  - Updated `.github/workflows/build.yml` to strip inherited upstream code signatures (`codesign --remove-signature` and `_CodeSignature` / `CodeResources` cleanup) from prebuilt embedded frameworks/dylibs (such as SPM `OpenSSL.framework`) during IPA staging before running unsigned verification checks.
-- **2026-12-14 (Compliance & CI Packaging Update)**:
-  - Refined `README.md` to clearly separate this unofficial fork from upstream App Store / TestFlight channels and upstream `Integration` branch references while preserving all upstream attribution and contributor credits.
-  - Updated `.github/workflows/build.yml` to bundle `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt`, and `licenses/` into `Payload/VoidLink.app/`, verify their presence in the packaged IPA, record resolved SPM dependency versions/commits from `Package.resolved`, and expand GitHub Release notes with pinned commit links, recursive submodule source checkout instructions, third-party source references, and prebuilt-binary compliance caveats.
+  - Updated `.github/workflows/build.yml` to strip inherited upstream code signatures (`codesign --remove-signature` and `_CodeSignature` / `CodeResources` cleanup) from embedded frameworks/dylibs during IPA staging before running unsigned verification checks. *(Historical note: originally motivated by the prebuilt SwiftPM `OpenSSL.framework`, which was later removed in `v3.5.23-cus.rc2`; the fallback stripping safeguard remains in CI.)*
 
 ### Removed
 - **2026-12-14 (`c011f2db`) — Built-in EasyTier Integration Removed**:
@@ -89,33 +123,36 @@ Dates below reflect the actual Git commit timestamps recorded in this repository
 
 ---
 
-## Commit Chronology (Fork Base -> `dev`)
+## Commit Chronology (Fork Base → `dev`)
 
-| Date | Commit | Summary |
-| --- | --- | --- |
-| `2026-12-13` | `201ecd73` | *(Upstream base)* `Merge pull request #259 from JBsitekr/korean-localization` |
-| `2026-12-14` | `3d9bfe9f` | `feat: add optional automatic interactive guides setting and immediate guide termination` |
-| `2026-12-14` | `2f2f642d` | `docs: add fork notice and document changes relative to upstream` |
-| `2026-12-14` | `b785572c` | `ci: build and release unsigned iOS IPA via manual workflow` |
-| `2026-12-14` | `c011f2db` | `chore: remove built-in EasyTier integration and dependencies` |
-| `2026-12-14` | `85a52319` | `ci: support SemVer prerelease suffixes in release version input` |
-| `2026-12-14` | `15eba854` | `ci: strip inherited signatures from prebuilt embedded frameworks before IPA packaging` |
-| `2026-12-14` | `25eb279b` | `docs(compliance): add dependency audit, third-party notices, changelog, and CI license bundling` |
-| `2026-12-14` | `18c66291` | `ci: build FFmpeg, SDL2, Opus, and OpenSSL from official sources with cache toggle` |
-| `2026-12-14` | `7c433067` | `feat(layout-editor): add configurable grid snapping and unified alignment guidelines` |
-| `2026-12-14` | `d3a069aa` | `feat(layout-editor): overhaul selection, pinch resize, quick action bar, overlap cycling, and unified undo` |
-| `2026-12-14` | `1b8fff50` | `feat(input): add long-press lock, continuous auto-tap, and multi-source virtual input ownership` |
-| `2026-12-14` | `2eaf41d4` | `feat(input): add unified touch ownership manager and floating joystick mode` |
-| `2026-12-14` | `b1a209cb` | `feat(input): add multi-finger gesture mapping state machine, config UI, and conflict arbitration` |
-| `2026-12-14` | `7c76d157` | `test(input,layout-editor): add localization, Swift/ObjC bridging hardening, and unit test suites` |
-| `2026-12-14` | `0a48ee30` | `docs: update README and CHANGELOG for virtual gamepad, layout editor, and touch input enhancements` |
-| `2026-12-15` | `6809c6b6` | `fix(ci): avoid SIGPIPE under pipefail when checking symbols and IPA entries with grep -q` |
-| `2026-12-15` | `dbcdd2bb` | `fix(build): resolve Swift access control, double-optional unwrap, and ObjC init errors` |
-| `2026-12-15` | `88cf2bee` | `fix(build): remove redundant second optional unwrap on flattened optional chaining` |
-| `2026-12-15` | `25318cc6` | `fix(widgets): backport editor guard, portrait ratio scoping, and folded touch fixes` |
-| `2026-12-15` | `f7305235` | `fix(layout-editor,profiles): defer embed persistence and preserve selected profile by name` |
-| `2026-12-15` | `d9a4621c` | `feat(i18n): merge Japanese localization and widget label polish without EasyTier strings` |
-| `2026-12-15` | `df3c61a1` | `test(backport): add regression tests for folded policy, aspect ratio, save confirmation, and profile selection` |
-| `2026-12-15` | `959fa639` | `docs(sync,changelog): adopt selective upstream backport workflow and log 2026-12-15 sync` |
-| `2026-12-15` | `656048fb` | `feat(build-metadata): add unified AppMetadata generator, CI injection, and verification` |
-| `2026-12-15` | `aa7f839c` | `feat(about): remove upstream publisher/ICP info and redesign About UI with AppMetadata` |
+| Date | Commit | Tag / Scope | Summary |
+| --- | --- | --- | --- |
+| `2026-12-13` | `201ecd73` | *(Upstream base)* | `Merge pull request #259 from JBsitekr/korean-localization` |
+| `2026-12-14` | `3d9bfe9f` | `v3.5.23-cus.rc1` | `feat: add optional automatic interactive guides setting and immediate guide termination` |
+| `2026-12-14` | `2f2f642d` | `v3.5.23-cus.rc1` | `docs: add fork notice and document changes relative to upstream` |
+| `2026-12-14` | `b785572c` | `v3.5.23-cus.rc1` | `ci: build and release unsigned iOS IPA via manual workflow` |
+| `2026-12-14` | `c011f2db` | `v3.5.23-cus.rc1` | `chore: remove built-in EasyTier integration and dependencies` |
+| `2026-12-14` | `85a52319` | `v3.5.23-cus.rc1` | `ci: support SemVer prerelease suffixes in release version input` |
+| `2026-12-14` | `15eba854` | **`v3.5.23-cus.rc1`** | `ci: strip inherited signatures from prebuilt embedded frameworks before IPA packaging` |
+| `2026-12-14` | `25eb279b` | `v3.5.23-cus.rc2` | `docs(compliance): add dependency audit, third-party notices, changelog, and CI license bundling` |
+| `2026-12-14` | `18c66291` | `v3.5.23-cus.rc2` | `ci: build FFmpeg, SDL2, Opus, and OpenSSL from official sources with cache toggle` |
+| `2026-12-14` | `7c433067` | `v3.5.23-cus.rc2` | `feat(layout-editor): add configurable grid snapping and unified alignment guidelines` |
+| `2026-12-14` | `d3a069aa` | `v3.5.23-cus.rc2` | `feat(layout-editor): overhaul selection, pinch resize, quick action bar, overlap cycling, and unified undo` |
+| `2026-12-14` | `1b8fff50` | `v3.5.23-cus.rc2` | `feat(input): add long-press lock, continuous auto-tap, and multi-source virtual input ownership` |
+| `2026-12-14` | `2eaf41d4` | `v3.5.23-cus.rc2` | `feat(input): add unified touch ownership manager and floating joystick mode` |
+| `2026-12-14` | `b1a209cb` | `v3.5.23-cus.rc2` | `feat(input): add multi-finger gesture mapping state machine, config UI, and conflict arbitration` |
+| `2026-12-14` | `7c76d157` | `v3.5.23-cus.rc2` | `test(input,layout-editor): add localization, Swift/ObjC bridging hardening, and unit test suites` |
+| `2026-12-14` | `0a48ee30` | `v3.5.23-cus.rc2` | `docs: update README and CHANGELOG for virtual gamepad, layout editor, and touch input enhancements` |
+| `2026-12-15` | `6809c6b6` | `v3.5.23-cus.rc2` | `fix(ci): avoid SIGPIPE under pipefail when checking symbols and IPA entries with grep -q` |
+| `2026-12-15` | `dbcdd2bb` | `v3.5.23-cus.rc2` | `fix(build): resolve Swift access control, double-optional unwrap, and ObjC init errors` |
+| `2026-12-15` | `88cf2bee` | **`v3.5.23-cus.rc2`** | `fix(build): remove redundant second optional unwrap on flattened optional chaining` |
+| `2026-12-15` | `25318cc6` | `Unreleased` | `fix(widgets): backport editor guard, portrait ratio scoping, and folded touch fixes` |
+| `2026-12-15` | `f7305235` | `Unreleased` | `fix(layout-editor,profiles): defer embed persistence and preserve selected profile by name` |
+| `2026-12-15` | `d9a4621c` | `Unreleased` | `feat(i18n): merge Japanese localization and widget label polish without EasyTier strings` |
+| `2026-12-15` | `df3c61a1` | `Unreleased` | `test(backport): add regression tests for folded policy, aspect ratio, save confirmation, and profile selection` |
+| `2026-12-15` | `959fa639` | `Unreleased` | `docs(sync,changelog): adopt selective upstream backport workflow and log 2026-12-15 sync` |
+| `2026-12-15` | `656048fb` | `Unreleased` | `feat(build-metadata): add unified AppMetadata generator, CI injection, and verification` |
+| `2026-12-15` | `aa7f839c` | `Unreleased` | `feat(about): remove upstream publisher/ICP info and redesign About UI with AppMetadata` |
+| `2026-12-15` | `42d9a0ee` | `Unreleased` | `docs: document redesigned About screen, AppMetadata pipeline, and upstream protection rules` |
+| `2026-12-15` | `85811e01` | `Unreleased` | `chore(gitignore): ignore Python bytecode cache directories` |
+| `2026-12-15` | `61ae78af` | `Unreleased` | `docs(dependencies): update provenance docs, archive historical audit, and add AGENTS.md` |

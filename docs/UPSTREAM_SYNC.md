@@ -145,6 +145,7 @@
 | `VoidLink/Input/StreamView.m` | 本地集成了 `TouchOwnershipManager`、`FloatingJoystickController`、`GestureMappingController` 与统一输入清理 | 移植上游触控或布局重载修复时，保持 `resetTouchAndVirtualInputState` 与自由摇杆互斥调用顺序。 |
 | `VoidLink/Onboarding.swift` | 本地实现了全局自动引导开关与全模块即时 `End Guide` | 默认跳过上游 Onboarding 交互改版与重启流，仅按需吸收不冲突的底层安全修复。 |
 | `VoidLink/AboutView.swift`、`AboutViewController.swift`、`VoidLink/About/*` | About 页面与 `AppMetadata` 归属体系由当前 Fork 独立维护 | 跳过上游 About 页面 UI/宣传/备案/社区入口修改，严禁恢复上游官方公司、备案号或商业推广文案。 |
+| `VoidLink/Utility/Logger.{h,m}`、`VoidLink/Diagnostics/*`、`AGENTS.md` | 统一日志与运行时诊断体系由当前 Fork 独立维护（遵循 `docs/LOGGING_GUIDELINES.md`） | 严禁恢复旧版 `#ifdef DEBUG` 编译移除 Release 日志机制、严禁引入重复 Logger 或恢复 EasyTier 耦合诊断模块；上游新增日志调用须适配 `AppLogger` / `VLLog*`，上游高频路径日志变更须通过性能审查，上游新增业务功能须补齐必要诊断覆盖。 |
 | `VoidLink/Localization/Localizable.xcstrings`、`mul.lproj/*.xcstrings` | 删除了 68 条 EasyTier 文案，新增了 65+ 条本 fork 文案 | 必须采用结构化 JSON 合并，仅处理当前 `dev` 存在的有效 Key，绝不整文件覆盖。 |
 | `VoidLink.xcodeproj/project.pbxproj` | 移除了 EasyTier 与 SPM `OpenSSL-Package`，新增本地 `LayoutEditor/`、`Input/` 源码与共享 Scheme | 仅增量增删非冲突引用（如新语言 `knownRegions` 或新独立源文件），严禁回流 EasyTier 或 `OpenSSL-Package`。 |
 
@@ -170,8 +171,9 @@ git grep -nE 'VoidLinkEasyTier|Embed ET Payload|NSCameraUsageDescription' -- Voi
 # 4. 检查应用源码与本地化未重新引入上游官方公司或 ICP 备案字符串
 git grep -nE '17012590|创图|加入QQ群' -- VoidLink/ VoidLink.xcodeproj/
 
-# 5. 运行元数据生成脚本单元测试
+# 5. 运行元数据生成与日志规范脚本单元测试及策略检查
 python3 -m unittest discover -s BuildScripts/tests -p 'test_*.py' -v
+python3 BuildScripts/check-logging-policy.py
 ```
 
 ### 5.2 架构兼容性与工程完整性检查
