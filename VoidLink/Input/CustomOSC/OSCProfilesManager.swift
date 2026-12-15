@@ -11,6 +11,31 @@
 
 import UIKit
 
+struct OSCProfileSelectionResolver {
+    /// Resolves the target selected profile index from an ordered list of profile names,
+    /// prioritizing stable profile name identity before falling back to a previous index,
+    /// the Default profile, or index 0.
+    static func resolveSelectedIndex(
+        in profileNames: [String],
+        preferredName: String?,
+        fallbackIndex: Int?,
+        defaultProfileName: String = "Default"
+    ) -> Int? {
+        guard !profileNames.isEmpty else { return nil }
+        if let preferredName, !preferredName.isEmpty,
+           let matchedIndex = profileNames.firstIndex(of: preferredName) {
+            return matchedIndex
+        }
+        if let fallbackIndex, fallbackIndex >= 0, fallbackIndex < profileNames.count {
+            return fallbackIndex
+        }
+        if let defaultIndex = profileNames.firstIndex(of: defaultProfileName) {
+            return defaultIndex
+        }
+        return 0
+    }
+}
+
 @objcMembers
 class OSCProfilesManager: NSObject {
     private static let profilesDefaultsKey = "OSCProfiles"
@@ -116,19 +141,20 @@ class OSCProfilesManager: NSObject {
 
     func deleteCurrentSelectedProfile() {
         let profiles = getAllProfiles()
+        guard profiles.count > 0 else { return }
         var selectedIndex = getIndexOfSelectedProfile()
 
-        if selectedIndex != 0 {
+        if selectedIndex > 0, selectedIndex < profiles.count {
             profiles.removeObject(at: selectedIndex)
         } else {
             NSLog("Default profile!")
         }
 
-        selectedIndex -= 1
-        if selectedIndex < 0 {
-            selectedIndex = 0
+        for case let profile as OSCProfile in profiles {
+            profile.isSelected = false
         }
 
+        selectedIndex = min(max(0, selectedIndex - 1), profiles.count - 1)
         if let newSelectedProfile = profiles[safe: selectedIndex] as? OSCProfile {
             newSelectedProfile.isSelected = true
         }
@@ -264,9 +290,18 @@ class OSCProfilesManager: NSObject {
         return decodeProfiles(from: encoded).compactMap { $0 as? OSCProfile }.first { $0.name == "Default" }
     }
 
-    func importDefaultTemplates(selectedIndex: UInt32? = nil) {
+    func importDefaultTemplates(selectedIndex: UInt32? = nil, selectedProfileName: String? = nil) {
         guard let filePath = Bundle.main.path(forResource: (PublicUtils.isIPhone && !PublicUtils.isFoldableRAMCached) ? "widgetTemplatesIPhone" : "widgetTemplates", ofType: "bin") else {
             return
+        }
+
+        let existingProfiles = getAllProfiles()
+        var preImportSelectedProfile: OSCProfile?
+        var preImportSelectedIndex: Int?
+        for (idx, element) in existingProfiles.enumerated() {
+            guard let profile = element as? OSCProfile, profile.isSelected else { continue }
+            preImportSelectedProfile = profile
+            preImportSelectedIndex = idx
         }
 
         do {
@@ -276,8 +311,27 @@ class OSCProfilesManager: NSObject {
                 let templateNames = decodeProfiles(from: profilesEncoded).compactMap { ($0 as? OSCProfile)?.name }
                 importEncodedProfiles(profilesEncoded)
                 UserDefaults.standard.set(Array(Set(templateNames)).sorted(), forKey: Self.templateProfileNamesKey)
-                if let selectedIndex = selectedIndex {
-                    setProfileToSelected(selectedIndex)
+
+                let updatedProfiles = getAllProfiles()
+                let updatedNames = updatedProfiles.compactMap { ($0 as? OSCProfile)?.name }
+                let preferredName: String?
+                let fallbackIndex: Int?
+                if let selectedProfileName {
+                    preferredName = selectedProfileName
+                    fallbackIndex = selectedIndex.map(Int.init) ?? preImportSelectedIndex
+                } else if let selectedIndex {
+                    preferredName = nil
+                    fallbackIndex = Int(selectedIndex)
+                } else {
+                    preferredName = preImportSelectedProfile?.name
+                    fallbackIndex = preImportSelectedIndex
+                }
+                if let resolvedIndex = OSCProfileSelectionResolver.resolveSelectedIndex(
+                    in: updatedNames,
+                    preferredName: preferredName,
+                    fallbackIndex: fallbackIndex
+                ) {
+                    setProfileToSelected(UInt32(resolvedIndex))
                 }
             }
         } catch {
@@ -361,27 +415,46 @@ class OSCProfilesManager: NSObject {
         var profiles = getAllProfiles()
         let defaults = UserDefaults.standard
         let needImportDefaultTemplates = defaults.object(forKey: Self.widgetProfileUpdatedKey) == nil
-        
-        var selectedIndex: UInt32 = 0
-        for case let profile as OSCProfile in profiles where profile.isSelected {
-            selectedIndex = UInt32(profiles.index(of: profile))
+
+        var selectedProfile: OSCProfile?
+        var selectedIndex: Int?
+        for (idx, element) in profiles.enumerated() {
+            guard let profile = element as? OSCProfile, profile.isSelected else { continue }
+            selectedProfile = profile
+            selectedIndex = idx
         }
-        
+
         let currentProfileCount = profiles.count
 
         if (currentProfileCount == 0 || needImportDefaultTemplates) && !GenericUtils.pencilProPurchaseProcessedWithImportingWidgetTemplates {
-            // selectedIndex = currentProfileCount == 0 ? 0 : selectedIndex
-            selectedIndex = currentProfileCount == 0 ? 0 : 0 // set selected to index 0 for widget onboarding
-            importDefaultTemplates(selectedIndex: selectedIndex)
+            let preservedName = currentProfileCount == 0 ? nil : selectedProfile?.name
+            let preservedIndex: UInt32? = currentProfileCount == 0 ? 0 : selectedIndex.map(UInt32.init)
+            importDefaultTemplates(selectedIndex: preservedIndex, selectedProfileName: preservedName)
             defaults.set(true, forKey: Self.widgetProfileUpdatedKey)
             defaults.synchronize()
             profiles = getAllProfiles()
         }
 
-        
-        return profiles[Int(selectedIndex)] as! OSCProfile
+        let profileObjects = profiles.compactMap { $0 as? OSCProfile }
+        if let active = profileObjects.first(where: { $0.isSelected }) {
+            return active
+        }
 
-        // return (profiles.firstObject as? OSCProfile) ?? OSCProfile(name: "", buttonStates: NSMutableArray(), isSelected: false)
+        let profileNames = profileObjects.map(\.name)
+        if let resolvedIndex = OSCProfileSelectionResolver.resolveSelectedIndex(
+            in: profileNames,
+            preferredName: selectedProfile?.name,
+            fallbackIndex: selectedIndex
+        ), let resolvedProfile = profiles[safe: resolvedIndex] as? OSCProfile {
+            setProfileToSelected(UInt32(resolvedIndex))
+            return resolvedProfile
+        }
+
+        if let firstProfile = profiles.firstObject as? OSCProfile {
+            return firstProfile
+        }
+        let fallbackProfile: OSCProfile = OSCProfile(name: "Default", buttonStates: NSMutableArray(), isSelected: true)
+        return fallbackProfile
     }
 
     func getIndexOfSelectedProfile() -> Int {
@@ -399,10 +472,18 @@ class OSCProfilesManager: NSObject {
 
     func setProfileToSelected(_ tableIndex: UInt32) {
         let profiles = getAllProfiles()
+        guard profiles.count > 0 else { return }
+
+        let profileNames = profiles.compactMap { ($0 as? OSCProfile)?.name }
+        let resolvedIndex = OSCProfileSelectionResolver.resolveSelectedIndex(
+            in: profileNames,
+            preferredName: nil,
+            fallbackIndex: Int(tableIndex)
+        ) ?? 0
 
         for (idx, element) in profiles.enumerated() {
             guard let profile = element as? OSCProfile else { continue }
-            profile.isSelected = idx == Int(tableIndex)
+            profile.isSelected = idx == resolvedIndex
         }
 
         persistProfiles(profiles)

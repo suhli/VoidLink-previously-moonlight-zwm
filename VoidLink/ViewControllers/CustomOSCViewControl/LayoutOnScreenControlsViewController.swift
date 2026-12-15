@@ -14,6 +14,29 @@
 
 import UIKit
 
+struct LayoutSaveConfirmationState: Equatable {
+    let targetProfileName: String
+    let originalEmbedWithDefaultLayout: Bool
+    var pendingEmbedWithDefaultLayout: Bool
+    let saveSucceeded: Bool
+    let generation: UInt64
+
+    mutating func toggleEmbedding() {
+        guard saveSucceeded else { return }
+        pendingEmbedWithDefaultLayout.toggle()
+    }
+
+    func shouldPersistEmbedding(currentSelectedProfileName: String?, currentPersistedEmbedding: Bool) -> Bool {
+        guard saveSucceeded,
+              let currentSelectedProfileName,
+              currentSelectedProfileName == targetProfileName,
+              currentSelectedProfileName != "Default" else {
+            return false
+        }
+        return currentPersistedEmbedding != pendingEmbedWithDefaultLayout
+    }
+}
+
 @objcMembers
 final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidgetView.OnScreenWidgetLayoutUpdateDelegate, UITextFieldDelegate {
     private enum AlphaSliderMode: Int {
@@ -308,6 +331,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         UIColor.black.withAlphaComponent(layoutEditorOnboardingActive ? 0.77 : 0.5)
     }
     private weak var onboardingSaveAlert: UIAlertController?
+    private var saveConfirmationGeneration: UInt64 = 0
     private weak var onboardingWidgetPicker: WidgetPickerViewController?
     private weak var onboardingCreatedWidget: OnScreenWidgetView?
     // MARK: - Layout editor onboarding: size limits and gesture probes
@@ -646,6 +670,8 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     override func viewWillDisappear(_ animated: Bool) {
+        saveConfirmationGeneration &+= 1
+        onboardingSaveAlert = nil
         OnScreenWidgetView.editMode = false
         OnScreenWidgetView.isTweakingHighlight = false
         for case let widget as OnScreenWidgetView in onScreenWidgetViews {
@@ -726,6 +752,8 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
                 NotificationCenter.default.post(name: Notification.Name("GameProfileSelectedNotification"), object: oscProfile)
             }
             
+            self.saveConfirmationGeneration &+= 1
+            self.onboardingSaveAlert = nil
             self.loadWidgets(from: oscProfile)
             self.hasSavedSinceLastWidgetReload = false
             self.layoutUndoManager.clear()
@@ -1993,25 +2021,63 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
                                                             layoutOrientation: editorWidgetLayoutOrientation ?? (view.bounds.width >= view.bounds.height ? .landscape : .portrait))
         hasSavedSinceLastWidgetReload = success
         guard sender != nil else { return }
+        guard !isBeingDismissed, view.window != nil, presentedViewController == nil else { return }
+        saveConfirmationGeneration &+= 1
+        let selectedProfile = profilesManager.getSelectedProfile()
+        let confirmationState = LayoutSaveConfirmationState(
+            targetProfileName: selectedProfile.name,
+            originalEmbedWithDefaultLayout: selectedProfile.embedWithDefaultLayout,
+            pendingEmbedWithDefaultLayout: selectedProfile.embedWithDefaultLayout,
+            saveSucceeded: success,
+            generation: saveConfirmationGeneration
+        )
+        presentLayoutSaveConfirmation(state: confirmationState)
+    }
+
+    private func presentLayoutSaveConfirmation(state: LayoutSaveConfirmationState) {
+        let success = state.saveSucceeded
         let message = success
             ? LocalizationHelper.localizedString(forKey: "profileSaveTip")
             : LocalizationHelper.localizedString(forKey: "Profile Default can not be overwritten")
         let alert = UIAlertController(title: success ? LocalizationHelper.localizedString(forKey: "Profile updated successfully") : "", message: message, preferredStyle: .alert)
         if success {
-            let isEmbedded = profilesManager.getSelectedProfile().embedWithDefaultLayout
-            let embeddingTitle = isEmbedded ? "Cancel embedding".localized : "Embed with default layout".localized
-            alert.addAction(UIAlertAction(title: embeddingTitle, style: .default) { [weak self] _ in
+            let embeddingTitle = state.pendingEmbedWithDefaultLayout ? "Cancel embedding".localized : "Embed with default layout".localized
+            alert.addAction(UIAlertAction(title: embeddingTitle, style: .default) { [weak self, weak alert] _ in
                 guard let self else { return }
-                let profile = self.profilesManager.getSelectedProfile()
-                profile.embedWithDefaultLayout = !isEmbedded
-                self.profilesManager.replaceSelectedProfile(with: profile, overwriteDefault: false)
+                var nextState = state
+                nextState.toggleEmbedding()
                 self.onboardingSaveAlert = nil
-                self.layoutEditorOnboarding?.layoutEditorOnboardingDidPerform(.layoutSaveConfirmed)
+                let presentNext = { [weak self] in
+                    guard let self,
+                          self.saveConfirmationGeneration == nextState.generation,
+                          !self.isBeingDismissed,
+                          self.view.window != nil,
+                          self.presentedViewController == nil else {
+                        return
+                    }
+                    self.presentLayoutSaveConfirmation(state: nextState)
+                }
+                // UIAlertAction dismisses its alert. Rebuild after dismissal with
+                // the pending choice; persist only when the user confirms.
+                if let alert, alert.presentingViewController != nil {
+                    alert.dismiss(animated: false, completion: presentNext)
+                } else {
+                    DispatchQueue.main.async(execute: presentNext)
+                }
             })
         }
         alert.addAction(UIAlertAction(title: LocalizationHelper.localizedString(forKey: "Ok"), style: .default) { [weak self] _ in
-            self?.onboardingSaveAlert = nil
-            if success { self?.layoutEditorOnboarding?.layoutEditorOnboardingDidPerform(.layoutSaveConfirmed) }
+            guard let self else { return }
+            if self.saveConfirmationGeneration == state.generation && success {
+                let profile = self.profilesManager.getSelectedProfile()
+                if state.shouldPersistEmbedding(currentSelectedProfileName: profile.name,
+                                                currentPersistedEmbedding: profile.embedWithDefaultLayout) {
+                    profile.embedWithDefaultLayout = state.pendingEmbedWithDefaultLayout
+                    self.profilesManager.replaceSelectedProfile(with: profile, overwriteDefault: false)
+                }
+            }
+            self.onboardingSaveAlert = nil
+            if success { self.layoutEditorOnboarding?.layoutEditorOnboardingDidPerform(.layoutSaveConfirmed) }
         })
         if success { onboardingSaveAlert = alert }
         present(alert, animated: true) { [weak self] in
@@ -4144,6 +4210,7 @@ extension LayoutOnScreenControlsViewController: LayoutEditorOnboardingGeometryPr
         let finish = { [weak self] in
             guard let self else { return }
             self.onboardingWidgetPicker = nil
+            self.saveConfirmationGeneration &+= 1
             self.onboardingSaveAlert = nil
             self.toolbarStackView.isHidden = false
             self.toolbarRootView.isHidden = false
@@ -4188,6 +4255,7 @@ extension LayoutOnScreenControlsViewController: LayoutEditorOnboardingGeometryPr
             restoreOnboardingResizeLimits()
             onboardingCreatedWidget = nil
             onboardingWidgetPicker = nil
+            saveConfirmationGeneration &+= 1
             onboardingSaveAlert = nil
             layoutEditorOnboarding = nil
         }
