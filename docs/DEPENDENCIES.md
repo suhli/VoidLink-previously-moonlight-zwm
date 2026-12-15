@@ -11,6 +11,8 @@
 > - **OpenSSL `3.3.2`**（`Apache-2.0`，静态库 `libssl.a` + `libcrypto.a`，已彻底移除第三方预编译 SPM `OpenSSL-Package`）
 >
 > 仓库 `libs/{FFmpeg,SDL2,opus}` 目录中仍保留继承自上游的历史静态库（为减少与 `upstream/Integration` 合并冲突），但在 CI 构建期间会被 `BuildScripts/build-ios-deps.sh --install-only` 用源码构建产物完整覆盖并做 SHA256 一致性校验，**历史预编译二进制不再进入 CI 产出的 IPA**。下文同时保留对历史预编译二进制的审计记录以供溯源参考。
+>
+> **应用内离线元数据同步**：自 `2026-12-15` 起，Xcode 构建阶段与 CI 共同调用 `BuildScripts/generate-app-metadata.py`，从 `BuildScripts/build-ios-deps.sh`、`build/deps-ios-arm64/manifest.txt`、`.gitmodules`、`Package.resolved` 及 `VoidLink.xcodeproj/project.pbxproj` 自动生成 `BuildMetadata/Dependencies.json` 并随 `LICENSE.txt`、`THIRD-PARTY-NOTICES.txt`、`licenses/` 一同打包进 `VoidLink.app`，供应用内 About 页面离线查看（并准确区分直接依赖、传递依赖、源码内联依赖以及未参与当前目标构建的仓库文件）。
 
 ---
 

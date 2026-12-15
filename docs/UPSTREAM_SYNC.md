@@ -90,15 +90,25 @@
 - **Core Data 历史兼容约束（不可破坏）**：
   - `VoidLink/Limelight.xcdatamodeld/VoidLink v1.0.xcdatamodel/contents` 中的可选属性 `virtualIP` 与 `VoidLink/Database/DataManager.swift` 中的历史迁移兼容项 `virtualIPAttribute` **必须继续保留**（不读取、不写入），确保已有用户升级后不破坏本地数据库。
 
-### 2.5 构建、依赖、合规与发布体系
+### 2.5 About 页面、项目归属与构建元数据体系（本 Fork 独立维护）
+
+- **核心文件**：`VoidLink/AboutView.swift`、`VoidLink/AboutViewController.swift`、`VoidLink/About/{AppMetadataModels,AppMetadataLoader,AboutComponents,AboutDetailViews}.swift`、`BuildScripts/app-metadata-static.json`、`BuildScripts/generate-app-metadata.py`、`BuildScripts/tests/test_generate_app_metadata.py`、`VoidLinkTests/AppMetadataTests.swift`。
+- **必须保护**：
+  - About 页面及项目归属信息由当前 Fork **完全独立维护**，明确标识非官方个人 Fork 身份、`Moonlight iOS → VoidLink → 当前 Fork` 来源关系、GPL-3.0 许可及 Moonlight / VoidLink 原作者版权归属。
+  - 保留统一 `BuildMetadata/` 生成与打包流程（Xcode `Generate App Metadata & Licenses` Run Script Build Phase + CI 完整 Release 版本注入与 `--verify-bundle` 产物校验），不得将每次构建生成的动态元数据提交到 Git 工作区。
+- **明确拒绝（未来 Backport 严禁恢复）**：
+  - 上游官方公司名称（如 `福州创图信息技术有限公司`）、ICP 备案号（如 `闽ICP备17012590号-3A`）、原官方发行宣传文案以及 About 页面内的官方社区、QQ 群、推广或捐赠入口。
+
+### 2.6 构建、依赖、合规与发布体系
 
 - **原生依赖全源码构建**：保留 `BuildScripts/build-ios-deps.sh`（从官方 SHA256 校验源码包构建 `FFmpeg 6.1.2`、`SDL2 2.32.10`、`Opus 1.4`、`OpenSSL 3.3.2`）及 `VoidLink.xcodeproj` / `moonlight-common.xcodeproj` / `Package.resolved` 中移除预编译 SPM `OpenSSL-Package` 的配置（详见 `docs/DEPENDENCIES.md`）。
 - **CI 与未签名 IPA 发布**：保留 `.github/workflows/build.yml`（手动指定版本号含 SemVer prerelease、`discard_cache` 缓存开关、剥离嵌入式框架签名、打包 `LICENSE.txt` / `THIRD-PARTY-NOTICES.txt` / `licenses/`、EasyTier 产物强制拦截与 unsigned 校验）及共享 Scheme `VoidLink.xcodeproj/xcshareddata/xcschemes/VoidLink.xcscheme`。
 - **回归单元测试**：保留并持续维护 `VoidLinkTests/` 下全部 UI 无关 XCTest 套件。
 
-### 2.6 明确默认跳过项
+### 2.7 明确默认跳过项
 
 - EasyTier 及其依赖、构建阶段、相机权限（`NSCameraUsageDescription` / `*.lproj/InfoPlist.strings`）与本地化文案。
+- 上游 About 页面改动中包含的官方公司名称、ICP 备案号、宣传文案、社区/QQ 群及商业推广入口。
 - 上游新版 Onboarding 及引导重启机制。
 - 上游默认控件二进制模板（`VoidLink/PresetConfigs/widgetTemplates*.bin`）及其强制刷新 token（`widgetProfileUpdatedKey`），除非明确确认包含必要修复且不破坏本地配置兼容。
 - 与本地 CI、源码依赖构建、签名及 unsigned IPA 发布体系冲突的改动。
@@ -134,6 +144,7 @@
 | `VoidLink/Input/CustomOSC/OSCProfilesManager.swift` | 本地扩展了 `NSData.self` 安全解码、长按锁定/连点字段及稳定名称选择解析器 | 保持 `OSCProfileSelectionResolver` 与全部本地编码字段；除非同步二进制模板，否则不随意更改 `widgetProfileUpdatedKey`。 |
 | `VoidLink/Input/StreamView.m` | 本地集成了 `TouchOwnershipManager`、`FloatingJoystickController`、`GestureMappingController` 与统一输入清理 | 移植上游触控或布局重载修复时，保持 `resetTouchAndVirtualInputState` 与自由摇杆互斥调用顺序。 |
 | `VoidLink/Onboarding.swift` | 本地实现了全局自动引导开关与全模块即时 `End Guide` | 默认跳过上游 Onboarding 交互改版与重启流，仅按需吸收不冲突的底层安全修复。 |
+| `VoidLink/AboutView.swift`、`AboutViewController.swift`、`VoidLink/About/*` | About 页面与 `AppMetadata` 归属体系由当前 Fork 独立维护 | 跳过上游 About 页面 UI/宣传/备案/社区入口修改，严禁恢复上游官方公司、备案号或商业推广文案。 |
 | `VoidLink/Localization/Localizable.xcstrings`、`mul.lproj/*.xcstrings` | 删除了 68 条 EasyTier 文案，新增了 65+ 条本 fork 文案 | 必须采用结构化 JSON 合并，仅处理当前 `dev` 存在的有效 Key，绝不整文件覆盖。 |
 | `VoidLink.xcodeproj/project.pbxproj` | 移除了 EasyTier 与 SPM `OpenSSL-Package`，新增本地 `LayoutEditor/`、`Input/` 源码与共享 Scheme | 仅增量增删非冲突引用（如新语言 `knownRegions` 或新独立源文件），严禁回流 EasyTier 或 `OpenSSL-Package`。 |
 
@@ -155,6 +166,12 @@ git grep -niE 'easytier|vl_et_|ETPayload|Embed ET|VLDiscoveryProbe|VLEasyTier|VO
 
 # 3. 检查 Xcode 工程与 Info.plist 未重新引入 EasyTier 或无用相机权限
 git grep -nE 'VoidLinkEasyTier|Embed ET Payload|NSCameraUsageDescription' -- VoidLink.xcodeproj VoidLink/Limelight-Info.plist 'VoidLink/*.lproj/InfoPlist.strings'
+
+# 4. 检查应用源码与本地化未重新引入上游官方公司或 ICP 备案字符串
+git grep -nE '17012590|创图|加入QQ群' -- VoidLink/ VoidLink.xcodeproj/
+
+# 5. 运行元数据生成脚本单元测试
+python3 -m unittest discover -s BuildScripts/tests -p 'test_*.py' -v
 ```
 
 ### 5.2 架构兼容性与工程完整性检查

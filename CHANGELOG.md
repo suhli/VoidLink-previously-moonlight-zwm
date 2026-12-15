@@ -54,6 +54,12 @@ Dates below reflect the actual Git commit timestamps recorded in this repository
 - **2026-12-15 (`df3c61a1`) — Backport Regression Tests & Selective Upstream Sync Workflow**:
   - Added `VoidLinkTests/UpstreamBackportRegressionTests.swift` covering folded widget interaction policy, portrait aspect ratio scoping, deferred embedding save confirmation, and stable profile selection resolution.
   - Updated `docs/UPSTREAM_SYNC.md` to formalize the long-term selective backport workflow, local feature protection inventory, and per-commit upstream sync ledger.
+- **2026-12-15 (`656048fb`, `aa7f839c`) — Redesigned About Screen & Automated Build Metadata Pipeline**:
+  - Removed hardcoded upstream publisher/ICP registration strings, promotional slogans, and QQ/community links from `VoidLink/AboutView.swift` and `VoidLink/Localization/Localizable.xcstrings` while preserving all upstream copyrights, attributions, and existing IAP verification logic.
+  - Added `BuildScripts/app-metadata-static.json` and stdlib-only `BuildScripts/generate-app-metadata.py` (with unit tests in `BuildScripts/tests/test_generate_app_metadata.py`) to generate `BuildMetadata/{AppMetadata.json,BuildInfo.json,Contributors.json,Dependencies.json,CHANGELOG.md}` and bundle `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt`, and `licenses/` directly into `VoidLink.app` via an Xcode Run Script Build Phase without mutating the Git working tree.
+  - Added modular `VoidLink/About/` (`AppMetadataModels.swift`, `AppMetadataLoader.swift`, `AboutComponents.swift`, `AboutDetailViews.swift`) and redesigned `AboutView.swift` / `AboutViewController.swift` with 6 native SwiftUI detail entries (Source Code, Changelog, Contributors & Credits, Open Source Licenses, Third-Party Dependencies, Build Information) supporting offline viewing, light/dark themes, Dynamic Type, full release version display, diagnostic copy, iOS/iPadOS/tvOS, and safe local/preview fallbacks.
+  - Updated `.github/workflows/build.yml` to inject full release version and CI metadata into `xcodebuild archive`, run metadata generator unit tests, and verify bundle metadata, license files, version consistency, secret/path hygiene, and absence of upstream publisher/ICP strings.
+  - Added `VoidLinkTests/AppMetadataTests.swift` covering metadata loading, full release version priority, diagnostic formatting, and missing/invalid resource fallbacks.
 
 ### Fixed
 - **2026-12-15 (`25318cc6`) — Widget Editor Presentation Guard, Default Portrait Aspect Ratio Scoping & Folded Widget Touch State**:
@@ -110,3 +116,6 @@ Dates below reflect the actual Git commit timestamps recorded in this repository
 | `2026-12-15` | `f7305235` | `fix(layout-editor,profiles): defer embed persistence and preserve selected profile by name` |
 | `2026-12-15` | `d9a4621c` | `feat(i18n): merge Japanese localization and widget label polish without EasyTier strings` |
 | `2026-12-15` | `df3c61a1` | `test(backport): add regression tests for folded policy, aspect ratio, save confirmation, and profile selection` |
+| `2026-12-15` | `959fa639` | `docs(sync,changelog): adopt selective upstream backport workflow and log 2026-12-15 sync` |
+| `2026-12-15` | `656048fb` | `feat(build-metadata): add unified AppMetadata generator, CI injection, and verification` |
+| `2026-12-15` | `aa7f839c` | `feat(about): remove upstream publisher/ICP info and redesign About UI with AppMetadata` |
