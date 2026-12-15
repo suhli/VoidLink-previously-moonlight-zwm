@@ -1331,15 +1331,30 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 // editor session before saving, clearing widgets or changing controller state.
 - (BOOL)beginWidgetToolPresentation {
     NSAssert(NSThread.isMainThread, @"Widget tools must be presented on the main thread");
-    if (!NSThread.isMainThread) return NO;
+    if (!NSThread.isMainThread) {
+        VLLog(LOG_W, "ui.presentation", @"widget_tool.presentation_rejected", @"Rejected widget tool presentation: off main thread");
+        return NO;
+    }
     UIViewController *presented = self.presentedViewController;
     BOOL toolboxIsClosing = presented == toolBoxViewController && presented.isBeingDismissed;
     if (!_streamView || _streamView.widgetToolOpened || !self.view.window || self.isBeingDismissed ||
-        (presented && !toolboxIsClosing)) return NO;
+        (presented && !toolboxIsClosing)) {
+        VLLog(LOG_D, "ui.presentation", @"widget_tool.presentation_rejected", @"Rejected duplicate/invalid widget tool presentation: alreadyOpened=%d hasWindow=%d dismissing=%d hasPresented=%d",
+              _streamView.widgetToolOpened ? 1 : 0, self.view.window != nil ? 1 : 0, self.isBeingDismissed ? 1 : 0, presented != nil ? 1 : 0);
+        return NO;
+    }
     _streamView.widgetToolOpened = YES;
+    VLLog(LOG_D, "ui.presentation", @"widget_tool.presentation_accepted", @"Accepted widget tool presentation");
     return YES;
 }
 #endif
+
+- (void)openDiagnosticsPanel {
+    [_streamView resetTouchAndVirtualInputState];
+    VLLog(LOG_D, "ui.presentation", @"diagnostics.panel.opened_from_stream", @"Opening in-stream diagnostics panel");
+    DiagnosticsViewController *controller = [[DiagnosticsViewController alloc] initWithInStreamMode:YES];
+    [self presentViewController:controller animated:YES completion:nil];
+}
 
 - (void)openWidgetLayoutTool{
 #if TARGET_OS_TV
@@ -2181,7 +2196,10 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 }
 
 - (void) connectionStarted {
-    Log(LOG_I, @"Connection started");
+    [VLDiagnosticsBridge beginStreamSessionWithHostIdentifier:self.streamConfig.hostUUID ?: self.streamConfig.host
+                                                      appName:self.streamConfig.appName];
+    VLLog(LOG_I, "stream.session", @"stream.connection.started", @"Stream connection started: resolution=%dx%d fps=%d usbTunnel=%d",
+          self.streamConfig.width, self.streamConfig.height, self.streamConfig.frameRate, self.streamConfig.usesUSBStreamTunnel ? 1 : 0);
     dispatch_async(dispatch_get_main_queue(), ^{
         // Leave the spinner spinning until it's obscured by
         // the first frame of video.
@@ -2241,7 +2259,9 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     else dispatch_sync(dispatch_get_main_queue(), stopMic);
 #endif
 
-    Log(LOG_I, @"Connection terminated: %d", errorCode);
+    VLLog(LOG_I, "stream.session", @"stream.connection.terminated", @"Stream connection terminated: errorCode=%d", errorCode);
+    [VLDiagnosticsBridge endStreamSessionWithReason:[NSString stringWithFormat:@"error_code_%d", errorCode]];
+    [VLDiagnosticsBridge flushLogs];
     
     unsigned int portFlags = LiGetPortFlagsFromTerminationErrorCode(errorCode);
     unsigned int portTestResults = self.streamConfig.usesUSBStreamTunnel ? ML_TEST_RESULT_INCONCLUSIVE

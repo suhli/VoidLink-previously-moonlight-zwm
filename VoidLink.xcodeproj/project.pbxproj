@@ -340,6 +340,28 @@
 		E1B000030000000000000003 /* AboutComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1B000030000000000000001 /* AboutComponents.swift */; };
 		E1B000040000000000000002 /* AboutDetailViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1B000040000000000000001 /* AboutDetailViews.swift */; };
 		E1B000040000000000000003 /* AboutDetailViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1B000040000000000000001 /* AboutDetailViews.swift */; };
+		E1C000010000000000000002 /* LogCoreTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C000010000000000000001 /* LogCoreTypes.swift */; };
+		E1C000010000000000000003 /* LogCoreTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C000010000000000000001 /* LogCoreTypes.swift */; };
+		E1C000020000000000000002 /* LogConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C000020000000000000001 /* LogConfiguration.swift */; };
+		E1C000020000000000000003 /* LogConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C000020000000000000001 /* LogConfiguration.swift */; };
+		E1C000030000000000000002 /* AppLogger.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C000030000000000000001 /* AppLogger.swift */; };
+		E1C000030000000000000003 /* AppLogger.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C000030000000000000001 /* AppLogger.swift */; };
+		E1C000040000000000000002 /* LogStorageManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C000040000000000000001 /* LogStorageManager.swift */; };
+		E1C000040000000000000003 /* LogStorageManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C000040000000000000001 /* LogStorageManager.swift */; };
+		E1C000060000000000000002 /* NativeLogBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = E1C000060000000000000001 /* NativeLogBridge.mm */; };
+		E1C000060000000000000003 /* NativeLogBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = E1C000060000000000000001 /* NativeLogBridge.mm */; };
+		E1C000070000000000000002 /* DiagnosticsObjCBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C000070000000000000001 /* DiagnosticsObjCBridge.swift */; };
+		E1C000070000000000000003 /* DiagnosticsObjCBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C000070000000000000001 /* DiagnosticsObjCBridge.swift */; };
+		E1C000080000000000000002 /* DiagnosticsMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C000080000000000000001 /* DiagnosticsMetrics.swift */; };
+		E1C000080000000000000003 /* DiagnosticsMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C000080000000000000001 /* DiagnosticsMetrics.swift */; };
+		E1C000090000000000000002 /* DiagnosticsExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C000090000000000000001 /* DiagnosticsExporter.swift */; };
+		E1C000090000000000000003 /* DiagnosticsExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C000090000000000000001 /* DiagnosticsExporter.swift */; };
+		E1C0000A0000000000000002 /* DiagnosticsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C0000A0000000000000001 /* DiagnosticsSettingsView.swift */; };
+		E1C0000A0000000000000003 /* DiagnosticsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C0000A0000000000000001 /* DiagnosticsSettingsView.swift */; };
+		E1C0000B0000000000000002 /* DiagnosticsLogViewerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C0000B0000000000000001 /* DiagnosticsLogViewerView.swift */; };
+		E1C0000B0000000000000003 /* DiagnosticsLogViewerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C0000B0000000000000001 /* DiagnosticsLogViewerView.swift */; };
+		E1C0000C0000000000000002 /* DiagnosticsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C0000C0000000000000001 /* DiagnosticsViewController.swift */; };
+		E1C0000C0000000000000003 /* DiagnosticsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C0000C0000000000000001 /* DiagnosticsViewController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -671,6 +693,18 @@
 		E1B000020000000000000001 /* AppMetadataLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppMetadataLoader.swift; sourceTree = "<group>"; };
 		E1B000030000000000000001 /* AboutComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutComponents.swift; sourceTree = "<group>"; };
 		E1B000040000000000000001 /* AboutDetailViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutDetailViews.swift; sourceTree = "<group>"; };
+		E1C000010000000000000001 /* LogCoreTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogCoreTypes.swift; sourceTree = "<group>"; };
+		E1C000020000000000000001 /* LogConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogConfiguration.swift; sourceTree = "<group>"; };
+		E1C000030000000000000001 /* AppLogger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLogger.swift; sourceTree = "<group>"; };
+		E1C000040000000000000001 /* LogStorageManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogStorageManager.swift; sourceTree = "<group>"; };
+		E1C000050000000000000001 /* NativeLogBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = NativeLogBridge.h; sourceTree = "<group>"; };
+		E1C000060000000000000001 /* NativeLogBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = NativeLogBridge.mm; sourceTree = "<group>"; };
+		E1C000070000000000000001 /* DiagnosticsObjCBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsObjCBridge.swift; sourceTree = "<group>"; };
+		E1C000080000000000000001 /* DiagnosticsMetrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsMetrics.swift; sourceTree = "<group>"; };
+		E1C000090000000000000001 /* DiagnosticsExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsExporter.swift; sourceTree = "<group>"; };
+		E1C0000A0000000000000001 /* DiagnosticsSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsSettingsView.swift; sourceTree = "<group>"; };
+		E1C0000B0000000000000001 /* DiagnosticsLogViewerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsLogViewerView.swift; sourceTree = "<group>"; };
+		E1C0000C0000000000000001 /* DiagnosticsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsViewController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -990,6 +1024,7 @@
 				1888C1902E24C2C800108730 /* AboutView.swift */,
 				1888C1912E24C33100108730 /* AboutViewController.swift */,
 				E1B000000000000000000001 /* About */,
+				E1C000000000000000000001 /* Diagnostics */,
 				FB89463719F6473800339C8A /* Launch Screen.xib */,
 				FB290D0819B2C406004C83CF /* Images.xcassets */,
 				18A0EE282EFBCBFB00BA853A /* SVGs */,
@@ -1013,6 +1048,73 @@
 				E1B000040000000000000001 /* AboutDetailViews.swift */,
 			);
 			path = About;
+			sourceTree = "<group>";
+		};
+		E1C000000000000000000001 /* Diagnostics */ = {
+			isa = PBXGroup;
+			children = (
+				E1C000000000000000000011 /* Core */,
+				E1C000000000000000000012 /* Storage */,
+				E1C000000000000000000013 /* Bridge */,
+				E1C000000000000000000014 /* Metrics */,
+				E1C000000000000000000015 /* Export */,
+				E1C000000000000000000016 /* UI */,
+			);
+			path = Diagnostics;
+			sourceTree = "<group>";
+		};
+		E1C000000000000000000011 /* Core */ = {
+			isa = PBXGroup;
+			children = (
+				E1C000010000000000000001 /* LogCoreTypes.swift */,
+				E1C000020000000000000001 /* LogConfiguration.swift */,
+				E1C000030000000000000001 /* AppLogger.swift */,
+			);
+			path = Core;
+			sourceTree = "<group>";
+		};
+		E1C000000000000000000012 /* Storage */ = {
+			isa = PBXGroup;
+			children = (
+				E1C000040000000000000001 /* LogStorageManager.swift */,
+			);
+			path = Storage;
+			sourceTree = "<group>";
+		};
+		E1C000000000000000000013 /* Bridge */ = {
+			isa = PBXGroup;
+			children = (
+				E1C000050000000000000001 /* NativeLogBridge.h */,
+				E1C000060000000000000001 /* NativeLogBridge.mm */,
+				E1C000070000000000000001 /* DiagnosticsObjCBridge.swift */,
+			);
+			path = Bridge;
+			sourceTree = "<group>";
+		};
+		E1C000000000000000000014 /* Metrics */ = {
+			isa = PBXGroup;
+			children = (
+				E1C000080000000000000001 /* DiagnosticsMetrics.swift */,
+			);
+			path = Metrics;
+			sourceTree = "<group>";
+		};
+		E1C000000000000000000015 /* Export */ = {
+			isa = PBXGroup;
+			children = (
+				E1C000090000000000000001 /* DiagnosticsExporter.swift */,
+			);
+			path = Export;
+			sourceTree = "<group>";
+		};
+		E1C000000000000000000016 /* UI */ = {
+			isa = PBXGroup;
+			children = (
+				E1C0000A0000000000000001 /* DiagnosticsSettingsView.swift */,
+				E1C0000B0000000000000001 /* DiagnosticsLogViewerView.swift */,
+				E1C0000C0000000000000001 /* DiagnosticsViewController.swift */,
+			);
+			path = UI;
 			sourceTree = "<group>";
 		};
 		FB290CFA19B2C406004C83CF /* Supporting Files */ = {
@@ -1581,6 +1683,17 @@
 				E1B000020000000000000003 /* AppMetadataLoader.swift in Sources */,
 				E1B000030000000000000003 /* AboutComponents.swift in Sources */,
 				E1B000040000000000000003 /* AboutDetailViews.swift in Sources */,
+				E1C000010000000000000003 /* LogCoreTypes.swift in Sources */,
+				E1C000020000000000000003 /* LogConfiguration.swift in Sources */,
+				E1C000030000000000000003 /* AppLogger.swift in Sources */,
+				E1C000040000000000000003 /* LogStorageManager.swift in Sources */,
+				E1C000060000000000000003 /* NativeLogBridge.mm in Sources */,
+				E1C000070000000000000003 /* DiagnosticsObjCBridge.swift in Sources */,
+				E1C000080000000000000003 /* DiagnosticsMetrics.swift in Sources */,
+				E1C000090000000000000003 /* DiagnosticsExporter.swift in Sources */,
+				E1C0000A0000000000000003 /* DiagnosticsSettingsView.swift in Sources */,
+				E1C0000B0000000000000003 /* DiagnosticsLogViewerView.swift in Sources */,
+				E1C0000C0000000000000003 /* DiagnosticsViewController.swift in Sources */,
 				E82000000000000000000005 /* FoundationSunUtils.swift in Sources */,
 				D7319C4B31AF000100000003 /* HostSettingsSwiftUI.swift in Sources */,
 				A70100000000000000000001 /* SettingsSwiftUI.swift in Sources */,
@@ -1728,6 +1841,17 @@
 				E1B000020000000000000002 /* AppMetadataLoader.swift in Sources */,
 				E1B000030000000000000002 /* AboutComponents.swift in Sources */,
 				E1B000040000000000000002 /* AboutDetailViews.swift in Sources */,
+				E1C000010000000000000002 /* LogCoreTypes.swift in Sources */,
+				E1C000020000000000000002 /* LogConfiguration.swift in Sources */,
+				E1C000030000000000000002 /* AppLogger.swift in Sources */,
+				E1C000040000000000000002 /* LogStorageManager.swift in Sources */,
+				E1C000060000000000000002 /* NativeLogBridge.mm in Sources */,
+				E1C000070000000000000002 /* DiagnosticsObjCBridge.swift in Sources */,
+				E1C000080000000000000002 /* DiagnosticsMetrics.swift in Sources */,
+				E1C000090000000000000002 /* DiagnosticsExporter.swift in Sources */,
+				E1C0000A0000000000000002 /* DiagnosticsSettingsView.swift in Sources */,
+				E1C0000B0000000000000002 /* DiagnosticsLogViewerView.swift in Sources */,
+				E1C0000C0000000000000002 /* DiagnosticsViewController.swift in Sources */,
 				F5C11000000000000000000B /* FoundationClipboardProtocol.swift in Sources */,
 				F5C11000000000000000000C /* FoundationClipboardHTTP.swift in Sources */,
 				F5C11000000000000000000D /* ClipboardHelper.swift in Sources */,

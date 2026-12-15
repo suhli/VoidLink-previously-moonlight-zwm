@@ -14,6 +14,7 @@ import UIKit
     @objc optional func bringUpSoftKeyboard()
     @objc optional func enterPip()
     @objc optional func toggleStatsOverlay()
+    @objc optional func openDiagnosticsPanel()
     @objc optional func disconnectAndQuitApp()
 }
 
@@ -73,7 +74,7 @@ private typealias ToolboxWidgetPickerDelegateConformance = WidgetPickerViewContr
     private var toolbarButtonConstraints: [NSLayoutConstraint] = []
     private var pendingTransitionSize: CGSize?
 
-    @objc public var specialEntries: NSMutableArray = ["widgetSwitchTool", "widgetLayoutTool", "bringUpSoftKeyboard", "enterPip", "sendClipboardFiles", "toggleClipboardFileSync", "toggleStatsOverlay", "disconnectAndQuitApp"]
+    @objc public var specialEntries: NSMutableArray = ["widgetSwitchTool", "widgetLayoutTool", "bringUpSoftKeyboard", "enterPip", "sendClipboardFiles", "toggleClipboardFileSync", "toggleStatsOverlay", "diagnosticsTools", "disconnectAndQuitApp"]
     private let specialEntryAliasDic: [String: String] = [
         "widgetSwitchTool": "=toolboxSwitchProfile",
         "widgetLayoutTool": "=toolboxWidgetLayout",
@@ -82,6 +83,7 @@ private typealias ToolboxWidgetPickerDelegateConformance = WidgetPickerViewContr
         "sendClipboardFiles": "Send Files",
         "toggleClipboardFileSync": "Respond to Host File Copy Requests",
         "toggleStatsOverlay": "=toolboxStatsOverlay",
+        "diagnosticsTools": "diagnostics.title",
         "disconnectAndQuitApp": "=toolboxDisconnectQuit"
     ]
 
@@ -863,6 +865,10 @@ private typealias ToolboxWidgetPickerDelegateConformance = WidgetPickerViewContr
             return "Files".localized
         case "toggleStatsOverlay":
             return "Stats".localized
+        case "diagnosticsTools":
+            return AppLogger.shared.configurationStore.snapshot.detailedDiagnosticsEnabled
+                ? DiagnosticsStrings.localized("diagnostics.toolbox.active", fallback: "Active")
+                : DiagnosticsStrings.localized("diagnostics.toolbox.subtitle", fallback: "Logs")
         case "disconnectAndQuitApp":
             return "Session".localized
         default:
@@ -884,6 +890,8 @@ private typealias ToolboxWidgetPickerDelegateConformance = WidgetPickerViewContr
             return "doc.on.clipboard"
         case "toggleStatsOverlay":
             return "chart.bar"
+        case "diagnosticsTools":
+            return "stethoscope"
         case "disconnectAndQuitApp":
             return "power"
         default:
@@ -919,6 +927,8 @@ private typealias ToolboxWidgetPickerDelegateConformance = WidgetPickerViewContr
                 self.specialEntryDelegate?.enterPip?()
             case "toggleStatsOverlay":
                 self.specialEntryDelegate?.toggleStatsOverlay?()
+            case "diagnosticsTools":
+                self.specialEntryDelegate?.openDiagnosticsPanel?()
             case "disconnectAndQuitApp":
                 self.specialEntryDelegate?.disconnectAndQuitApp?()
             default:

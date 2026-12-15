@@ -4943,6 +4943,20 @@ final class SettingsSession: NSObject, ObservableObject {
             portraitStreamOffsetChangedInMenu = false
         }
         guard let settings = dataManager.retrieveSettings() else { return }
+        AppLogger.shared.debug(
+            .uiSettings,
+            event: "settings.persist.started",
+            "Persisting user settings",
+            fields: [
+                "is_streaming": .bool(isStreaming),
+                "framerate": .int(Int64(itemRegistry.frameRate.value)),
+                "bitrate_kbps": .int(Int64(itemRegistry.bitrate.value.rounded())),
+                "codec": .int(Int64(itemRegistry.codec.value)),
+                "hdr": .bool(itemRegistry.hdr.value),
+                "touch_mode": .int(Int64(itemRegistry.touchMode.value)),
+                "frame_pacing": .int(Int64(resolution.framePacingMode)),
+            ]
+        )
         let interpolationConfiguration = resolution.interpolation
         let backgroundSessionTimerValue = itemRegistry.backgroundSessionTimer.value >= 61
             ? Int(INT16_MAX)
@@ -6902,12 +6916,39 @@ private struct SettingsRootView: View {
                                         interactionState: store.sectionInteractionState(for: descriptor.id.rawValue),
                                         toggle: { store.toggleSection(identifier: descriptor.id.rawValue) }
                                     ) {
-                                        SettingsCatalogSectionItemsView(
-                                            items: descriptor.items,
-                                            store: store,
-                                            controlContainerWidth: controlContainerWidth,
-                                            participatesInControllerNavigation: descriptor.itemsParticipateInControllerNavigation
-                                        )
+                                        VStack(spacing: 0) {
+                                            SettingsCatalogSectionItemsView(
+                                                items: descriptor.items,
+                                                store: store,
+                                                controlContainerWidth: controlContainerWidth,
+                                                participatesInControllerNavigation: descriptor.itemsParticipateInControllerNavigation
+                                            )
+                                            if descriptor.id == .others {
+                                                Button(action: {
+                                                    let controller = DiagnosticsViewController(inStreamMode: store.isStreaming)
+                                                    store.presentingController?.present(controller, animated: true)
+                                                }) {
+                                                    HStack(spacing: 10) {
+                                                        Image(systemName: "stethoscope")
+                                                            .foregroundColor(Color(ThemeManager.appPrimaryColor))
+                                                        Text(DiagnosticsStrings.localized("diagnostics.title", fallback: "Logs & Diagnostics"))
+                                                            .font(.system(size: layout.itemMainLabelFontSize, weight: .medium))
+                                                            .foregroundColor(.primary)
+                                                        Spacer()
+                                                        Image(systemName: "chevron.right")
+                                                            .font(.caption)
+                                                            .foregroundColor(.secondary)
+                                                    }
+                                                    .padding(.horizontal, 14)
+                                                    .padding(.vertical, 12)
+                                                    .background(Color.secondary.opacity(0.14))
+                                                    .cornerRadius(10)
+                                                }
+                                                .buttonStyle(PlainButtonStyle())
+                                                .padding(.horizontal, layout.itemHorizontalPadding)
+                                                .padding(.bottom, 24)
+                                            }
+                                        }
                                     }
                                 }
                             }
