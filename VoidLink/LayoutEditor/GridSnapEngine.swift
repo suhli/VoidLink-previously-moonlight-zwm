@@ -343,7 +343,7 @@ enum GridSnapCalculator {
             clampedY = yResolution.center
         }
 
-        return PositionSnapResult(
+        let result = PositionSnapResult(
             snappedCenter: CGPoint(x: clampedX, y: clampedY),
             xSource: xResolution.lock?.source ?? .none,
             ySource: yResolution.lock?.source ?? .none,
@@ -352,6 +352,27 @@ enum GridSnapCalculator {
             didEnterNewSnapX: didEnterNewX,
             didEnterNewSnapY: didEnterNewY
         )
+        AppLogger.shared.trace(
+            .layoutSnap,
+            event: "layout.snap.position_evaluated",
+            "Evaluated layout snap position",
+            fields: [
+                "proposed_x": .double(Double(proposedCenter.x)),
+                "proposed_y": .double(Double(proposedCenter.y)),
+                "snapped_x": .double(Double(result.snappedCenter.x)),
+                "snapped_y": .double(Double(result.snappedCenter.y)),
+                "x_source": .string(String(describing: result.xSource)),
+                "y_source": .string(String(describing: result.ySource)),
+                "peer_count": .int(Int64(peers.count)),
+                "spacing": .double(Double(spacing)),
+                "threshold": .double(Double(threshold)),
+                "new_snap_x": .bool(didEnterNewX),
+                "new_snap_y": .bool(didEnterNewY),
+            ],
+            rateLimitKey: "layout.snap.position",
+            minInterval: AppLogger.shared.configurationStore.snapshot.traceSamplingIntervalSeconds
+        )
+        return result
     }
 
     /// Computes a snapped size during resizing.

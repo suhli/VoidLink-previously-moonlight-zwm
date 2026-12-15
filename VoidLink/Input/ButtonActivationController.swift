@@ -300,6 +300,7 @@ final class VirtualInputStateManager {
         lock.lock()
         defer { lock.unlock() }
         let allKeys = Array(buttonOwners.keys)
+        let hadTriggers = (currentLeftTrigger != 0 || currentRightTrigger != 0)
         buttonOwners.removeAll()
         for key in allKeys {
             switch key {
@@ -318,6 +319,17 @@ final class VirtualInputStateManager {
         if currentRightTrigger != 0 {
             currentRightTrigger = 0
             activeSink.setRightTrigger(0)
+        }
+        if !allKeys.isEmpty || hadTriggers {
+            AppLogger.shared.debug(
+                .inputMapping,
+                event: "virtual_input.released_all",
+                "Released all active virtual inputs",
+                fields: [
+                    "button_count": .int(Int64(allKeys.count)),
+                    "had_triggers": .bool(hadTriggers),
+                ]
+            )
         }
     }
 
@@ -780,6 +792,15 @@ final class ButtonActivationController: NSObject {
 
         // If already locked or auto-tapping, this tap IMMEDIATELY cancels the active mode and consumes the tap!
         if activeMode != .idle {
+            AppLogger.shared.debug(
+                .inputActivation,
+                event: "activation.cancelled_by_tap",
+                "Active lock or auto-tap cancelled by tap",
+                fields: [
+                    "owner_id": .string(ownerId),
+                    "prev_mode": .string(String(describing: activeMode)),
+                ]
+            )
             stopAllActiveModes(releaseInputs: true)
             return true
         }
@@ -863,6 +884,15 @@ final class ButtonActivationController: NSObject {
         }
         activeMode = .locked
         refreshBadgeVisual()
+        AppLogger.shared.debug(
+            .inputActivation,
+            event: "activation.locked.entered",
+            "Entered long-press lock mode",
+            fields: [
+                "owner_id": .string(ownerId),
+                "key_count": .int(Int64(logicalKeys.count)),
+            ]
+        )
 #if !os(tvOS)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
 #endif
@@ -899,6 +929,17 @@ final class ButtonActivationController: NSObject {
         autoTapTimer = timer
         timer.restart(minimumRunCount: 0)
         refreshBadgeVisual()
+        AppLogger.shared.debug(
+            .inputActivation,
+            event: "activation.autotap.started",
+            "Started continuous auto-tap mode",
+            fields: [
+                "owner_id": .string(ownerId),
+                "interval_ms": .double(interval * 1000.0),
+                "hold_ms": .double(holdDuration * 1000.0),
+                "max_repeats": .int(Int64(maxRepeats)),
+            ]
+        )
 #if !os(tvOS)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
 #endif

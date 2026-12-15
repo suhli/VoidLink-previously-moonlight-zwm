@@ -2046,6 +2046,15 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
                 guard let self else { return }
                 var nextState = state
                 nextState.toggleEmbedding()
+                AppLogger.shared.debug(
+                    .layoutEditor,
+                    event: "layout.save.embedding_toggled_pending",
+                    "Toggled pending default-layout embedding option in save dialog",
+                    fields: [
+                        "profile": .string(nextState.targetProfileName),
+                        "pending_embed": .bool(nextState.pendingEmbedWithDefaultLayout),
+                    ]
+                )
                 self.onboardingSaveAlert = nil
                 let presentNext = { [weak self] in
                     guard let self,
@@ -2074,6 +2083,15 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
                                                 currentPersistedEmbedding: profile.embedWithDefaultLayout) {
                     profile.embedWithDefaultLayout = state.pendingEmbedWithDefaultLayout
                     self.profilesManager.replaceSelectedProfile(with: profile, overwriteDefault: false)
+                    AppLogger.shared.info(
+                        .layoutPersistence,
+                        event: "layout.save.embedding_persisted",
+                        "Persisted default-layout embedding option after save confirmation",
+                        fields: [
+                            "profile": .string(profile.name),
+                            "embed_default": .bool(profile.embedWithDefaultLayout),
+                        ]
+                    )
                 }
             }
             self.onboardingSaveAlert = nil

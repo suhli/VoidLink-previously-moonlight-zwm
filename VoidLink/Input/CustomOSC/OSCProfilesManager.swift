@@ -145,9 +145,23 @@ class OSCProfilesManager: NSObject {
         var selectedIndex = getIndexOfSelectedProfile()
 
         if selectedIndex > 0, selectedIndex < profiles.count {
+            let removedName = (profiles[selectedIndex] as? OSCProfile)?.name ?? "unknown"
             profiles.removeObject(at: selectedIndex)
+            AppLogger.shared.info(
+                .layoutProfile,
+                event: "layout.profile.deleted",
+                "Deleted selected OSC profile",
+                fields: [
+                    "deleted_profile": .string(removedName),
+                    "remaining_count": .int(Int64(profiles.count)),
+                ]
+            )
         } else {
-            NSLog("Default profile!")
+            AppLogger.shared.debug(
+                .layoutProfile,
+                event: "layout.profile.delete_blocked_default",
+                "Skipped deletion of immutable Default profile"
+            )
         }
 
         for case let profile as OSCProfile in profiles {
@@ -332,6 +346,17 @@ class OSCProfilesManager: NSObject {
                     fallbackIndex: fallbackIndex
                 ) {
                     setProfileToSelected(UInt32(resolvedIndex))
+                    AppLogger.shared.info(
+                        .layoutProfile,
+                        event: "layout.profile.templates_imported",
+                        "Imported default widget templates and preserved profile selection",
+                        fields: [
+                            "preferred_name": .string(preferredName ?? "none"),
+                            "resolved_index": .int(Int64(resolvedIndex)),
+                            "resolved_name": .string(updatedNames[resolvedIndex]),
+                            "total_profiles": .int(Int64(updatedNames.count)),
+                        ]
+                    )
                 }
             }
         } catch {

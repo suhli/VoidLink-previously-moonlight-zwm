@@ -91,12 +91,24 @@ final class OverlapSelectionResolver {
         lastCandidateIds = candidates
         currentCycleIndex = chosenIndex
 
-        return OverlapCycleDecision(
+        let decision = OverlapCycleDecision(
             selectedIdentifier: candidates[chosenIndex],
             selectedIndex: chosenIndex,
             didCycle: cycled,
             candidateCount: candidates.count
         )
+        AppLogger.shared.debug(
+            .layoutSelection,
+            event: "layout.selection.resolved",
+            "Resolved component selection at tap location",
+            fields: [
+                "selected_id": .string(candidates[chosenIndex]),
+                "selected_index": .int(Int64(chosenIndex)),
+                "candidate_count": .int(Int64(candidates.count)),
+                "did_cycle": .bool(cycled),
+            ]
+        )
+        return decision
     }
 }
 

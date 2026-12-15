@@ -192,6 +192,32 @@ final class TouchOwnershipArbitrator {
             sessionGeneration: sessionGeneration
         )
         tracked[touchId] = record
+        AppLogger.shared.debug(
+            .inputOwnership,
+            event: "touch.owner.assigned",
+            "Touch ownership assigned",
+            fields: [
+                "touch_id": .int(Int64(touchId)),
+                "owner": .string(String(describing: assignedOwnership)),
+                "side": .string(initialSide == .left ? "left" : "right"),
+                "is_system_ui": .bool(isSystemOrUI),
+                "is_widget_hit": .bool(isWidgetHit),
+                "active_count": .int(Int64(tracked.count)),
+            ],
+            operationId: "touch-\(touchId)"
+        )
+        if AppLogger.shared.configurationStore.snapshot.includeDetailedInputCoordinates {
+            AppLogger.shared.trace(
+                .inputTouch,
+                event: "touch.began.coords",
+                "Touch began coordinates",
+                fields: [
+                    "x": .double(Double(location.x)),
+                    "y": .double(Double(location.y)),
+                ],
+                operationId: "touch-\(touchId)"
+            )
+        }
         return record
     }
 
@@ -218,6 +244,19 @@ final class TouchOwnershipArbitrator {
         }
 
         tracked[touchId] = record
+        if promoted {
+            AppLogger.shared.debug(
+                .inputOwnership,
+                event: "touch.owner.promoted",
+                "Pending gesture touch promoted to fallback owner on displacement",
+                fields: [
+                    "touch_id": .int(Int64(touchId)),
+                    "new_owner": .string(String(describing: record.ownership)),
+                    "displacement": .double(Double(record.displacementFromStart)),
+                ],
+                operationId: "touch-\(touchId)"
+            )
+        }
         return (record, promoted)
     }
 
@@ -231,6 +270,14 @@ final class TouchOwnershipArbitrator {
             record.ownership = .gesture
             tracked[id] = record
             claimed.insert(id)
+        }
+        if !claimed.isEmpty {
+            AppLogger.shared.debug(
+                .inputOwnership,
+                event: "touch.owner.gesture_claimed",
+                "Claimed pending touches for confirmed gesture",
+                fields: ["claimed_count": .int(Int64(claimed.count))]
+            )
         }
         return claimed
     }
@@ -249,6 +296,14 @@ final class TouchOwnershipArbitrator {
             tracked[id] = record
             released.append(record)
         }
+        if !released.isEmpty {
+            AppLogger.shared.debug(
+                .inputOwnership,
+                event: "touch.owner.fallback_released",
+                "Released pending gesture touches to fallback owners",
+                fields: ["released_count": .int(Int64(released.count))]
+            )
+        }
         return released
     }
 
@@ -262,15 +317,38 @@ final class TouchOwnershipArbitrator {
         if rightJoystickTouchId == touchId {
             rightJoystickTouchId = nil
         }
+        AppLogger.shared.debug(
+            .inputOwnership,
+            event: "touch.owner.ended",
+            "Touch ended or cancelled and ownership released",
+            fields: [
+                "touch_id": .int(Int64(touchId)),
+                "prev_owner": .string(String(describing: removed.ownership)),
+                "remaining_active": .int(Int64(tracked.count)),
+            ],
+            operationId: "touch-\(touchId)"
+        )
         return removed
     }
 
     /// Resets all tracked touches and increments `sessionGeneration` so stale async tasks are invalidated.
     func resetAll() {
+        let clearedCount = tracked.count
         sessionGeneration &+= 1
         tracked.removeAll()
         leftJoystickTouchId = nil
         rightJoystickTouchId = nil
+        if clearedCount > 0 {
+            AppLogger.shared.debug(
+                .inputOwnership,
+                event: "touch.owner.reset_all",
+                "Reset all tracked touch ownership state",
+                fields: [
+                    "cleared_count": .int(Int64(clearedCount)),
+                    "generation": .int(Int64(sessionGeneration)),
+                ]
+            )
+        }
     }
 
     func isGenerationCurrent(_ generation: UInt64) -> Bool {

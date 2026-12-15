@@ -1194,7 +1194,13 @@ protocol MagnifierOnboardingProbe: AnyObject {
                 default: break
                 }
             }
-            else {print("无法从 keyString 提取 comboKeyStrings")}
+            else {
+                AppLogger.shared.warn(
+                    .inputMapping,
+                    event: "widget.combo_parse_failed",
+                    "Unable to extract comboKeyStrings from widget keyString"
+                )
+            }
         }
         else {
             self.widgetType = WidgetTypeEnum.button // legacy combo button connected by "+"
@@ -1459,10 +1465,16 @@ protocol MagnifierOnboardingProbe: AnyObject {
         };
         vibrationStyle = style;
         if #available(iOS 13.0, *) {
-            print("rigid value \(UIImpactFeedbackGenerator.FeedbackStyle.rigid.rawValue)")
-        } else {
-            // Fallback on earlier versions
-        };
+            AppLogger.shared.trace(
+                .inputHaptics,
+                event: "widget.vibration.configured",
+                "Widget vibration style configured",
+                fields: [
+                    "style": .int(Int64(style)),
+                    "enabled": .bool(vibrationOn),
+                ]
+            )
+        }
         if vibrationOn {
             vibrationGenerator = UIImpactFeedbackGenerator(style: UIImpactFeedbackGenerator.FeedbackStyle(rawValue: style) ?? UIImpactFeedbackGenerator.FeedbackStyle.light)
         }
@@ -4651,7 +4663,12 @@ protocol MagnifierOnboardingProbe: AnyObject {
             OnScreenWidgetView.set(folded: false, for: self)
         case "ABSTCHDRAG":
             let mouseButton = CommandManager.mouseButtonMappings[Set(self.comboButtonStrings).intersection(CommandManager.mouseButtonMappings.keys).first ?? "MLEFT"] ?? BUTTON_LEFT
-            print("mouseButton \(mouseButton)");
+            AppLogger.shared.debug(
+                .inputTouch,
+                event: "widget.abs_touch_drag.triggered",
+                "Absolute touch drag functional widget triggered",
+                fields: ["mouse_button": .int(Int64(mouseButton))]
+            )
             self.functionalWidgetDelegate?.alterAbsTouchDragWith(mouseButton:mouseButton)
         case "PENCILHOVER":
             if !self.isPencilProEnabled() {break}

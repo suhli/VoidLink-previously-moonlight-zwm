@@ -414,9 +414,22 @@ final class FloatingJoystickController: NSObject {
                 layer.isHidden = true
             }
         }
+        if !suppressedWidgetOriginalHidden.isEmpty || !suppressedLegacyOriginalHidden.isEmpty {
+            AppLogger.shared.debug(
+                .inputJoystick,
+                event: "joystick.mutual_exclusion.applied",
+                "Suppressed fixed stick/touchpad widgets for floating joystick",
+                fields: [
+                    "suppressed_widgets": .int(Int64(suppressedWidgetOriginalHidden.count)),
+                    "suppressed_legacy_layers": .int(Int64(suppressedLegacyOriginalHidden.count)),
+                ]
+            )
+        }
     }
 
     func restoreSuppressedWidgetsAndLegacyLayers() {
+        let restoredWidgets = suppressedWidgetOriginalHidden.count
+        let restoredLegacy = suppressedLegacyOriginalHidden.count
         for entry in suppressedWidgetOriginalHidden.values {
             entry.widget.isSuppressedByFloatingJoystick = false
             if let parentFolder = OnScreenWidgetView.mapping[entry.widget.parentSequence], parentFolder.isFolder {
@@ -433,6 +446,17 @@ final class FloatingJoystickController: NSObject {
             entry.layer.isHidden = entry.wasHidden
         }
         suppressedLegacyOriginalHidden.removeAll()
+        if restoredWidgets > 0 || restoredLegacy > 0 {
+            AppLogger.shared.debug(
+                .inputJoystick,
+                event: "joystick.mutual_exclusion.restored",
+                "Restored suppressed widgets and legacy stick layers",
+                fields: [
+                    "restored_widgets": .int(Int64(restoredWidgets)),
+                    "restored_legacy_layers": .int(Int64(restoredLegacy)),
+                ]
+            )
+        }
     }
 
     // MARK: - Stick Touch Lifecycle
@@ -490,6 +514,18 @@ final class FloatingJoystickController: NSObject {
 
         dispatchStickOutput(side: side, output: output, generation: gen)
         updateIndicator(side: side, output: output, radius: axisConfig.radius)
+        AppLogger.shared.debug(
+            .inputJoystick,
+            event: "joystick.stick.began",
+            "Floating joystick session started",
+            fields: [
+                "side": .string(side == .left ? "left" : "right"),
+                "radius": .double(Double(axisConfig.radius)),
+                "deadzone": .double(Double(axisConfig.deadzone)),
+                "dynamic_origin": .bool(config.dynamicOrigin),
+            ],
+            operationId: "touch-\(touchId)"
+        )
     }
 
     @objc(moveStickSide:touchId:currentPoint:)
@@ -515,6 +551,21 @@ final class FloatingJoystickController: NSObject {
             leftSession = session
             dispatchStickOutput(side: .left, output: output, generation: session.generation)
             updateIndicator(side: .left, output: output, radius: axisConfig.radius)
+            if AppLogger.shared.configurationStore.snapshot.includeDetailedInputCoordinates {
+                AppLogger.shared.trace(
+                    .inputJoystick,
+                    event: "joystick.stick.moved",
+                    "Floating joystick axis updated",
+                    fields: [
+                        "side": .string("left"),
+                        "stick_x": .int(Int64(output.stickX)),
+                        "stick_y": .int(Int64(output.stickY)),
+                    ],
+                    operationId: "touch-\(touchId)",
+                    rateLimitKey: "joystick.move.left",
+                    minInterval: AppLogger.shared.configurationStore.snapshot.traceSamplingIntervalSeconds
+                )
+            }
         } else {
             guard var session = rightSession, session.touchId == touchId, session.generation == rightStickGeneration else { return }
             let output = FloatingJoystickMath.evaluate(
@@ -528,6 +579,21 @@ final class FloatingJoystickController: NSObject {
             rightSession = session
             dispatchStickOutput(side: .right, output: output, generation: session.generation)
             updateIndicator(side: .right, output: output, radius: axisConfig.radius)
+            if AppLogger.shared.configurationStore.snapshot.includeDetailedInputCoordinates {
+                AppLogger.shared.trace(
+                    .inputJoystick,
+                    event: "joystick.stick.moved",
+                    "Floating joystick axis updated",
+                    fields: [
+                        "side": .string("right"),
+                        "stick_x": .int(Int64(output.stickX)),
+                        "stick_y": .int(Int64(output.stickY)),
+                    ],
+                    operationId: "touch-\(touchId)",
+                    rateLimitKey: "joystick.move.right",
+                    minInterval: AppLogger.shared.configurationStore.snapshot.traceSamplingIntervalSeconds
+                )
+            }
         }
     }
 
@@ -543,6 +609,7 @@ final class FloatingJoystickController: NSObject {
     }
 
     func clearStick(_ side: FloatingJoystickSide) {
+        let hadSession = (side == .left) ? (leftSession != nil) : (rightSession != nil)
         if side == .left {
             leftStickGeneration &+= 1
             leftSession = nil
@@ -555,6 +622,14 @@ final class FloatingJoystickController: NSObject {
             rightIndicator.hideIndicator()
             sendClearStick(isLeft: false)
             VirtualInputStateManager.shared.release(.gamepadButton(Int32(RS_CLK_FLAG)), source: InputSourceToken(kind: .normalTouch, ownerId: "floatingStick.right.r3"))
+        }
+        if hadSession {
+            AppLogger.shared.debug(
+                .inputJoystick,
+                event: "joystick.stick.cleared",
+                "Floating joystick centered and cleared",
+                fields: ["side": .string(side == .left ? "left" : "right")]
+            )
         }
     }
 

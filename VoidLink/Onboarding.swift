@@ -152,6 +152,12 @@ final class HostCardOnboarding: UIView, UIGestureRecognizerDelegate {
         step = 0
         frame = window.bounds
         window.addSubview(self)
+        AppLogger.shared.info(
+            .uiOnboarding,
+            event: "onboarding.host_card.started",
+            "Started HostCard interactive onboarding guide",
+            fields: ["step_count": .int(Int64(messages.count))]
+        )
         showStep()
     }
 
@@ -200,12 +206,23 @@ final class HostCardOnboarding: UIView, UIGestureRecognizerDelegate {
             showStep()
         } else {
             UserDefaults.standard.set(true, forKey: Self.completionKey)
+            AppLogger.shared.info(
+                .uiOnboarding,
+                event: "onboarding.host_card.completed",
+                "Completed HostCard interactive onboarding guide"
+            )
             dismiss()
         }
     }
 
     @objc private func terminateTapped() {
         UserDefaults.standard.set(true, forKey: Self.completionKey)
+        AppLogger.shared.info(
+            .uiOnboarding,
+            event: "onboarding.host_card.terminated_early",
+            "User terminated HostCard onboarding immediately via End Guide",
+            fields: ["step": .int(Int64(step + 1))]
+        )
         dismiss()
     }
 

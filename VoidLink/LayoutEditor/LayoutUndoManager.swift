@@ -124,6 +124,16 @@ final class LayoutUndoManager {
         }
         undoStack.append(snapshot)
         trimIfNeeded()
+        AppLogger.shared.debug(
+            .layoutHistory,
+            event: "layout.undo.recorded",
+            "Recorded discrete layout undo snapshot",
+            fields: [
+                "action": .string(snapshot.actionName),
+                "history_count": .int(Int64(undoStack.count)),
+                "widget_count": .int(Int64(snapshot.widgets.count)),
+            ]
+        )
     }
 
     /// Starts a continuous operation (drag, pinch resize, or slider adjustment).
@@ -148,6 +158,15 @@ final class LayoutUndoManager {
         }
         undoStack.append(before)
         trimIfNeeded()
+        AppLogger.shared.debug(
+            .layoutHistory,
+            event: "layout.undo.continuous_committed",
+            "Committed continuous layout edit snapshot",
+            fields: [
+                "action": .string(before.actionName),
+                "history_count": .int(Int64(undoStack.count)),
+            ]
+        )
         return true
     }
 
@@ -166,6 +185,15 @@ final class LayoutUndoManager {
         isRestoring = true
         defer { isRestoring = false }
         restore(snapshot)
+        AppLogger.shared.debug(
+            .layoutHistory,
+            event: "layout.undo.restored",
+            "Restored layout undo snapshot",
+            fields: [
+                "action": .string(snapshot.actionName),
+                "remaining_count": .int(Int64(undoStack.count)),
+            ]
+        )
         return snapshot
     }
 

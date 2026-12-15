@@ -737,12 +737,30 @@ final class GestureMappingController: NSObject {
             switch event {
             case .recognized(let kind, let binding, let touchIds):
                 stopTimeoutPolling()
-                _ = ownershipManager?.arbitrator.claimTouchesForGesture(touchIds)
+                let claimed = ownershipManager?.arbitrator.claimTouchesForGesture(touchIds) ?? []
+                AppLogger.shared.debug(
+                    .inputGesture,
+                    event: "gesture.recognized",
+                    "Multi-finger gesture recognized",
+                    fields: [
+                        "kind": .string(kind.rawValue),
+                        "command": .string(binding.commandString),
+                        "output_mode": .string(binding.outputMode.rawValue),
+                        "touch_count": .int(Int64(touchIds.count)),
+                        "claimed_count": .int(Int64(claimed.count)),
+                    ]
+                )
                 onGestureConfirmed?(kind.requiredFingerCount)
                 dispatchGestureInput(kind: kind, binding: binding)
 
             case .failedToFallback(let touchIds):
                 stopTimeoutPolling()
+                AppLogger.shared.debug(
+                    .inputGesture,
+                    event: "gesture.fallback",
+                    "Pending gesture candidate fell back to normal input",
+                    fields: ["touch_count": .int(Int64(touchIds.count))]
+                )
                 if let released = ownershipManager?.arbitrator.releasePendingTouchesToFallback(touchIds), !released.isEmpty {
                     onTouchesFallback?(released)
                     let legacySet = NSMutableSet()
@@ -766,9 +784,21 @@ final class GestureMappingController: NSObject {
                 }
 
             case .gestureEnded(let kind, _):
+                AppLogger.shared.debug(
+                    .inputGesture,
+                    event: "gesture.ended",
+                    "Multi-finger gesture ended",
+                    fields: ["kind": .string(kind.rawValue)]
+                )
                 releaseHeldGesture(kind)
 
             case .gestureCancelled(let kind, _):
+                AppLogger.shared.debug(
+                    .inputGesture,
+                    event: "gesture.cancelled",
+                    "Multi-finger gesture cancelled",
+                    fields: ["kind": .string(kind?.rawValue ?? "all")]
+                )
                 if let kind {
                     releaseHeldGesture(kind)
                 } else {
