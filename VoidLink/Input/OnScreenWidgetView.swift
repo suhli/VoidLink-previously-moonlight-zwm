@@ -3539,8 +3539,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
                     self.editInteractionCancelled = true
                     return
                 }
-                if let redirectedOpt = layoutUpdateDelegate?.activeEditWidgetForTouch?(at: superLocation, hitWidget: self),
-                   let redirected = redirectedOpt,
+                if let redirected = layoutUpdateDelegate?.activeEditWidgetForTouch?(at: superLocation, hitWidget: self),
                    redirected !== self {
                     self.editForwardedTarget = redirected
                     redirected.editInteractionCancelled = false
