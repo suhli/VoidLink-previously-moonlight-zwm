@@ -2,11 +2,31 @@
 //  LogStorageManager.swift
 //  VoidLink
 //
-//  Created in unofficial fork (suhli/VoidLink-previously-moonlight-zwm).
+//  End-to-end bounded single-consumer log storage pipeline with event+byte capacity caps,
+//  priority backpressure, testable writer injection, watermark flush barriers, crash-safe
+//  JSONL recovery, per-run metadata persistence, and bounded retention across all artifacts.
 //  Licensed under GPL-3.0 (see LICENSE.txt).
 //
 
 import Foundation
+
+// MARK: - Centralized Capacity & Retention Policies
+
+struct LogPipelineCapacityConfig: Codable, Equatable {
+    var maxQueueEvents: Int
+    var maxQueueBytes: Int
+    var drainBatchSize: Int
+    var maxRunMetadataFiles: Int
+    var maxExportTempBytes: Int64
+
+    static let `default` = LogPipelineCapacityConfig(
+        maxQueueEvents: 1024,
+        maxQueueBytes: 2 * 1024 * 1024, // 2 MB hard memory ceiling for pending disk queue
+        drainBatchSize: 128,
+        maxRunMetadataFiles: 20,
+        maxExportTempBytes: 16 * 1024 * 1024 // 16 MB dedicated export workspace cap
+    )
+}
 
 struct LogRetentionPolicy: Codable, Equatable {
     var maxSingleFileBytes: Int64
@@ -15,9 +35,9 @@ struct LogRetentionPolicy: Codable, Equatable {
     var maxFileAgeDays: Int
 
     static let `default` = LogRetentionPolicy(
-        maxSingleFileBytes: 2 * 1024 * 1024, // 2 MB per rotated file
-        maxFileCount: 10,                    // up to 10 JSONL files (~20 MB)
-        maxTotalBytes: 24 * 1024 * 1024,     // 24 MB total across logs/metrics/exports
+        maxSingleFileBytes: 2 * 1024 * 1024,  // 2 MB per file
+        maxFileCount: 10,
+        maxTotalBytes: 24 * 1024 * 1024,      // 24 MB total cap across logs + runs + metrics
         maxFileAgeDays: 7
     )
 }
@@ -29,11 +49,13 @@ struct StoredLogFileInfo: Identifiable, Equatable {
     let sizeBytes: Int64
     let modifiedAt: Date
     let isCurrentRun: Bool
+    let appInstanceIdHint: String?
 }
 
 struct LogStorageStats: Equatable {
     let totalBytes: Int64
     let logBytes: Int64
+    let runMetadataBytes: Int64
     let metricsBytes: Int64
     let exportTempBytes: Int64
     let fileCount: Int
@@ -41,34 +63,98 @@ struct LogStorageStats: Equatable {
     let corruptedLineCount: UInt64
 }
 
-/// Thread-safe, asynchronous, bounded JSONL file storage excluded from iCloud backups.
-/// Never invokes `AppLogger` internally to avoid recursion loops on I/O errors.
+struct PipelineRuntimeStats: Equatable {
+    let currentQueueEventCount: Int
+    let currentQueueBytes: Int
+    let peakQueueEventCount: Int
+    let peakQueueBytes: Int
+    let droppedTraceCount: UInt64
+    let droppedDebugCount: UInt64
+    let droppedInfoCount: UInt64
+    let droppedWarnCount: UInt64
+    let droppedErrorCount: UInt64
+    let writtenEventCount: UInt64
+    let writtenBytesTotal: UInt64
+    let writeErrorCount: UInt64
+    let activeScheduledConsumers: Int
+    let consumerBacklogCount: Int
+}
+
+// MARK: - Testable Storage Writer Abstraction
+
+/// Abstracts physical persistence so unit tests can deterministically inject slow writers,
+/// disk-full errors, or blocked I/O without touching the real filesystem.
+protocol LogStorageWriter: AnyObject {
+    func writeBatch(_ events: [LogEvent]) throws -> Int
+    func flush() throws
+}
+
+// MARK: - End-to-End Bounded Storage Manager
+
+/// Thread-safe, end-to-end bounded single-consumer storage manager.
+/// - Producers NEVER block on disk I/O and NEVER create unbounded async tasks.
+/// - At most ONE consumer drain work item is scheduled on `ioQueue` at any time.
+/// - Never invokes `AppLogger` internally to avoid recursion loops on I/O failures.
 final class LogStorageManager {
     let rootDirectory: URL
     let logsDirectory: URL
+    let runsDirectory: URL
     let metricsDirectory: URL
     let exportsDirectory: URL
+    let appInstanceId: String
 
     private let ioQueue = DispatchQueue(label: "com.voidlink.diagnostics.storage.io", qos: .utility)
-    private var policy: LogRetentionPolicy
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
+    // Bounded producer->consumer queue (protected by queueLock; held for O(1)/bounded memory ops ONLY)
+    private var queueLock = os_unfair_lock_s()
+    private let capacityConfig: LogPipelineCapacityConfig
+    private var pendingEvents: [LogEvent] = []
+    private var pendingBytes: Int = 0
+    private var isConsumerScheduled: Bool = false
+    private var lastEnqueuedEventId: UInt64 = 0
+    private var lastWrittenEventId: UInt64 = 0
+    private var flushWaiters: [(watermark: UInt64, completion: () -> Void)] = []
+
+    // Pipeline telemetry counters (protected by queueLock)
+    private var peakQueueEventCount: Int = 0
+    private var peakQueueBytes: Int = 0
+    private var droppedByLevel: [DiagnosticsLogLevel: UInt64] = [:]
+    private var writtenEventCount: UInt64 = 0
+    private var writtenBytesTotal: UInt64 = 0
+    private var writeErrorCount: UInt64 = 0
+
+    // Injectable custom writer for tests; nil uses the default rotating JSONL file writer
+    private let customWriter: LogStorageWriter?
+
+    // File writer state (accessed exclusively on ioQueue)
+    private var policy: LogRetentionPolicy
     private var activeFileURL: URL?
     private var activeFileHandle: FileHandle?
     private var activeFileSize: Int64 = 0
     private var currentRunPrefix: String
     private var rotationIndex: Int = 0
-    private var writeErrorCount: UInt64 = 0
     private var corruptedLineCount: UInt64 = 0
 
-    init(rootDirectory: URL? = nil, policy: LogRetentionPolicy = .default, appInstanceId: String) {
+    init(
+        rootDirectory: URL? = nil,
+        policy: LogRetentionPolicy = .default,
+        capacityConfig: LogPipelineCapacityConfig = .default,
+        appInstanceId: String,
+        customWriter: LogStorageWriter? = nil
+    ) {
         let resolvedRoot = rootDirectory ?? Self.defaultRootDirectory()
         self.rootDirectory = resolvedRoot
         self.logsDirectory = resolvedRoot.appendingPathComponent("logs", isDirectory: true)
+        self.runsDirectory = resolvedRoot.appendingPathComponent("runs", isDirectory: true)
         self.metricsDirectory = resolvedRoot.appendingPathComponent("metrics", isDirectory: true)
         self.exportsDirectory = resolvedRoot.appendingPathComponent("exports", isDirectory: true)
+        self.appInstanceId = appInstanceId
         self.policy = policy
+        self.capacityConfig = capacityConfig
+        self.customWriter = customWriter
+        self.pendingEvents.reserveCapacity(min(256, capacityConfig.maxQueueEvents))
 
         let df = DateFormatter()
         df.locale = Locale(identifier: "en_US_POSIX")
@@ -93,6 +179,233 @@ final class LogStorageManager {
         return base.appendingPathComponent("VoidLinkDiagnostics", isDirectory: true)
     }
 
+    // MARK: - End-to-End Bounded Enqueue (Non-Blocking Producer Path)
+
+    /// Enqueues a single event into the bounded pipeline without blocking on disk I/O
+    /// and without creating per-event or per-batch DispatchQueue tasks.
+    @discardableResult
+    func enqueue(_ event: LogEvent) -> Bool {
+        let evBytes = event.estimatedMemoryBytes
+        var shouldSchedule = false
+
+        os_unfair_lock_lock(&queueLock)
+        if !makeRoomLocked(for: event, incomingBytes: evBytes) {
+            droppedByLevel[event.level, default: 0] &+= 1
+            os_unfair_lock_unlock(&queueLock)
+            return false
+        }
+
+        pendingEvents.append(event)
+        pendingBytes += evBytes
+        if event.id > lastEnqueuedEventId {
+            lastEnqueuedEventId = event.id
+        }
+        if pendingEvents.count > peakQueueEventCount {
+            peakQueueEventCount = pendingEvents.count
+        }
+        if pendingBytes > peakQueueBytes {
+            peakQueueBytes = pendingBytes
+        }
+
+        if !isConsumerScheduled {
+            isConsumerScheduled = true
+            shouldSchedule = true
+        }
+        os_unfair_lock_unlock(&queueLock)
+
+        if shouldSchedule {
+            ioQueue.async { [weak self] in
+                self?.drainConsumerLoop()
+            }
+        }
+        return true
+    }
+
+    /// Priority-aware eviction inside `queueLock`.
+    /// Evicts strictly lower-priority queued events first (`TRACE` -> `DEBUG` -> `INFO`),
+    /// and if saturated by same-priority `WARN`/`ERROR` storms, drops oldest or incoming
+    /// rather than blocking the producer or exceeding byte/count caps.
+    private func makeRoomLocked(for incoming: LogEvent, incomingBytes: Int) -> Bool {
+        // Hard guard: a single event larger than total byte cap cannot fit
+        if incomingBytes > capacityConfig.maxQueueBytes {
+            return false
+        }
+
+        while pendingEvents.count >= capacityConfig.maxQueueEvents
+                || (pendingBytes + incomingBytes) > capacityConfig.maxQueueBytes {
+            // Find the lowest-priority oldest victim in queue
+            if let victimIndex = findLowestPriorityVictimIndexLocked(maxLevel: .info, below: incoming.level) {
+                let evicted = pendingEvents.remove(at: victimIndex)
+                pendingBytes = max(0, pendingBytes - evicted.estimatedMemoryBytes)
+                droppedByLevel[evicted.level, default: 0] &+= 1
+                continue
+            }
+            // If incoming is TRACE/DEBUG/INFO and queue is full of equal-or-higher priority, drop incoming
+            if incoming.level <= .info {
+                return false
+            }
+            // Incoming is WARN/ERROR and queue still full: try evicting any remaining <= INFO first
+            if let lowIdx = findLowestPriorityVictimIndexLocked(maxLevel: .info, below: .error) {
+                let evicted = pendingEvents.remove(at: lowIdx)
+                pendingBytes = max(0, pendingBytes - evicted.estimatedMemoryBytes)
+                droppedByLevel[evicted.level, default: 0] &+= 1
+                continue
+            }
+            // Queue is 100% WARN/ERROR: evict oldest to keep recent failure context bounded
+            if !pendingEvents.isEmpty {
+                let evicted = pendingEvents.removeFirst()
+                pendingBytes = max(0, pendingBytes - evicted.estimatedMemoryBytes)
+                droppedByLevel[evicted.level, default: 0] &+= 1
+            } else {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func findLowestPriorityVictimIndexLocked(
+        maxLevel: DiagnosticsLogLevel,
+        below incomingLevel: DiagnosticsLogLevel
+    ) -> Int? {
+        for candidateLevel in [DiagnosticsLogLevel.trace, .debug, .info] {
+            if candidateLevel > maxLevel { break }
+            if candidateLevel >= incomingLevel && incomingLevel <= .info { break }
+            if let idx = pendingEvents.firstIndex(where: { $0.level == candidateLevel }) {
+                return idx
+            }
+        }
+        return nil
+    }
+
+    /// Single-consumer drain loop running exclusively on `ioQueue`.
+    private func drainConsumerLoop() {
+        while true {
+            var batch: [LogEvent] = []
+            os_unfair_lock_lock(&queueLock)
+            if pendingEvents.isEmpty {
+                isConsumerScheduled = false
+                let waitersToFire = popSatisfiedWaitersLocked()
+                os_unfair_lock_unlock(&queueLock)
+                for w in waitersToFire { w() }
+                return
+            }
+            let take = min(capacityConfig.drainBatchSize, pendingEvents.count)
+            batch = Array(pendingEvents.prefix(take))
+            pendingEvents.removeFirst(take)
+            var removedBytes = 0
+            for ev in batch { removedBytes += ev.estimatedMemoryBytes }
+            pendingBytes = max(0, pendingBytes - removedBytes)
+            os_unfair_lock_unlock(&queueLock)
+
+            // Perform all encoding & physical disk I/O OUTSIDE queueLock
+            var bytesWritten = 0
+            var didError = false
+            do {
+                if let customWriter {
+                    bytesWritten = try customWriter.writeBatch(batch)
+                } else {
+                    bytesWritten = try writeEventsToFileLocked(batch)
+                }
+            } catch {
+                didError = true
+            }
+
+            let highestBatchId = batch.last?.id ?? 0
+            os_unfair_lock_lock(&queueLock)
+            if didError {
+                writeErrorCount &+= 1
+            } else {
+                writtenEventCount &+= UInt64(batch.count)
+                writtenBytesTotal &+= UInt64(max(0, bytesWritten))
+            }
+            if highestBatchId > lastWrittenEventId {
+                lastWrittenEventId = highestBatchId
+            }
+            let waitersToFire = popSatisfiedWaitersLocked()
+            os_unfair_lock_unlock(&queueLock)
+            for w in waitersToFire { w() }
+        }
+    }
+
+    private func popSatisfiedWaitersLocked() -> [() -> Void] {
+        guard !flushWaiters.isEmpty else { return [] }
+        var ready: [() -> Void] = []
+        var remaining: [(watermark: UInt64, completion: () -> Void)] = []
+        for entry in flushWaiters {
+            if lastWrittenEventId >= entry.watermark || (pendingEvents.isEmpty && !isConsumerScheduled) {
+                ready.append(entry.completion)
+            } else {
+                remaining.append(entry)
+            }
+        }
+        flushWaiters = remaining
+        return ready
+    }
+
+    // MARK: - Explicit Flush Semantics
+
+    /// Non-blocking hint to ensure the single background consumer is awake. Safe on any thread including RT/main.
+    func requestFlush() {
+        var shouldSchedule = false
+        os_unfair_lock_lock(&queueLock)
+        if !pendingEvents.isEmpty && !isConsumerScheduled {
+            isConsumerScheduled = true
+            shouldSchedule = true
+        }
+        os_unfair_lock_unlock(&queueLock)
+
+        if shouldSchedule {
+            ioQueue.async { [weak self] in
+                self?.drainConsumerLoop()
+            }
+        }
+    }
+
+    /// Asynchronously notifies `completion` once all events enqueued prior to this call have been processed.
+    /// Never blocks the caller thread.
+    func flushAsync(completion: @escaping () -> Void) {
+        var alreadySatisfied = false
+        var shouldSchedule = false
+        os_unfair_lock_lock(&queueLock)
+        let watermark = lastEnqueuedEventId
+        if pendingEvents.isEmpty && !isConsumerScheduled && lastWrittenEventId >= watermark {
+            alreadySatisfied = true
+        } else {
+            flushWaiters.append((watermark, completion))
+            if !isConsumerScheduled {
+                isConsumerScheduled = true
+                shouldSchedule = true
+            }
+        }
+        os_unfair_lock_unlock(&queueLock)
+
+        if alreadySatisfied {
+            ioQueue.async { [weak self] in
+                if let customWriter = self?.customWriter {
+                    try? customWriter.flush()
+                }
+                completion()
+            }
+            return
+        }
+        if shouldSchedule {
+            ioQueue.async { [weak self] in
+                self?.drainConsumerLoop()
+            }
+        }
+    }
+
+    /// Waits with a bounded timeout for all currently queued events to reach disk.
+    /// MUST ONLY be called from background export queues or unit tests — NEVER from streaming/RT/main threads.
+    @discardableResult
+    func flushForExport(timeout: TimeInterval = 5.0) -> Bool {
+        let sem = DispatchSemaphore(value: 0)
+        flushAsync {
+            sem.signal()
+        }
+        return sem.wait(timeout: .now() + max(0.05, timeout)) == .success
+    }
+
     func updatePolicy(_ newPolicy: LogRetentionPolicy) {
         ioQueue.async { [weak self] in
             self?.policy = newPolicy
@@ -100,18 +413,105 @@ final class LogStorageManager {
         }
     }
 
-    func appendBatch(_ events: [LogEvent]) {
-        guard !events.isEmpty else { return }
+    func pipelineStats() -> PipelineRuntimeStats {
+        os_unfair_lock_lock(&queueLock)
+        let stats = PipelineRuntimeStats(
+            currentQueueEventCount: pendingEvents.count,
+            currentQueueBytes: pendingBytes,
+            peakQueueEventCount: peakQueueEventCount,
+            peakQueueBytes: peakQueueBytes,
+            droppedTraceCount: droppedByLevel[.trace] ?? 0,
+            droppedDebugCount: droppedByLevel[.debug] ?? 0,
+            droppedInfoCount: droppedByLevel[.info] ?? 0,
+            droppedWarnCount: droppedByLevel[.warn] ?? 0,
+            droppedErrorCount: droppedByLevel[.error] ?? 0,
+            writtenEventCount: writtenEventCount,
+            writtenBytesTotal: writtenBytesTotal,
+            writeErrorCount: writeErrorCount,
+            activeScheduledConsumers: isConsumerScheduled ? 1 : 0,
+            consumerBacklogCount: pendingEvents.count
+        )
+        os_unfair_lock_unlock(&queueLock)
+        return stats
+    }
+
+    // MARK: - Per-Run Metadata Persistence (Historical Build & Session Accuracy)
+
+    func saveRunMetadataAsync(_ metadata: PersistedRunMetadata) {
         ioQueue.async { [weak self] in
-            self?.writeBatchLocked(events)
+            self?.saveRunMetadataLocked(metadata)
         }
     }
 
-    func flushSync() {
+    func saveRunMetadataSyncForTesting(_ metadata: PersistedRunMetadata) {
         ioQueue.sync {
-            try? activeFileHandle?.synchronize()
+            saveRunMetadataLocked(metadata)
         }
     }
+
+    func loadRunMetadata(forAppInstanceId instanceId: String) -> PersistedRunMetadata? {
+        ioQueue.sync {
+            let url = runsDirectory.appendingPathComponent("run-\(instanceId).json")
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return try? decoder.decode(PersistedRunMetadata.self, from: data)
+        }
+    }
+
+    func loadAllRunMetadata() -> [PersistedRunMetadata] {
+        ioQueue.sync {
+            prepareDirectories()
+            guard let urls = try? FileManager.default.contentsOfDirectory(
+                at: runsDirectory,
+                includingPropertiesForKeys: [.contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            ) else { return [] }
+            let sorted = urls.filter { $0.pathExtension == "json" }.sorted { lhs, rhs in
+                let lm = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let rm = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return lm > rm
+            }
+            return sorted.compactMap { url in
+                guard let data = try? Data(contentsOf: url) else { return nil }
+                return try? decoder.decode(PersistedRunMetadata.self, from: data)
+            }
+        }
+    }
+
+    private func saveRunMetadataLocked(_ metadata: PersistedRunMetadata) {
+        prepareDirectories()
+        let url = runsDirectory.appendingPathComponent("run-\(metadata.appInstanceId).json")
+        do {
+            let data = try encoder.encode(metadata)
+            try data.write(to: url, options: [.atomic])
+            applyFileSecurityAttributes(to: url)
+            pruneRunMetadataLocked()
+        } catch {
+            os_unfair_lock_lock(&queueLock)
+            writeErrorCount &+= 1
+            os_unfair_lock_unlock(&queueLock)
+        }
+    }
+
+    private func pruneRunMetadataLocked() {
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(
+            at: runsDirectory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        let jsonFiles = urls.filter { $0.pathExtension == "json" }.sorted { lhs, rhs in
+            let lm = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let rm = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return lm > rm
+        }
+        if jsonFiles.count > capacityConfig.maxRunMetadataFiles {
+            for old in jsonFiles.dropFirst(capacityConfig.maxRunMetadataFiles) {
+                try? fm.removeItem(at: old)
+            }
+        }
+    }
+
+    // MARK: - Query & Maintenance (Never Called Synchronously from RT Threads)
 
     func listLogFiles() -> [StoredLogFileInfo] {
         ioQueue.sync {
@@ -119,93 +519,119 @@ final class LogStorageManager {
         }
     }
 
+    /// Reads storage usage stats asynchronously so UI/main threads never block waiting on ioQueue.
+    func fetchStorageStatsAsync(completion: @escaping (LogStorageStats) -> Void) {
+        ioQueue.async { [weak self] in
+            guard let self else { return }
+            let stats = self.computeStorageStatsLocked()
+            DispatchQueue.main.async {
+                completion(stats)
+            }
+        }
+    }
+
     func storageStats() -> LogStorageStats {
         ioQueue.sync {
-            let logFiles = listLogFilesLocked()
-            let logBytes = logFiles.reduce(Int64(0)) { $0 + $1.sizeBytes }
-            let metricsBytes = directorySizeLocked(metricsDirectory)
-            let exportBytes = directorySizeLocked(exportsDirectory)
-            return LogStorageStats(
-                totalBytes: logBytes + metricsBytes + exportBytes,
-                logBytes: logBytes,
-                metricsBytes: metricsBytes,
-                exportTempBytes: exportBytes,
-                fileCount: logFiles.count,
-                writeErrorCount: writeErrorCount,
-                corruptedLineCount: corruptedLineCount
-            )
+            computeStorageStatsLocked()
         }
     }
 
-    /// Reads events from a JSONL file safely, skipping corrupted or partially flushed last lines.
+    private func computeStorageStatsLocked() -> LogStorageStats {
+        let logFiles = listLogFilesLocked()
+        let logBytes = logFiles.reduce(Int64(0)) { $0 + $1.sizeBytes }
+        let runBytes = directorySizeLocked(runsDirectory)
+        let metricsBytes = directorySizeLocked(metricsDirectory)
+        let exportBytes = directorySizeLocked(exportsDirectory)
+        os_unfair_lock_lock(&queueLock)
+        let errs = writeErrorCount
+        os_unfair_lock_unlock(&queueLock)
+        return LogStorageStats(
+            totalBytes: logBytes + runBytes + metricsBytes + exportBytes,
+            logBytes: logBytes,
+            runMetadataBytes: runBytes,
+            metricsBytes: metricsBytes,
+            exportTempBytes: exportBytes,
+            fileCount: logFiles.count,
+            writeErrorCount: errs,
+            corruptedLineCount: corruptedLineCount
+        )
+    }
+
+    /// Streams lines from a JSONL file without holding redundant full-file string copies,
+    /// skipping partial/corrupted trailing lines cleanly.
     func readEvents(from fileURL: URL, limit: Int? = nil) -> (events: [LogEvent], skippedCorruptedLines: Int) {
         ioQueue.sync {
-            try? activeFileHandle?.synchronize()
-            return parseJSONLFileLocked(fileURL, limit: limit)
+            parseJSONLFileLocked(fileURL, limit: limit, filter: nil)
         }
     }
 
-    /// Reads events across current or historical files filtered optionally by session or time window.
-    func readEvents(
+    /// Streams events from multiple files applying `filter` line-by-line to minimize peak memory during export.
+    func streamEvents(
         files: [URL],
-        sessionId: String? = nil,
-        since: Date? = nil,
-        until: Date? = nil,
-        maxEvents: Int = 50_000
-    ) -> (events: [LogEvent], skippedCorruptedLines: Int) {
-        ioQueue.sync {
-            try? activeFileHandle?.synchronize()
-            var collected: [LogEvent] = []
-            var totalCorrupted = 0
-            let iso = ISO8601DateFormatter()
-            iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            let isoFallback = ISO8601DateFormatter()
+        filter: (LogEvent) -> Bool,
+        onEvent: (LogEvent) throws -> Void
+    ) throws -> (matchedCount: Int, skippedCorruptedLines: Int) {
+        var matched = 0
+        var totalSkipped = 0
+        var caughtError: Error?
 
+        ioQueue.sync {
             for url in files {
-                let (fileEvents, skipped) = parseJSONLFileLocked(url, limit: nil)
-                totalCorrupted += skipped
-                for event in fileEvents {
-                    if let sessionId, !sessionId.isEmpty, event.sessionId != sessionId {
-                        continue
+                let res = parseJSONLFileLocked(url, limit: nil) { ev in
+                    guard filter(ev) else { return false }
+                    do {
+                        try onEvent(ev)
+                        matched += 1
+                    } catch {
+                        caughtError = error
                     }
-                    if since != nil || until != nil {
-                        if let eventDate = iso.date(from: event.timestamp) ?? isoFallback.date(from: event.timestamp) {
-                            if let since, eventDate < since { continue }
-                            if let until, eventDate > until { continue }
-                        }
-                    }
-                    collected.append(event)
+                    return false // streaming mode: don't accumulate in array
                 }
+                totalSkipped += res.skippedCorruptedLines
+                if caughtError != nil { break }
             }
-            if collected.count > maxEvents {
-                collected = Array(collected.suffix(maxEvents))
-            }
-            return (collected, totalCorrupted)
         }
+        if let caughtError { throw caughtError }
+        return (matched, totalSkipped)
     }
 
     func deleteLogFile(_ fileURL: URL) {
-        ioQueue.sync {
-            if activeFileURL == fileURL {
-                try? activeFileHandle?.close()
-                activeFileHandle = nil
-                activeFileURL = nil
-                activeFileSize = 0
+        ioQueue.async { [weak self] in
+            guard let self else { return }
+            if self.activeFileURL == fileURL {
+                try? self.activeFileHandle?.close()
+                self.activeFileHandle = nil
+                self.activeFileURL = nil
+                self.activeFileSize = 0
             }
             try? FileManager.default.removeItem(at: fileURL)
         }
     }
 
-    func clearAllLogs() {
-        ioQueue.sync {
-            try? activeFileHandle?.close()
-            activeFileHandle = nil
-            activeFileURL = nil
-            activeFileSize = 0
-            rotationIndex = 0
-            clearDirectoryContentsLocked(logsDirectory)
-            clearDirectoryContentsLocked(metricsDirectory)
-            clearDirectoryContentsLocked(exportsDirectory)
+    func clearAllLogs(completion: (() -> Void)? = nil) {
+        os_unfair_lock_lock(&queueLock)
+        pendingEvents.removeAll(keepingCapacity: true)
+        pendingBytes = 0
+        os_unfair_lock_unlock(&queueLock)
+
+        ioQueue.async { [weak self] in
+            guard let self else { return }
+            try? self.activeFileHandle?.close()
+            self.activeFileHandle = nil
+            self.activeFileURL = nil
+            self.activeFileSize = 0
+            self.rotationIndex = 0
+            let fm = FileManager.default
+            for dir in [self.logsDirectory, self.runsDirectory, self.metricsDirectory, self.exportsDirectory] {
+                if let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+                    for item in items {
+                        try? fm.removeItem(at: item)
+                    }
+                }
+            }
+            if let completion {
+                DispatchQueue.main.async(execute: completion)
+            }
         }
     }
 
@@ -215,90 +641,94 @@ final class LogStorageManager {
         }
     }
 
-    // MARK: - Private IO Queue Implementation
-
-    private func prepareDirectories() {
-        let fm = FileManager.default
-        for dir in [rootDirectory, logsDirectory, metricsDirectory, exportsDirectory] {
-            if !fm.fileExists(atPath: dir.path) {
-                try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            }
-            var mutableDir = dir
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            try? mutableDir.setResourceValues(values)
+    func enforceExportWorkspaceBudget() {
+        ioQueue.sync {
+            enforceExportWorkspaceBudgetLocked()
         }
     }
 
-    private func ensureActiveHandleLocked() -> FileHandle? {
-        if let handle = activeFileHandle {
+    // MARK: - Internal File Writer (ioQueue only)
+
+    private func prepareDirectories() {
+        let fm = FileManager.default
+        for dir in [rootDirectory, logsDirectory, runsDirectory, metricsDirectory, exportsDirectory] {
+            if !fm.fileExists(atPath: dir.path) {
+                try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            }
+            applyFileSecurityAttributes(to: dir)
+        }
+    }
+
+    private func applyFileSecurityAttributes(to url: URL) {
+        var mutableURL = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? mutableURL.setResourceValues(values)
+#if !os(tvOS) && !os(macOS)
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+            ofItemAtPath: url.path
+        )
+#endif
+    }
+
+    private func ensureActiveFileHandleLocked() throws -> FileHandle {
+        if let handle = activeFileHandle, let url = activeFileURL,
+           FileManager.default.fileExists(atPath: url.path) {
             return handle
         }
         prepareDirectories()
+        rotationIndex += 1
         let fileName = String(format: "%@-%03d.jsonl", currentRunPrefix, rotationIndex)
         let url = logsDirectory.appendingPathComponent(fileName)
         let fm = FileManager.default
         if !fm.fileExists(atPath: url.path) {
             fm.createFile(atPath: url.path, contents: nil)
         }
-        var mutableURL = url
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try? mutableURL.setResourceValues(values)
-
-        do {
-            let handle = try FileHandle(forWritingTo: url)
-            let endOffset = try handle.seekToEnd()
-            activeFileURL = url
-            activeFileHandle = handle
-            activeFileSize = Int64(endOffset)
-            return handle
-        } catch {
-            writeErrorCount &+= 1
-            return nil
-        }
+        applyFileSecurityAttributes(to: url)
+        let handle = try FileHandle(forWritingTo: url)
+        let endOffset = try handle.seekToEnd()
+        activeFileURL = url
+        activeFileHandle = handle
+        activeFileSize = Int64(endOffset)
+        return handle
     }
 
-    private func writeBatchLocked(_ events: [LogEvent]) {
+    private func writeEventsToFileLocked(_ events: [LogEvent]) throws -> Int {
+        guard !events.isEmpty else { return 0 }
         var buffer = Data()
         buffer.reserveCapacity(events.count * 256)
         for event in events {
-            guard let encoded = try? encoder.encode(event) else { continue }
-            buffer.append(encoded)
-            buffer.append(0x0A) // '\n'
-        }
-        guard !buffer.isEmpty else { return }
-
-        if activeFileSize + Int64(buffer.count) > policy.maxSingleFileBytes, activeFileHandle != nil {
-            rotateFileLocked()
-        }
-        guard let handle = ensureActiveHandleLocked() else { return }
-        do {
-            try handle.write(contentsOf: buffer)
-            activeFileSize += Int64(buffer.count)
-            if activeFileSize >= policy.maxSingleFileBytes {
-                rotateFileLocked()
+            if let line = try? encoder.encode(event) {
+                buffer.append(line)
+                buffer.append(0x0A)
             }
-        } catch {
-            writeErrorCount &+= 1
+        }
+        guard !buffer.isEmpty else { return 0 }
+
+        if activeFileSize > 0 && (activeFileSize + Int64(buffer.count)) > policy.maxSingleFileBytes {
             try? activeFileHandle?.close()
             activeFileHandle = nil
             activeFileURL = nil
             activeFileSize = 0
         }
-    }
 
-    private func rotateFileLocked() {
-        try? activeFileHandle?.synchronize()
-        try? activeFileHandle?.close()
-        activeFileHandle = nil
-        activeFileURL = nil
-        activeFileSize = 0
-        rotationIndex += 1
-        cleanupExpiredAndOversizedLocked()
+        let handle = try ensureActiveFileHandleLocked()
+        try handle.write(contentsOf: buffer)
+        activeFileSize += Int64(buffer.count)
+
+        if activeFileSize >= policy.maxSingleFileBytes {
+            try? activeFileHandle?.close()
+            activeFileHandle = nil
+            activeFileURL = nil
+            activeFileSize = 0
+            cleanupExpiredAndOversizedLocked()
+        }
+        return buffer.count
     }
 
     private func listLogFilesLocked() -> [StoredLogFileInfo] {
+        prepareDirectories()
         let fm = FileManager.default
         guard let urls = try? fm.contentsOfDirectory(
             at: logsDirectory,
@@ -312,12 +742,21 @@ final class LogStorageManager {
             let vals = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
             let size = Int64(vals?.fileSize ?? 0)
             let modified = vals?.contentModificationDate ?? Date.distantPast
+            let name = url.lastPathComponent
+            let isCurrent = name.hasPrefix(currentRunPrefix)
+            // Filename pattern: run-YYYYMMDD-HHMMSS-<instance8>-NNN.jsonl
+            var instanceHint: String? = nil
+            let parts = name.replacingOccurrences(of: ".jsonl", with: "").split(separator: "-")
+            if parts.count >= 5 {
+                instanceHint = String(parts[3])
+            }
             result.append(StoredLogFileInfo(
                 url: url,
-                name: url.lastPathComponent,
+                name: name,
                 sizeBytes: size,
                 modifiedAt: modified,
-                isCurrentRun: url.lastPathComponent.hasPrefix(currentRunPrefix)
+                isCurrentRun: isCurrent,
+                appInstanceIdHint: instanceHint
             ))
         }
         return result.sorted { $0.modifiedAt > $1.modifiedAt }
@@ -328,7 +767,6 @@ final class LogStorageManager {
         let cutoff = Date().addingTimeInterval(-TimeInterval(max(1, policy.maxFileAgeDays) * 86_400))
         var files = listLogFilesLocked()
 
-        // 1. Remove expired historical files
         var remaining: [StoredLogFileInfo] = []
         for file in files {
             if file.url != activeFileURL && file.modifiedAt < cutoff {
@@ -339,44 +777,72 @@ final class LogStorageManager {
         }
         files = remaining
 
-        // 2. Enforce max file count (oldest first, never deleting active file)
-        while files.count > policy.maxFileCount {
-            guard let victimIndex = files.lastIndex(where: { $0.url != activeFileURL }) else { break }
-            let victim = files.remove(at: victimIndex)
-            try? fm.removeItem(at: victim.url)
+        while files.count > max(1, policy.maxFileCount) {
+            if let victimIndex = files.lastIndex(where: { $0.url != activeFileURL }) {
+                let victim = files.remove(at: victimIndex)
+                try? fm.removeItem(at: victim.url)
+            } else {
+                break
+            }
         }
 
-        // 3. Enforce total byte budget
-        let maxLogBytes = max(1024 * 1024, policy.maxTotalBytes - directorySizeLocked(metricsDirectory))
+        let reservedOther = directorySizeLocked(metricsDirectory) + directorySizeLocked(runsDirectory)
+        let maxLogBytes = max(1024 * 1024, policy.maxTotalBytes - reservedOther)
         var total = files.reduce(Int64(0)) { $0 + $1.sizeBytes }
-        while total > maxLogBytes {
-            guard let victimIndex = files.lastIndex(where: { $0.url != activeFileURL }) else { break }
-            let victim = files.remove(at: victimIndex)
-            try? fm.removeItem(at: victim.url)
-            total -= victim.sizeBytes
+        while total > maxLogBytes && files.count > 1 {
+            if let victimIndex = files.lastIndex(where: { $0.url != activeFileURL }) {
+                let victim = files.remove(at: victimIndex)
+                try? fm.removeItem(at: victim.url)
+                total -= victim.sizeBytes
+            } else {
+                break
+            }
         }
     }
 
     private func cleanupStaleExportsLocked() {
         let fm = FileManager.default
-        let cutoff = Date().addingTimeInterval(-3600) // remove export temp archives older than 1 hour
         guard let urls = try? fm.contentsOfDirectory(
             at: exportsDirectory,
-            includingPropertiesForKeys: [.contentModificationDateKey],
+            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
             options: [.skipsHiddenFiles]
-        ) else {
-            return
-        }
+        ) else { return }
+        let cutoff = Date().addingTimeInterval(-3600)
         for url in urls {
-            let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date.distantPast
+            let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             if modified < cutoff {
                 try? fm.removeItem(at: url)
             }
         }
+        enforceExportWorkspaceBudgetLocked()
     }
 
-    private func parseJSONLFileLocked(_ url: URL, limit: Int?) -> (events: [LogEvent], skippedCorruptedLines: Int) {
-        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), !data.isEmpty else {
+    private func enforceExportWorkspaceBudgetLocked() {
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(
+            at: exportsDirectory,
+            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        var entries = urls.map { url -> (url: URL, modified: Date, size: Int64) in
+            let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            return (url, vals?.contentModificationDate ?? .distantPast, Int64(vals?.fileSize ?? 0))
+        }.sorted { $0.modified < $1.modified }
+
+        var total = entries.reduce(Int64(0)) { $0 + $1.size }
+        while total > capacityConfig.maxExportTempBytes && !entries.isEmpty {
+            let oldest = entries.removeFirst()
+            try? fm.removeItem(at: oldest.url)
+            total -= oldest.size
+        }
+    }
+
+    private func parseJSONLFileLocked(
+        _ fileURL: URL,
+        limit: Int?,
+        filter: ((LogEvent) -> Bool)?
+    ) -> (events: [LogEvent], skippedCorruptedLines: Int) {
+        guard let data = try? Data(contentsOf: fileURL, options: [.mappedIfSafe]), !data.isEmpty else {
             return ([], 0)
         }
         var events: [LogEvent] = []
@@ -387,7 +853,13 @@ final class LogStorageManager {
         func processSlice(_ slice: Data) {
             guard !slice.isEmpty else { return }
             if let event = try? decoder.decode(LogEvent.self, from: slice) {
-                events.append(event)
+                if let filter {
+                    if filter(event) {
+                        events.append(event)
+                    }
+                } else {
+                    events.append(event)
+                }
             } else {
                 skipped += 1
             }
@@ -398,7 +870,6 @@ final class LogStorageManager {
                 processSlice(data[lineStart..<nlIndex])
                 lineStart = data.index(after: nlIndex)
             } else {
-                // Partial last line (e.g. abrupt crash): decode safely or skip without failing entire file
                 processSlice(data[lineStart..<data.endIndex])
                 break
             }
@@ -408,34 +879,23 @@ final class LogStorageManager {
             corruptedLineCount &+= UInt64(skipped)
         }
         if let limit, events.count > limit {
-            return (Array(events.suffix(limit)), skipped)
+            events = Array(events.suffix(limit))
         }
         return (events, skipped)
     }
 
     private func directorySizeLocked(_ dir: URL) -> Int64 {
         let fm = FileManager.default
-        guard let enumerator = fm.enumerator(
+        guard let items = try? fm.contentsOfDirectory(
             at: dir,
             includingPropertiesForKeys: [.fileSizeKey],
             options: [.skipsHiddenFiles]
-        ) else {
-            return 0
-        }
+        ) else { return 0 }
         var total: Int64 = 0
-        for case let fileURL as URL in enumerator {
-            if let size = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize {
-                total += Int64(size)
-            }
+        for url in items {
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            total += Int64(size)
         }
         return total
-    }
-
-    private func clearDirectoryContentsLocked(_ dir: URL) {
-        let fm = FileManager.default
-        guard let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
-        for url in urls {
-            try? fm.removeItem(at: url)
-        }
     }
 }

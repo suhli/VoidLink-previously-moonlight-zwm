@@ -153,8 +153,22 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
 
 - (void)applicationDidEnterBackground:(UIApplication *)application
 {
-    VLLog(LOG_I, "app.lifecycle", @"app.did_enter_background", @"Application entered background; flushing diagnostic logs");
-    [VLDiagnosticsBridge flushLogs];
+    VLLog(LOG_I, "app.lifecycle", @"app.did_enter_background", @"Application entered background; requesting async diagnostic log flush");
+    __block UIBackgroundTaskIdentifier bgTask = UIBackgroundTaskInvalid;
+    bgTask = [application beginBackgroundTaskWithName:@"VoidLinkFlushLogs" expirationHandler:^{
+        if (bgTask != UIBackgroundTaskInvalid) {
+            [application endBackgroundTask:bgTask];
+            bgTask = UIBackgroundTaskInvalid;
+        }
+    }];
+    [VLDiagnosticsBridge flushLogsAsync:^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (bgTask != UIBackgroundTaskInvalid) {
+                [application endBackgroundTask:bgTask];
+                bgTask = UIBackgroundTaskInvalid;
+            }
+        });
+    }];
 }
 
 - (void)applicationWillEnterForeground:(UIApplication *)application
@@ -169,9 +183,9 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
 
 - (void)applicationWillTerminate:(UIApplication *)application
 {
-    VLLog(LOG_I, "app.lifecycle", @"app.will_terminate", @"Application terminating; saving context and flushing diagnostic logs");
+    VLLog(LOG_I, "app.lifecycle", @"app.will_terminate", @"Application terminating; saving context and requesting log flush");
     [self saveContext];
-    [VLDiagnosticsBridge flushLogs];
+    [VLDiagnosticsBridge requestFlushLogs];
 }
 
 - (void)saveContext

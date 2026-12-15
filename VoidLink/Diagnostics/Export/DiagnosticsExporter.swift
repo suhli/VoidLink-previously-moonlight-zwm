@@ -2,27 +2,41 @@
 //  DiagnosticsExporter.swift
 //  VoidLink
 //
-//  Assembles a self-contained, redacted ZIP diagnostics archive asynchronously
-//  without external dependencies, reusing AppMetadataLoader for build provenance.
+//  Strictly scoped, streaming file-backed PKZIP diagnostics exporter (zero third-party deps).
+//  - Never falls back to unrelated sessions or global memory buffers when scope is empty.
+//  - Applies unified scope filtering across logs, markers, metrics, session info, and build info.
+//  - Preserves historical build metadata per run (marks Unknown when absent; never fakes current SHA).
+//  - Streams entries directly to disk to keep peak export memory bounded.
 //  Licensed under GPL-3.0 (see LICENSE.txt).
 //
 
 import Foundation
 
 enum DiagnosticsExportScope: Equatable {
-    case currentDiagnosticSession
-    case currentStreamSession(String)
+    case diagnosticSession(id: String, includePreContextSeconds: TimeInterval = 0)
+    case currentDiagnosticSession(includePreContextSeconds: TimeInterval = 0)
+    case streamSession(String)
+    case connectionAttempt(String)
     case specificFile(URL)
     case timeRange(since: Date, until: Date)
     case allRetainedLogs
 
     var label: String {
         switch self {
-        case .currentDiagnosticSession: return "current_diagnostic_session"
-        case .currentStreamSession(let sid): return "stream_session_\(sid)"
-        case .specificFile(let url): return "file_\(url.lastPathComponent)"
-        case .timeRange: return "time_range"
-        case .allRetainedLogs: return "all_retained_logs"
+        case .diagnosticSession(let id, let pre):
+            return pre > 0 ? "diagnostic_session_\(id)_pre\(Int(pre))s" : "diagnostic_session_\(id)"
+        case .currentDiagnosticSession(let pre):
+            return pre > 0 ? "current_diagnostic_session_pre\(Int(pre))s" : "current_diagnostic_session"
+        case .streamSession(let sid):
+            return "stream_session_\(sid)"
+        case .connectionAttempt(let aid):
+            return "connection_attempt_\(aid)"
+        case .specificFile(let url):
+            return "file_\(url.lastPathComponent)"
+        case .timeRange:
+            return "time_range"
+        case .allRetainedLogs:
+            return "all_retained_logs"
         }
     }
 }
@@ -32,21 +46,30 @@ struct DiagnosticsManifest: Codable, Equatable {
     let logSchemaVersion: Int
     let exportedAtUTC: String
     let exportScope: String
+    let scopeMatchedAppInstanceId: String?
     let releaseVersion: String
     let gitCommitSHA: String?
     let buildConfiguration: String
     let buildTimestampUTC: String?
-    let appInstanceId: String
+    let buildMetadataSource: String
     let activeStreamSessionId: String?
+    let activeConnectionAttemptId: String?
     let diagnosticSessionId: String?
+    let preContextWindowSeconds: Double?
+    let preContextEventCount: Int
     let logTimeRangeStart: String?
     let logTimeRangeEnd: String?
     let exportedEventCount: Int
+    let emptyReason: String?
     let skippedCorruptedLineCount: Int
     let droppedLowPriorityCount: UInt64
     let droppedOverflowCount: UInt64
+    let droppedByLevel: [String: UInt64]
     let rateLimitedCount: UInt64
     let aggregatedDuplicatesCount: UInt64
+    let peakQueueEventCount: Int
+    let peakQueueBytes: Int
+    let writeErrorCount: UInt64
     let includedFiles: [String]
     let omittedFiles: [String]
     let limitations: [String]
@@ -60,8 +83,22 @@ struct DiagnosticsDeviceInfo: Codable, Equatable {
     let thermalState: String
 }
 
-/// Pure-Swift PKZIP (Store / method 0 with IEEE CRC-32) writer so exports require zero third-party libraries.
-enum MinimalZipWriter {
+/// Streaming file-backed PKZIP writer (Store method 0 + IEEE CRC-32).
+/// Streams each entry from disk or small buffers directly into the output `.zip` file so
+/// huge JSONL / readable logs never require duplicating the entire archive in RAM.
+final class StreamingFileZipWriter {
+    enum ZipError: Error {
+        case cannotCreateOutput(URL)
+        case archiveSizeLimitExceeded(Int64)
+    }
+
+    private struct CentralRecord {
+        let nameData: Data
+        let crc: UInt32
+        let size: UInt32
+        let localHeaderOffset: UInt32
+    }
+
     private static let crc32Table: [UInt32] = {
         (0..<256).map { i -> UInt32 in
             var c = UInt32(i)
@@ -72,79 +109,134 @@ enum MinimalZipWriter {
         }
     }()
 
-    static func crc32(_ data: Data) -> UInt32 {
-        var crc: UInt32 = 0xFFFFFFFF
+    static func crc32(_ data: Data, seed: UInt32 = 0xFFFFFFFF) -> UInt32 {
+        var crc = seed
         for byte in data {
             let idx = Int((crc ^ UInt32(byte)) & 0xFF)
             crc = crc32Table[idx] ^ (crc >> 8)
         }
-        return crc ^ 0xFFFFFFFF
+        return crc
     }
 
-    static func buildArchive(entries: [(path: String, data: Data)]) -> Data {
-        var archive = Data()
-        var centralDirectory = Data()
-        var entryCount: UInt16 = 0
+    private let outputURL: URL
+    private let handle: FileHandle
+    private let maxArchiveBytes: Int64
+    private var bytesWritten: Int64 = 0
+    private var records: [CentralRecord] = []
 
-        for entry in entries.sorted(by: { $0.path < $1.path }) {
-            let nameData = Data(entry.path.utf8)
-            let content = entry.data
-            let crc = crc32(content)
-            let size = UInt32(clamping: content.count)
-            let localHeaderOffset = UInt32(clamping: archive.count)
-
-            // Local file header
-            appendUInt32(&archive, 0x04034B50)
-            appendUInt16(&archive, 20) // version needed
-            appendUInt16(&archive, 0x0800) // UTF-8 filename flag
-            appendUInt16(&archive, 0) // store (uncompressed)
-            appendUInt16(&archive, 0) // mod time
-            appendUInt16(&archive, 0) // mod date
-            appendUInt32(&archive, crc)
-            appendUInt32(&archive, size)
-            appendUInt32(&archive, size)
-            appendUInt16(&archive, UInt16(clamping: nameData.count))
-            appendUInt16(&archive, 0) // extra length
-            archive.append(nameData)
-            archive.append(content)
-
-            // Central directory header
-            appendUInt32(&centralDirectory, 0x02014B50)
-            appendUInt16(&centralDirectory, 20)
-            appendUInt16(&centralDirectory, 20)
-            appendUInt16(&centralDirectory, 0x0800)
-            appendUInt16(&centralDirectory, 0)
-            appendUInt16(&centralDirectory, 0)
-            appendUInt16(&centralDirectory, 0)
-            appendUInt32(&centralDirectory, crc)
-            appendUInt32(&centralDirectory, size)
-            appendUInt32(&centralDirectory, size)
-            appendUInt16(&centralDirectory, UInt16(clamping: nameData.count))
-            appendUInt16(&centralDirectory, 0)
-            appendUInt16(&centralDirectory, 0)
-            appendUInt16(&centralDirectory, 0)
-            appendUInt16(&centralDirectory, 0)
-            appendUInt32(&centralDirectory, 0)
-            appendUInt32(&centralDirectory, localHeaderOffset)
-            centralDirectory.append(nameData)
-
-            entryCount &+= 1
+    init(outputURL: URL, maxArchiveBytes: Int64 = 32 * 1024 * 1024) throws {
+        self.outputURL = outputURL
+        self.maxArchiveBytes = maxArchiveBytes
+        let fm = FileManager.default
+        if fm.fileExists(atPath: outputURL.path) {
+            try? fm.removeItem(at: outputURL)
         }
+        guard fm.createFile(atPath: outputURL.path, contents: nil) else {
+            throw ZipError.cannotCreateOutput(outputURL)
+        }
+        self.handle = try FileHandle(forWritingTo: outputURL)
+    }
 
-        let centralDirOffset = UInt32(clamping: archive.count)
-        let centralDirSize = UInt32(clamping: centralDirectory.count)
-        archive.append(centralDirectory)
+    deinit {
+        try? handle.close()
+    }
 
-        // End of central directory record
-        appendUInt32(&archive, 0x06054B50)
-        appendUInt16(&archive, 0)
-        appendUInt16(&archive, 0)
-        appendUInt16(&archive, entryCount)
-        appendUInt16(&archive, entryCount)
-        appendUInt32(&archive, centralDirSize)
-        appendUInt32(&archive, centralDirOffset)
-        appendUInt16(&archive, 0)
-        return archive
+    func addDataEntry(path: String, data: Data) throws {
+        let crc = Self.crc32(data) ^ 0xFFFFFFFF
+        try writeEntryHeader(path: path, crc: crc, size: UInt32(clamping: data.count))
+        try writeChunk(data)
+    }
+
+    func addFileEntry(path: String, fileURL: URL) throws {
+        // Pass 1: streaming CRC-32 & exact byte size in 64 KB chunks
+        let reader = try FileHandle(forReadingFrom: fileURL)
+        defer { try? reader.close() }
+        var crcState: UInt32 = 0xFFFFFFFF
+        var totalSize: UInt64 = 0
+        while true {
+            let chunk = try reader.read(upToCount: 65536) ?? Data()
+            if chunk.isEmpty { break }
+            crcState = Self.crc32(chunk, seed: crcState)
+            totalSize &+= UInt64(chunk.count)
+        }
+        let finalCRC = crcState ^ 0xFFFFFFFF
+        try writeEntryHeader(path: path, crc: finalCRC, size: UInt32(clamping: totalSize))
+
+        // Pass 2: stream bytes from temp file into ZIP file in 64 KB chunks
+        try reader.seek(toOffset: 0)
+        while true {
+            let chunk = try reader.read(upToCount: 65536) ?? Data()
+            if chunk.isEmpty { break }
+            try writeChunk(chunk)
+        }
+    }
+
+    func finish() throws {
+        let centralDirOffset = UInt32(clamping: bytesWritten)
+        var centralDir = Data()
+        for rec in records {
+            Self.appendUInt32(&centralDir, 0x02014B50)
+            Self.appendUInt16(&centralDir, 20)
+            Self.appendUInt16(&centralDir, 20)
+            Self.appendUInt16(&centralDir, 0x0800)
+            Self.appendUInt16(&centralDir, 0)
+            Self.appendUInt16(&centralDir, 0)
+            Self.appendUInt16(&centralDir, 0)
+            Self.appendUInt32(&centralDir, rec.crc)
+            Self.appendUInt32(&centralDir, rec.size)
+            Self.appendUInt32(&centralDir, rec.size)
+            Self.appendUInt16(&centralDir, UInt16(clamping: rec.nameData.count))
+            Self.appendUInt16(&centralDir, 0)
+            Self.appendUInt16(&centralDir, 0)
+            Self.appendUInt16(&centralDir, 0)
+            Self.appendUInt16(&centralDir, 0)
+            Self.appendUInt32(&centralDir, 0)
+            Self.appendUInt32(&centralDir, rec.localHeaderOffset)
+            centralDir.append(rec.nameData)
+        }
+        let centralDirSize = UInt32(clamping: centralDir.count)
+        try writeChunk(centralDir)
+
+        var eocd = Data()
+        Self.appendUInt32(&eocd, 0x06054B50)
+        Self.appendUInt16(&eocd, 0)
+        Self.appendUInt16(&eocd, 0)
+        Self.appendUInt16(&eocd, UInt16(clamping: records.count))
+        Self.appendUInt16(&eocd, UInt16(clamping: records.count))
+        Self.appendUInt32(&eocd, centralDirSize)
+        Self.appendUInt32(&eocd, centralDirOffset)
+        Self.appendUInt16(&eocd, 0)
+        try writeChunk(eocd)
+        try handle.close()
+    }
+
+    private func writeEntryHeader(path: String, crc: UInt32, size: UInt32) throws {
+        let nameData = Data(path.utf8)
+        let offset = UInt32(clamping: bytesWritten)
+        var header = Data()
+        Self.appendUInt32(&header, 0x04034B50)
+        Self.appendUInt16(&header, 20)
+        Self.appendUInt16(&header, 0x0800)
+        Self.appendUInt16(&header, 0)
+        Self.appendUInt16(&header, 0)
+        Self.appendUInt16(&header, 0)
+        Self.appendUInt32(&header, crc)
+        Self.appendUInt32(&header, size)
+        Self.appendUInt32(&header, size)
+        Self.appendUInt16(&header, UInt16(clamping: nameData.count))
+        Self.appendUInt16(&header, 0)
+        header.append(nameData)
+        try writeChunk(header)
+        records.append(CentralRecord(nameData: nameData, crc: crc, size: size, localHeaderOffset: offset))
+    }
+
+    private func writeChunk(_ data: Data) throws {
+        guard !data.isEmpty else { return }
+        if (bytesWritten + Int64(data.count)) > maxArchiveBytes {
+            throw ZipError.archiveSizeLimitExceeded(maxArchiveBytes)
+        }
+        try handle.write(contentsOf: data)
+        bytesWritten += Int64(data.count)
     }
 
     private static func appendUInt16(_ data: inout Data, _ val: UInt16) {
@@ -158,22 +250,26 @@ enum MinimalZipWriter {
     }
 }
 
+/// Backward-compatible in-memory helper delegating to StreamingFileZipWriter's CRC-32.
+enum MinimalZipWriter {
+    static func crc32(_ data: Data) -> UInt32 {
+        StreamingFileZipWriter.crc32(data) ^ 0xFFFFFFFF
+    }
+}
+
 final class DiagnosticsExporter {
     private let logger: AppLogger
     private let metrics: DiagnosticsMetricsCollector
-    private let metadataProvider: () -> AppMetadataSnapshot
     private let settingsProvider: () -> [String: String]
     private let exportQueue = DispatchQueue(label: "com.voidlink.diagnostics.exporter", qos: .userInitiated)
 
     init(
         logger: AppLogger = .shared,
         metrics: DiagnosticsMetricsCollector = .shared,
-        metadataProvider: @escaping () -> AppMetadataSnapshot = { AppMetadataLoader.shared.load() },
         settingsProvider: @escaping () -> [String: String] = { [:] }
     ) {
         self.logger = logger
         self.metrics = metrics
-        self.metadataProvider = metadataProvider
         self.settingsProvider = settingsProvider
     }
 
@@ -197,159 +293,394 @@ final class DiagnosticsExporter {
     }
 
     func exportArchiveSync(scope: DiagnosticsExportScope) throws -> URL {
-        logger.flushSync()
-        logger.storage.cleanupStaleExports()
-
-        let metaSnapshot = metadataProvider()
-        let config = logger.configurationStore.snapshot
-        let runtimeStats = logger.runtimeStats()
-        let sessionInfo = logger.currentSessionInfo()
-        let markers = logger.allMarkers()
-        let metricsSummary = metrics.summary()
-        let metricCSVs = metrics.exportCSVFiles()
-
-        // Collect log events according to scope
-        let allFiles = logger.storage.listLogFiles().map(\.url).reversed()
-        let eventsResult: (events: [LogEvent], skippedCorruptedLines: Int)
-        switch scope {
-        case .currentDiagnosticSession:
-            let currentRunFiles = logger.storage.listLogFiles().filter(\.isCurrentRun).map(\.url).reversed()
-            eventsResult = logger.storage.readEvents(files: Array(currentRunFiles))
-        case .currentStreamSession(let sid):
-            eventsResult = logger.storage.readEvents(files: Array(allFiles), sessionId: sid)
-        case .specificFile(let fileURL):
-            eventsResult = logger.storage.readEvents(from: fileURL)
-        case .timeRange(let since, let until):
-            eventsResult = logger.storage.readEvents(files: Array(allFiles), since: since, until: until)
-        case .allRetainedLogs:
-            eventsResult = logger.storage.readEvents(files: Array(allFiles))
-        }
-
-        let events = eventsResult.events.isEmpty ? logger.recentEvents() : eventsResult.events
-
-        let prettyEncoder = JSONEncoder()
-        prettyEncoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let compactEncoder = JSONEncoder()
+        // Wait for current enqueued logs on THIS background export thread without pausing app logging
+        _ = logger.flushForExport(timeout: 5.0)
+        logger.storage.enforceExportWorkspaceBudget()
 
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let exportedAtUTC = iso.string(from: Date())
+        let isoFallback = ISO8601DateFormatter()
+        let parseDate: (String) -> Date? = { s in iso.date(from: s) ?? isoFallback.date(from: s) }
 
-        // Build JSONL and human-readable log text
-        var jsonlData = Data()
-        var readableLines: [String] = []
-        readableLines.reserveCapacity(events.count)
-        for event in events {
-            if let line = try? compactEncoder.encode(event) {
-                jsonlData.append(line)
-                jsonlData.append(0x0A)
-            }
-            readableLines.append(event.formattedReadableLine())
+        let allRunMetadata = logger.storage.loadAllRunMetadata()
+        let allLogFiles = logger.storage.listLogFiles().reversed() // chronological oldest -> newest
+
+        // Resolve target diagnostic session record if applicable (supports BOTH active and already-stopped sessions!)
+        var resolvedDiagSession: DiagnosticSessionRecord? = nil
+        var preContextSec: TimeInterval = 0
+        switch scope {
+        case .diagnosticSession(let id, let pre):
+            preContextSec = max(0, pre)
+            resolvedDiagSession = logger.diagnosticSession(id: id)
+                ?? allRunMetadata.flatMap(\.diagnosticSessions).first(where: { $0.diagnosticSessionId == id })
+        case .currentDiagnosticSession(let pre):
+            preContextSec = max(0, pre)
+            resolvedDiagSession = logger.latestDiagnosticSession()
+                ?? allRunMetadata.flatMap(\.diagnosticSessions).last
+        default:
+            break
         }
-        let readableData = Data((readableLines.joined(separator: "\n") + (readableLines.isEmpty ? "" : "\n")).utf8)
+
+        let diagStartDate: Date? = resolvedDiagSession.flatMap { parseDate($0.startedAtUTC) }
+        let diagPreCutoffDate: Date? = (preContextSec > 0 && diagStartDate != nil)
+            ? diagStartDate!.addingTimeInterval(-preContextSec)
+            : nil
+
+        // Unified predicate classifying each event as primary match vs opt-in pre-context vs excluded
+        enum MatchKind { case excluded, preContext, primary }
+        let classifyEvent: (LogEvent) -> MatchKind = { ev in
+            switch scope {
+            case .allRetainedLogs:
+                return .primary
+            case .specificFile:
+                return .primary
+            case .streamSession(let sid):
+                return ev.sessionId == sid ? .primary : .excluded
+            case .connectionAttempt(let aid):
+                return ev.connectionAttemptId == aid ? .primary : .excluded
+            case .timeRange(let since, let until):
+                guard let d = parseDate(ev.timestamp) else { return .excluded }
+                return (d >= since && d <= until) ? .primary : .excluded
+            case .diagnosticSession(let id, _):
+                if ev.diagnosticSessionId == id { return .primary }
+                if let rec = resolvedDiagSession, ev.appInstanceId == rec.appInstanceId {
+                    let endId = rec.endEventId ?? UInt64.max
+                    if ev.id >= rec.startEventId && ev.id <= endId {
+                        return .primary
+                    }
+                    if let preCutoff = diagPreCutoffDate, let startD = diagStartDate,
+                       ev.level >= .info,
+                       let evDate = parseDate(ev.timestamp),
+                       evDate >= preCutoff && evDate < startD {
+                        return .preContext
+                    }
+                }
+                return .excluded
+            case .currentDiagnosticSession:
+                guard let rec = resolvedDiagSession else { return .excluded }
+                if ev.diagnosticSessionId == rec.diagnosticSessionId { return .primary }
+                if ev.appInstanceId == rec.appInstanceId {
+                    let endId = rec.endEventId ?? UInt64.max
+                    if ev.id >= rec.startEventId && ev.id <= endId {
+                        return .primary
+                    }
+                    if let preCutoff = diagPreCutoffDate, let startD = diagStartDate,
+                       ev.level >= .info,
+                       let evDate = parseDate(ev.timestamp),
+                       evDate >= preCutoff && evDate < startD {
+                        return .preContext
+                    }
+                }
+                return .excluded
+            }
+        }
+
+        // Select candidate files cleanly
+        let candidateFiles: [URL]
+        switch scope {
+        case .specificFile(let fileURL):
+            candidateFiles = [fileURL]
+        default:
+            candidateFiles = allLogFiles.map(\.url)
+        }
+
+        // Prepare temp working files for streaming JSONL + readable.log so we don't duplicate huge logs in RAM
+        let workDir = logger.storage.exportsDirectory.appendingPathComponent("work-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: workDir) }
+
+        let jsonlTempURL = workDir.appendingPathComponent("events.jsonl")
+        let readableTempURL = workDir.appendingPathComponent("readable.log")
+        FileManager.default.createFile(atPath: jsonlTempURL.path, contents: nil)
+        FileManager.default.createFile(atPath: readableTempURL.path, contents: nil)
+        let jsonlHandle = try FileHandle(forWritingTo: jsonlTempURL)
+        let readableHandle = try FileHandle(forWritingTo: readableTempURL)
+
+        let compactEncoder = JSONEncoder()
+        var seenKeys = Set<String>()
+        var exportedCount = 0
+        var preContextCount = 0
+        var firstTimestamp: String? = nil
+        var lastTimestamp: String? = nil
+        var observedInstanceIds = Set<String>()
+
+        func appendEventToTempFiles(_ ev: LogEvent, isPreContext: Bool) throws {
+            let dedupKey = "\(ev.appInstanceId)#\(ev.id)"
+            guard seenKeys.insert(dedupKey).inserted else { return }
+            observedInstanceIds.insert(ev.appInstanceId)
+            if firstTimestamp == nil { firstTimestamp = ev.timestamp }
+            lastTimestamp = ev.timestamp
+            exportedCount += 1
+            if isPreContext { preContextCount += 1 }
+
+            if let encoded = try? compactEncoder.encode(ev) {
+                try jsonlHandle.write(contentsOf: encoded)
+                try jsonlHandle.write(contentsOf: Data([0x0A]))
+            }
+            let prefix = isPreContext ? "[PRE-CONTEXT] " : ""
+            let line = prefix + ev.formattedReadableLine() + "\n"
+            try readableHandle.write(contentsOf: Data(line.utf8))
+        }
+
+        // 1. Stream disk files matching scope
+        let streamRes = try logger.storage.streamEvents(
+            files: candidateFiles,
+            filter: { classifyEvent($0) != .excluded }
+        ) { ev in
+            let kind = classifyEvent(ev)
+            try appendEventToTempFiles(ev, isPreContext: kind == .preContext)
+        }
+
+        // 2. Merge in-memory circular buffer events STRICTLY matching the same scope (dedup by appInstanceId+id)
+        //    Skip for `.specificFile` so single-file export reflects only that file.
+        if case .specificFile = scope {
+            // do not merge memory events into specific-file export
+        } else {
+            for ev in logger.recentEvents() {
+                let kind = classifyEvent(ev)
+                if kind != .excluded {
+                    try appendEventToTempFiles(ev, isPreContext: kind == .preContext)
+                }
+            }
+        }
+
+        try jsonlHandle.close()
+        try readableHandle.close()
+
+        // Determine accurate historical vs current build metadata (NEVER stamp current build info onto old runs!)
+        let targetInstanceId: String? = {
+            if let diag = resolvedDiagSession { return diag.appInstanceId }
+            if observedInstanceIds.count == 1 { return observedInstanceIds.first }
+            if case .specificFile(let url) = scope {
+                if let fileInfo = allLogFiles.first(where: { $0.url == url }),
+                   let hint = fileInfo.appInstanceIdHint {
+                    if logger.appInstanceId.hasPrefix(hint) { return logger.appInstanceId }
+                    if let meta = allRunMetadata.first(where: { $0.appInstanceId.hasPrefix(hint) }) {
+                        return meta.appInstanceId
+                    }
+                }
+            }
+            return nil
+        }()
+
+        let resolvedBuildMeta: InstanceBuildMetadataSnapshot
+        let buildMetaSource: String
+        if let diag = resolvedDiagSession {
+            resolvedBuildMeta = diag.buildMetadata
+            buildMetaSource = "diagnostic_session_record"
+        } else if let tid = targetInstanceId, tid == logger.appInstanceId {
+            resolvedBuildMeta = logger.currentBuildMetadata()
+            buildMetaSource = "current_app_instance"
+        } else if let tid = targetInstanceId,
+                  let savedRun = allRunMetadata.first(where: { $0.appInstanceId == tid }) {
+            resolvedBuildMeta = savedRun.buildMetadata
+            buildMetaSource = "persisted_historical_run_metadata"
+        } else if observedInstanceIds.count > 1 {
+            resolvedBuildMeta = .unknown
+            buildMetaSource = "multi_instance_export_unknown"
+        } else if exportedCount == 0 && scope != .allRetainedLogs {
+            resolvedBuildMeta = logger.currentBuildMetadata()
+            buildMetaSource = "current_app_instance_empty_scope"
+        } else {
+            resolvedBuildMeta = .unknown
+            buildMetaSource = "historical_metadata_unavailable"
+        }
+
+        // Filter markers by the EXACT same scope
+        let scopedMarkers = logger.allMarkers().filter { marker in
+            switch scope {
+            case .allRetainedLogs:
+                return true
+            case .specificFile:
+                guard let tid = targetInstanceId else { return false }
+                return marker.appInstanceId == tid
+            case .streamSession(let sid):
+                return marker.sessionId == sid
+            case .connectionAttempt(let aid):
+                return marker.connectionAttemptId == aid
+            case .timeRange(let since, let until):
+                guard let d = parseDate(marker.timestamp) else { return false }
+                return d >= since && d <= until
+            case .diagnosticSession(let id, _):
+                return marker.diagnosticSessionId == id
+            case .currentDiagnosticSession:
+                guard let rec = resolvedDiagSession else { return false }
+                return marker.diagnosticSessionId == rec.diagnosticSessionId
+            }
+        }
+
+        // Filter metrics by the EXACT same scope
+        let scopedMetrics = metrics.exportScopedMetrics { appId, attId, sid, diagId, sampleDate in
+            switch scope {
+            case .allRetainedLogs:
+                return true
+            case .specificFile:
+                guard let tid = targetInstanceId else { return false }
+                return appId == tid
+            case .streamSession(let targetSid):
+                return sid == targetSid
+            case .connectionAttempt(let targetAid):
+                return attId == targetAid
+            case .timeRange(let since, let until):
+                return sampleDate >= since && sampleDate <= until
+            case .diagnosticSession(let id, _):
+                return diagId == id
+            case .currentDiagnosticSession:
+                guard let rec = resolvedDiagSession else { return false }
+                return diagId == rec.diagnosticSessionId
+            }
+        }
+
+        // Explicit empty reason when NO events matched (NEVER silently fall back to unrelated logs!)
+        let emptyReason: String?
+        if exportedCount == 0 {
+            switch scope {
+            case .currentDiagnosticSession, .diagnosticSession:
+                emptyReason = (resolvedDiagSession == nil)
+                    ? "No diagnostic session has been started or persisted for this scope."
+                    : "No log events matched the selected diagnostic session (logs may have been cleared or rotated)."
+            case .streamSession(let sid):
+                emptyReason = "No log events matched stream session '\(sid)'."
+            case .connectionAttempt(let aid):
+                emptyReason = "No log events matched connection attempt '\(aid)'."
+            case .timeRange:
+                emptyReason = "No log events fell within the requested UTC time range."
+            case .specificFile(let url):
+                emptyReason = "File '\(url.lastPathComponent)' contained no readable JSONL events."
+            case .allRetainedLogs:
+                emptyReason = "No retained log events exist on disk or in memory."
+            }
+        } else {
+            emptyReason = nil
+        }
+
+        let prettyEncoder = JSONEncoder()
+        prettyEncoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        prettyEncoder.dateEncodingStrategy = .iso8601
+
+        let runtimeStats = logger.runtimeStats()
+        let sessionInfo = logger.currentSessionInfo()
+        let exportedAtUTC = iso.string(from: Date())
+        let configForExport = resolvedDiagSession?.finalConfig ?? resolvedDiagSession?.initialConfig ?? logger.configurationStore.snapshot
+        let settingsForExport: [String: String] = {
+            if let diag = resolvedDiagSession { return diag.initialStateSnapshot }
+            if targetInstanceId == nil || targetInstanceId == logger.appInstanceId {
+                return settingsProvider()
+            }
+            return ["note": "Historical run settings snapshot not available; current settings intentionally omitted."]
+        }()
 
         let deviceInfo = DiagnosticsDeviceInfo(
-            osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
-            hardwareModel: Self.hardwareIdentifier(),
+            osVersion: resolvedBuildMeta.osVersion,
+            hardwareModel: resolvedBuildMeta.hardwareModel,
             processorCount: ProcessInfo.processInfo.processorCount,
             physicalMemoryMB: ProcessInfo.processInfo.physicalMemory / (1024 * 1024),
-            thermalState: metricsSummary.latestThermalState
+            thermalState: DiagnosticsMetricsCollector.thermalLabel(ProcessInfo.processInfo.thermalState)
         )
 
-        var redactedSettings = settingsProvider()
-        redactedSettings["redaction_notice"] = "Sensitive credentials, pairing PINs, raw host/IP/MAC addresses, and clipboard contents are excluded or anonymized."
-        for (k, v) in redactedSettings {
-            redactedSettings[k] = PrivacyRedactor.redactMessage(v, salt: logger.appInstanceId)
-        }
-
-        var entries: [(path: String, data: Data)] = []
-        let addJSON: (String, Data) -> Void = { relPath, data in
-            entries.append(("diagnostics/\(relPath)", data))
-        }
-
-        addJSON("build-info.json", try prettyEncoder.encode(metaSnapshot.buildInfo))
-        addJSON("device-info.json", try prettyEncoder.encode(deviceInfo))
-        addJSON("session-info.json", try prettyEncoder.encode(sessionInfo))
-        addJSON("settings-redacted.json", try prettyEncoder.encode(redactedSettings))
-        addJSON("diagnostics-config.json", try prettyEncoder.encode(config))
-        addJSON("markers.json", try prettyEncoder.encode(markers))
-        addJSON("metrics-summary.json", try prettyEncoder.encode(metricsSummary))
-        entries.append(("diagnostics/logs/events.jsonl", jsonlData))
-        entries.append(("diagnostics/logs/readable.log", readableData))
-
-        let allExpectedMetricFiles = [
-            "metrics/network.csv",
-            "metrics/video.csv",
-            "metrics/audio.csv",
-            "metrics/input.csv",
-        ]
-        var omittedFiles: [String] = []
-        for metricRel in allExpectedMetricFiles {
-            if let csv = metricCSVs[metricRel] {
-                entries.append(("diagnostics/\(metricRel)", Data(csv.utf8)))
-            } else {
-                omittedFiles.append(metricRel)
-            }
-        }
-
-        var limitations: [String] = [
-            "DEBUG/TRACE events prior to enabling detailed diagnostics were not recorded and cannot be reconstructed retroactively.",
-            "Sensitive credentials (pairing PIN, keys, certificates, clipboard contents, raw text input) are never recorded.",
-        ]
-        if !config.metricsCollectionEnabled && metricCSVs.isEmpty {
-            limitations.append("Periodic performance metrics collection was disabled during this session; CSV metric files were omitted.")
-        }
-        if metaSnapshot.usedFallbackMetadata {
-            limitations.append("Bundled BuildMetadata was unavailable; build-info.json uses local bundle fallback values.")
-        }
-
-        let includedFiles = (entries.map(\.path) + ["diagnostics/manifest.json"]).sorted()
-        let manifest = DiagnosticsManifest(
-            exportSchemaVersion: DiagnosticsSchema.exportSchemaVersion,
-            logSchemaVersion: DiagnosticsSchema.logSchemaVersion,
-            exportedAtUTC: exportedAtUTC,
-            exportScope: scope.label,
-            releaseVersion: metaSnapshot.displayReleaseVersion,
-            gitCommitSHA: metaSnapshot.buildInfo.gitCommitSHA,
-            buildConfiguration: metaSnapshot.buildInfo.buildConfiguration,
-            buildTimestampUTC: metaSnapshot.buildInfo.buildTimestampUTC,
-            appInstanceId: logger.appInstanceId,
-            activeStreamSessionId: sessionInfo.activeStreamSessionId,
-            diagnosticSessionId: sessionInfo.diagnosticSessionId,
-            logTimeRangeStart: events.first?.timestamp,
-            logTimeRangeEnd: events.last?.timestamp,
-            exportedEventCount: events.count,
-            skippedCorruptedLineCount: eventsResult.skippedCorruptedLines,
-            droppedLowPriorityCount: runtimeStats.droppedLowPriorityCount,
-            droppedOverflowCount: runtimeStats.droppedOverflowCount,
-            rateLimitedCount: runtimeStats.rateLimitedCount,
-            aggregatedDuplicatesCount: runtimeStats.aggregatedDuplicatesCount,
-            includedFiles: includedFiles,
-            omittedFiles: omittedFiles,
-            limitations: limitations
-        )
-        addJSON("manifest.json", try prettyEncoder.encode(manifest))
-
-        let zipData = MinimalZipWriter.buildArchive(entries: entries)
-
+        // Create output archive using streaming file writer
         let df = DateFormatter()
         df.locale = Locale(identifier: "en_US_POSIX")
         df.timeZone = TimeZone(secondsFromGMT: 0)
         df.dateFormat = "yyyyMMdd-HHmmss"
         let fileName = "VoidLink-Diagnostics-\(df.string(from: Date())).zip"
-        try FileManager.default.createDirectory(at: logger.storage.exportsDirectory, withIntermediateDirectories: true)
         let destination = logger.storage.exportsDirectory.appendingPathComponent(fileName)
-        try zipData.write(to: destination, options: .atomic)
-        return destination
-    }
 
-    private static func hardwareIdentifier() -> String {
-        var sysinfo = utsname()
-        uname(&sysinfo)
-        return withUnsafePointer(to: &sysinfo.machine) {
-            $0.withMemoryRebound(to: CChar.self, capacity: 1) {
-                String(cString: $0)
-            }
+        let writer = try StreamingFileZipWriter(outputURL: destination)
+        var includedFiles: [String] = []
+        var omittedFiles: [String] = []
+
+        func addJSONEntry(_ relPath: String, data: Data) throws {
+            try writer.addDataEntry(path: relPath, data: data)
+            includedFiles.append(relPath)
         }
+
+        do {
+            try addJSONEntry("diagnostics/build-info.json", data: try prettyEncoder.encode(resolvedBuildMeta))
+            try addJSONEntry("diagnostics/device-info.json", data: try prettyEncoder.encode(deviceInfo))
+            if let diag = resolvedDiagSession {
+                try addJSONEntry("diagnostics/session-info.json", data: try prettyEncoder.encode(diag))
+            } else {
+                try addJSONEntry("diagnostics/session-info.json", data: try prettyEncoder.encode(sessionInfo))
+            }
+            try addJSONEntry("diagnostics/settings-redacted.json", data: try prettyEncoder.encode(settingsForExport))
+            try addJSONEntry("diagnostics/diagnostics-config.json", data: try prettyEncoder.encode(configForExport))
+            try addJSONEntry("diagnostics/markers.json", data: try prettyEncoder.encode(scopedMarkers))
+            try addJSONEntry("diagnostics/metrics-summary.json", data: try prettyEncoder.encode(scopedMetrics.summary))
+
+            try writer.addFileEntry(path: "diagnostics/logs/events.jsonl", fileURL: jsonlTempURL)
+            includedFiles.append("diagnostics/logs/events.jsonl")
+            try writer.addFileEntry(path: "diagnostics/logs/readable.log", fileURL: readableTempURL)
+            includedFiles.append("diagnostics/logs/readable.log")
+
+            let allExpectedMetricFiles = ["network.csv", "video.csv", "audio.csv", "input.csv"]
+            for name in allExpectedMetricFiles {
+                let relPath = "diagnostics/metrics/\(name)"
+                if let csv = scopedMetrics.csvFiles[name], !csv.isEmpty {
+                    try writer.addDataEntry(path: relPath, data: Data(csv.utf8))
+                    includedFiles.append(relPath)
+                } else {
+                    omittedFiles.append(relPath)
+                }
+            }
+
+            var limitations: [String] = [
+                "DEBUG/TRACE events emitted prior to enabling detailed diagnostics cannot be recovered retroactively.",
+                "Events buffered only in memory at the exact instant of an abrupt OS kill (SIGKILL) may not have reached disk.",
+            ]
+            if !omittedFiles.isEmpty {
+                limitations.append("Omitted metric CSV files had no samples matching the requested export scope.")
+            }
+            if let emptyReason {
+                limitations.append(emptyReason)
+            }
+            if buildMetaSource == "historical_metadata_unavailable" || buildMetaSource == "multi_instance_export_unknown" {
+                limitations.append("Historical build metadata unavailable or spans multiple app runs; reported as Unknown rather than attributing current build metadata.")
+            }
+
+            includedFiles.append("diagnostics/manifest.json")
+            let manifest = DiagnosticsManifest(
+                exportSchemaVersion: DiagnosticsSchema.exportSchemaVersion,
+                logSchemaVersion: DiagnosticsSchema.logSchemaVersion,
+                exportedAtUTC: exportedAtUTC,
+                exportScope: scope.label,
+                scopeMatchedAppInstanceId: targetInstanceId,
+                releaseVersion: resolvedBuildMeta.releaseVersion,
+                gitCommitSHA: resolvedBuildMeta.gitCommitSHA,
+                buildConfiguration: resolvedBuildMeta.buildConfiguration,
+                buildTimestampUTC: resolvedBuildMeta.buildTimestampUTC,
+                buildMetadataSource: buildMetaSource,
+                activeStreamSessionId: sessionInfo.activeStreamSessionId,
+                activeConnectionAttemptId: sessionInfo.activeConnectionAttemptId,
+                diagnosticSessionId: resolvedDiagSession?.diagnosticSessionId ?? sessionInfo.diagnosticSessionId,
+                preContextWindowSeconds: preContextSec > 0 ? preContextSec : nil,
+                preContextEventCount: preContextCount,
+                logTimeRangeStart: firstTimestamp,
+                logTimeRangeEnd: lastTimestamp,
+                exportedEventCount: exportedCount,
+                emptyReason: emptyReason,
+                skippedCorruptedLineCount: streamRes.skippedCorruptedLines,
+                droppedLowPriorityCount: runtimeStats.droppedLowPriorityCount,
+                droppedOverflowCount: runtimeStats.droppedOverflowCount,
+                droppedByLevel: runtimeStats.droppedByLevel,
+                rateLimitedCount: runtimeStats.rateLimitedCount,
+                aggregatedDuplicatesCount: runtimeStats.aggregatedDuplicatesCount,
+                peakQueueEventCount: runtimeStats.peakQueueEventCount,
+                peakQueueBytes: runtimeStats.peakQueueBytes,
+                writeErrorCount: runtimeStats.writeErrorCount,
+                includedFiles: includedFiles.sorted(),
+                omittedFiles: omittedFiles.sorted(),
+                limitations: limitations
+            )
+            try writer.addDataEntry(path: "diagnostics/manifest.json", data: try prettyEncoder.encode(manifest))
+            try writer.finish()
+        } catch {
+            // Clean up partial archive immediately on error/space exhaustion
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+
+        logger.storage.enforceExportWorkspaceBudget()
+        return destination
     }
 }

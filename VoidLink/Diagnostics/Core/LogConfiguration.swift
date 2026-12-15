@@ -2,14 +2,14 @@
 //  LogConfiguration.swift
 //  VoidLink
 //
-//  Created in unofficial fork (suhli/VoidLink-previously-moonlight-zwm).
+//  Serialized, generation-guarded runtime logging configuration store.
+//  Eliminates timer/config races, re-entrant callback deadlocks, and test-global pollution.
 //  Licensed under GPL-3.0 (see LICENSE.txt).
 //
 
 import Foundation
 
 /// Immutable runtime snapshot of logging & diagnostics configuration.
-/// Safe to read across threads with minimal overhead.
 struct LogConfigurationSnapshot: Codable, Equatable {
     var detailedDiagnosticsEnabled: Bool
     var globalLevel: DiagnosticsLogLevel
@@ -38,8 +38,6 @@ struct LogConfigurationSnapshot: Codable, Equatable {
         maxStorageBytes: defaultMaxStorageBytes
     )
 
-    /// Lowest level that could possibly pass filtering across global or any category override.
-    /// Used to update the atomic fast-path floor in C/ObjC/Swift.
     var minimumEffectiveLevel: DiagnosticsLogLevel {
         guard detailedDiagnosticsEnabled else {
             return max(globalLevel, .info)
@@ -51,11 +49,6 @@ struct LogConfigurationSnapshot: Codable, Equatable {
         return floorLevel
     }
 
-    /// Resolves effective threshold for a category following explicit precedence:
-    /// 1. Exact child category override (most specific)
-    /// 2. Parent category override (walking up dot-separated hierarchy)
-    /// 3. Global level
-    /// When `detailedDiagnosticsEnabled == false`, levels below `.info` are clamped to `.info`.
     func effectiveLevel(for category: String) -> DiagnosticsLogLevel {
         let normalized = category.lowercased()
         let rawEffective: DiagnosticsLogLevel
@@ -95,27 +88,51 @@ struct LogConfigurationSnapshot: Codable, Equatable {
     }
 }
 
-// MARK: - Thread-Safe Runtime Configuration Store
+// MARK: - Serialized, Generation-Guarded Runtime Configuration Store
 
-/// Manages live logging configuration with an `os_unfair_lock`-protected immutable snapshot
-/// and automatic expiry for temporary diagnostic sessions.
-/// Detailed DEBUG/TRACE diagnostics are intentionally NOT persisted across app restarts by default.
+/// Manages live logging configuration with:
+/// - O(1) snapshot reads (`os_unfair_lock`) + fast atomic minimum level floor
+/// - Serialized timer lifecycle guarded by a monotonic `generation` counter
+/// - Callbacks and notifications dispatched OUTSIDE any lock on a dedicated serial notification queue
+///   (preventing deadlocks, out-of-order notifications, and stale timer races)
 final class LogConfigurationStore {
     static let configurationDidChangeNotification = Notification.Name("VLLogConfigurationDidChangeNotification")
 
     private var lock = os_unfair_lock_s()
     private var snapshotValue: LogConfigurationSnapshot = .default
+    private var generationValue: UInt64 = 1
+    private var activeTimerGeneration: UInt64 = 0
     private var expirationTimer: DispatchSourceTimer?
+
     private let timerQueue = DispatchQueue(label: "com.voidlink.diagnostics.config.timer", qos: .utility)
+    private let notifyQueue = DispatchQueue(label: "com.voidlink.diagnostics.config.notify", qos: .utility)
+
+    /// Injectable clock for deterministic unit tests (defaults to `Date()`).
+    var nowProvider: () -> Date = { Date() }
 
     var onMinimumLevelChanged: ((DiagnosticsLogLevel) -> Void)?
-    var onAutoExpired: (() -> Void)?
+    var onConfigurationChanged: ((LogConfigurationSnapshot, UInt64) -> Void)?
+    var onAutoExpired: ((UInt64) -> Void)?
+
+    deinit {
+        os_unfair_lock_lock(&lock)
+        expirationTimer?.cancel()
+        expirationTimer = nil
+        os_unfair_lock_unlock(&lock)
+    }
 
     var snapshot: LogConfigurationSnapshot {
         os_unfair_lock_lock(&lock)
         let current = snapshotValue
         os_unfair_lock_unlock(&lock)
         return current
+    }
+
+    var generation: UInt64 {
+        os_unfair_lock_lock(&lock)
+        let gen = generationValue
+        os_unfair_lock_unlock(&lock)
+        return gen
     }
 
     @inline(__always)
@@ -126,7 +143,9 @@ final class LogConfigurationStore {
         return current.isEnabled(level: level, category: category)
     }
 
-    func update(_ mutate: (inout LogConfigurationSnapshot) -> Void) {
+    @discardableResult
+    func update(_ mutate: (inout LogConfigurationSnapshot) -> Void) -> (snapshot: LogConfigurationSnapshot, generation: UInt64) {
+        let now = nowProvider()
         os_unfair_lock_lock(&lock)
         var next = snapshotValue
         mutate(&next)
@@ -144,28 +163,69 @@ final class LogConfigurationStore {
             next.includeDetailedInputCoordinates = false
         }
         snapshotValue = next
+        generationValue &+= 1
+        let newGen = generationValue
         let newMin = next.minimumEffectiveLevel
         let expiresAt = next.temporaryDiagnosticsExpiresAt
+
+        // Replace timer atomically INSIDE lock with generation tag so an older timer
+        // can NEVER cancel or expire a newer configuration.
+        expirationTimer?.cancel()
+        expirationTimer = nil
+        activeTimerGeneration = 0
+
+        var shouldExpireImmediately = false
+        if next.detailedDiagnosticsEnabled, let expiresAt {
+            let remaining = expiresAt.timeIntervalSince(now)
+            if remaining <= 0 {
+                shouldExpireImmediately = true
+            } else {
+                let timer = DispatchSource.makeTimerSource(queue: timerQueue)
+                let scheduledGen = newGen
+                timer.schedule(deadline: .now() + remaining)
+                timer.setEventHandler { [weak self] in
+                    _ = self?.handleTemporaryExpirationIfNeeded(expectedGeneration: scheduledGen)
+                }
+                expirationTimer = timer
+                activeTimerGeneration = scheduledGen
+                timer.resume()
+            }
+        }
+        let minCb = onMinimumLevelChanged
+        let cfgCb = onConfigurationChanged
         os_unfair_lock_unlock(&lock)
 
-        scheduleExpirationTimerIfNeeded(expiresAt: expiresAt)
-        onMinimumLevelChanged?(newMin)
-        NotificationCenter.default.post(name: Self.configurationDidChangeNotification, object: nil)
+        minCb?(newMin)
+        notifyQueue.async {
+            cfgCb?(next, newGen)
+            NotificationCenter.default.post(
+                name: Self.configurationDidChangeNotification,
+                object: self,
+                userInfo: ["generation": newGen]
+            )
+        }
+
+        if shouldExpireImmediately {
+            _ = handleTemporaryExpirationIfNeeded(now: now, expectedGeneration: newGen)
+        }
+        return (next, newGen)
     }
 
     func resetToDefaults() {
-        update { config in
+        _ = update { config in
             config = .default
         }
     }
 
+    @discardableResult
     func enableTemporaryDiagnostics(
         durationMinutes: Int? = nil,
         globalLevel: DiagnosticsLogLevel = .debug,
         categoryOverrides: [String: DiagnosticsLogLevel]? = nil,
         enableMetrics: Bool = true
-    ) {
-        update { config in
+    ) -> UInt64 {
+        let now = nowProvider()
+        let result = update { config in
             let minutes = max(1, min(durationMinutes ?? config.temporaryDurationMinutes, 240))
             config.detailedDiagnosticsEnabled = true
             config.globalLevel = globalLevel
@@ -174,12 +234,13 @@ final class LogConfigurationStore {
             }
             config.metricsCollectionEnabled = enableMetrics
             config.temporaryDurationMinutes = minutes
-            config.temporaryDiagnosticsExpiresAt = Date().addingTimeInterval(TimeInterval(minutes * 60))
+            config.temporaryDiagnosticsExpiresAt = now.addingTimeInterval(TimeInterval(minutes * 60))
         }
+        return result.generation
     }
 
     func disableDetailedDiagnostics() {
-        update { config in
+        _ = update { config in
             config.detailedDiagnosticsEnabled = false
             config.globalLevel = .info
             config.categoryOverrides = [:]
@@ -191,7 +252,7 @@ final class LogConfigurationStore {
 
     func setCategoryOverride(_ category: String, level: DiagnosticsLogLevel?) {
         let key = category.lowercased()
-        update { config in
+        _ = update { config in
             if let level {
                 config.categoryOverrides[key] = level
                 if level < .info {
@@ -203,50 +264,53 @@ final class LogConfigurationStore {
         }
     }
 
-    /// Exposed for deterministic unit testing of temporary expiration.
-    func handleTemporaryExpirationIfNeeded(now: Date = Date()) -> Bool {
+    /// Deterministic expiration handler. If `expectedGeneration` is supplied (by a timer),
+    /// stale callbacks whose generation no longer matches `generationValue` are ignored safely.
+    @discardableResult
+    func handleTemporaryExpirationIfNeeded(now: Date? = nil, expectedGeneration: UInt64? = nil) -> Bool {
+        let checkTime = now ?? nowProvider()
         os_unfair_lock_lock(&lock)
-        guard snapshotValue.detailedDiagnosticsEnabled,
-              let expiresAt = snapshotValue.temporaryDiagnosticsExpiresAt,
-              now >= expiresAt else {
+        if let expectedGeneration, expectedGeneration != generationValue {
             os_unfair_lock_unlock(&lock)
             return false
         }
+        guard snapshotValue.detailedDiagnosticsEnabled,
+              let expiresAt = snapshotValue.temporaryDiagnosticsExpiresAt,
+              checkTime >= expiresAt else {
+            os_unfair_lock_unlock(&lock)
+            return false
+        }
+
         snapshotValue.detailedDiagnosticsEnabled = false
         snapshotValue.globalLevel = .info
         snapshotValue.categoryOverrides = [:]
         snapshotValue.metricsCollectionEnabled = false
         snapshotValue.includeDetailedInputCoordinates = false
         snapshotValue.temporaryDiagnosticsExpiresAt = nil
+        generationValue &+= 1
+        let expiredGen = generationValue
+        let nextSnapshot = snapshotValue
         let newMin = snapshotValue.minimumEffectiveLevel
-        os_unfair_lock_unlock(&lock)
 
-        cancelExpirationTimer()
-        onMinimumLevelChanged?(newMin)
-        onAutoExpired?()
-        NotificationCenter.default.post(name: Self.configurationDidChangeNotification, object: nil)
-        return true
-    }
-
-    private func scheduleExpirationTimerIfNeeded(expiresAt: Date?) {
-        cancelExpirationTimer()
-        guard let expiresAt else { return }
-        let remaining = expiresAt.timeIntervalSinceNow
-        if remaining <= 0 {
-            _ = handleTemporaryExpirationIfNeeded()
-            return
-        }
-        let timer = DispatchSource.makeTimerSource(queue: timerQueue)
-        timer.schedule(deadline: .now() + remaining)
-        timer.setEventHandler { [weak self] in
-            _ = self?.handleTemporaryExpirationIfNeeded()
-        }
-        expirationTimer = timer
-        timer.resume()
-    }
-
-    private func cancelExpirationTimer() {
         expirationTimer?.cancel()
         expirationTimer = nil
+        activeTimerGeneration = 0
+
+        let minCb = onMinimumLevelChanged
+        let cfgCb = onConfigurationChanged
+        let expCb = onAutoExpired
+        os_unfair_lock_unlock(&lock)
+
+        minCb?(newMin)
+        notifyQueue.async {
+            expCb?(expiredGen)
+            cfgCb?(nextSnapshot, expiredGen)
+            NotificationCenter.default.post(
+                name: Self.configurationDidChangeNotification,
+                object: self,
+                userInfo: ["generation": expiredGen, "auto_expired": true]
+            )
+        }
+        return true
     }
 }

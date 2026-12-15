@@ -171,6 +171,8 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 
 #endif
     MicHandler* micHandler;
+    NSString *_activeConnectionAttemptId;
+    NSString *_activeStreamSessionId;
 #if TARGET_OS_TV
     BOOL _tvMicStopped;
 #endif
@@ -1221,6 +1223,9 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     _tipLabel.textAlignment = NSTextAlignmentCenter;
     _tipLabel.center = CGPointMake(self.view.frame.size.width / 2, self.view.frame.size.height * 0.9);
     
+    _activeConnectionAttemptId = [VLDiagnosticsBridge beginConnectionAttemptWithHostIdentifier:self.streamConfig.hostUUID ?: self.streamConfig.host
+                                                                                       appName:self.streamConfig.appName
+                                                                                     transport:self.streamConfig.usesUSBStreamTunnel ? @"usb" : @"network"];
     _streamMan = [[StreamManager alloc] initWithConfig:self.streamConfig
                                             renderView:_streamVideoRenderView
                                    connectionCallbacks:self];
@@ -1909,6 +1914,15 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 }
 
 - (void)returnToMainFrame {
+    if (_activeStreamSessionId) {
+        NSString *sid = _activeStreamSessionId;
+        _activeStreamSessionId = nil;
+        [VLDiagnosticsBridge endStreamSession:sid reason:@"user_return_to_main_frame"];
+    } else if (_activeConnectionAttemptId) {
+        NSString *aid = _activeConnectionAttemptId;
+        _activeConnectionAttemptId = nil;
+        [VLDiagnosticsBridge endConnectionAttempt:aid outcome:@"cancelled" reason:@"user_return_to_main_frame"];
+    }
 #if !TARGET_OS_TV
     _streamConnected = NO;
     _pendingKeyboardMouseConnectionTip = NO;
@@ -2196,8 +2210,9 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 }
 
 - (void) connectionStarted {
-    [VLDiagnosticsBridge beginStreamSessionWithHostIdentifier:self.streamConfig.hostUUID ?: self.streamConfig.host
-                                                      appName:self.streamConfig.appName];
+    _activeStreamSessionId = [VLDiagnosticsBridge beginStreamSessionWithHostIdentifier:self.streamConfig.hostUUID ?: self.streamConfig.host
+                                                                               appName:self.streamConfig.appName
+                                                                             attemptId:_activeConnectionAttemptId];
     VLLog(LOG_I, "stream.session", @"stream.connection.started", @"Stream connection started: resolution=%dx%d fps=%d usbTunnel=%d",
           self.streamConfig.width, self.streamConfig.height, self.streamConfig.frameRate, self.streamConfig.usesUSBStreamTunnel ? 1 : 0);
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -2260,8 +2275,10 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 #endif
 
     VLLog(LOG_I, "stream.session", @"stream.connection.terminated", @"Stream connection terminated: errorCode=%d", errorCode);
-    [VLDiagnosticsBridge endStreamSessionWithReason:[NSString stringWithFormat:@"error_code_%d", errorCode]];
-    [VLDiagnosticsBridge flushLogs];
+    NSString *endedSid = _activeStreamSessionId;
+    _activeStreamSessionId = nil;
+    _activeConnectionAttemptId = nil;
+    [VLDiagnosticsBridge endStreamSession:endedSid reason:[NSString stringWithFormat:@"error_code_%d", errorCode]];
     
     unsigned int portFlags = LiGetPortFlagsFromTerminationErrorCode(errorCode);
     unsigned int portTestResults = self.streamConfig.usesUSBStreamTunnel ? ML_TEST_RESULT_INCONCLUSIVE
@@ -2485,7 +2502,12 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 }
 
 - (void) launchFailed:(NSString*)message {
-    Log(LOG_I, @"Launch failed: %@", message);
+    VLLog(LOG_W, "stream.connection", @"stream.launch.failed", @"Stream launch failed: %@", message ?: @"unknown");
+    if (_activeConnectionAttemptId) {
+        NSString *aid = _activeConnectionAttemptId;
+        _activeConnectionAttemptId = nil;
+        [VLDiagnosticsBridge endConnectionAttempt:aid outcome:@"failed" reason:message ?: @"launch_failed"];
+    }
     
     dispatch_async(dispatch_get_main_queue(), ^{
 #if !TARGET_OS_TV
@@ -2506,13 +2528,15 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 }
 
 - (void)rumble:(unsigned short)controllerNumber lowFreqMotor:(unsigned short)lowFreqMotor highFreqMotor:(unsigned short)highFreqMotor {
-    Log(LOG_I, @"Rumble on gamepad %d: %04x %04x", controllerNumber, lowFreqMotor, highFreqMotor);
+    VLLogRateLimited(LOG_T, "input.haptics", @"haptics.rumble.received", @"stream.rumble", 0.5,
+                     @"Rumble on gamepad %d: %04x %04x", controllerNumber, lowFreqMotor, highFreqMotor);
     
     [_controllerSupport rumble:controllerNumber lowFreqMotor:lowFreqMotor highFreqMotor:highFreqMotor];
 }
 
 - (void) rumbleTriggers:(uint16_t)controllerNumber leftTrigger:(uint16_t)leftTrigger rightTrigger:(uint16_t)rightTrigger {
-    Log(LOG_I, @"Trigger rumble on gamepad %d: %04x %04x", controllerNumber, leftTrigger, rightTrigger);
+    VLLogRateLimited(LOG_T, "input.haptics", @"haptics.trigger_rumble.received", @"stream.trigger_rumble", 0.5,
+                     @"Trigger rumble on gamepad %d: %04x %04x", controllerNumber, leftTrigger, rightTrigger);
     
     [_controllerSupport rumbleTriggers:controllerNumber leftTrigger:leftTrigger rightTrigger:rightTrigger];
 }
