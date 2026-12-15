@@ -927,7 +927,9 @@ def generate_all(args: argparse.Namespace, env: Optional[Dict[str, str]] = None)
     native_script_versions = parse_build_ios_deps_script(repo_root)
 
     manifest_arg = clean_str(args.deps_manifest) or clean_str(env_map.get("VOIDLINK_DEPS_MANIFEST"))
-    manifest_path = Path(manifest_arg) if manifest_arg else (repo_root / "build" / "deps-ios-arm64" / "manifest.txt")
+    platform_name = (clean_str(args.platform) or clean_str(env_map.get("PLATFORM_NAME")) or "").lower()
+    default_manifest_dir = "deps-ios-sim-arm64" if platform_name == "iphonesimulator" else "deps-ios-arm64"
+    manifest_path = Path(manifest_arg) if manifest_arg else (repo_root / "build" / default_manifest_dir / "manifest.txt")
     manifest_info = parse_deps_manifest(manifest_path)
 
     xcode_ver, xcode_build, sdk_ver = collect_xcode_info(repo_root, env_map, args)

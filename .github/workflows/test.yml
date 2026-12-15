@@ -1,0 +1,334 @@
+name: Automated Tests & Policy Checks
+
+on:
+  push:
+    branches:
+      - dev
+  pull_request:
+    branches:
+      - dev
+  workflow_dispatch:
+    inputs:
+      discard_sim_cache:
+        description: 'Discard cached iOS Simulator native dependencies and rebuild from source'
+        required: false
+        default: false
+        type: boolean
+      run_ios_tests:
+        description: 'Run macOS iOS Simulator XCTest and Release build verification'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: automated-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static-and-python-checks:
+    name: Static Checks & Python Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      run_ios_tests: ${{ steps.changes.outputs.run_ios_tests }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine whether iOS Simulator tests should run
+        id: changes
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_RUN_IOS: ${{ inputs.run_ios_tests }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            if [[ "$DISPATCH_RUN_IOS" == "false" ]]; then
+              echo "run_ios_tests=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "run_ios_tests=true" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+
+          base_ref=""
+          if [[ "$EVENT_NAME" == "pull_request" && -n "$PR_BASE_SHA" ]]; then
+            base_ref="$PR_BASE_SHA"
+          elif [[ -n "$PUSH_BEFORE_SHA" && "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+            base_ref="$PUSH_BEFORE_SHA"
+          fi
+
+          if [[ -z "$base_ref" ]] || ! git cat-file -e "${base_ref}^{commit}" 2>/dev/null; then
+            echo "No comparable base commit; enabling iOS Simulator XCTest job."
+            echo "run_ios_tests=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          changed_files="$(git diff --name-only "$base_ref" HEAD)"
+          echo "Changed files since ${base_ref}:"
+          echo "$changed_files"
+
+          if printf '%s\n' "$changed_files" | grep -qE '^(VoidLink/|VoidLinkTests/|BuildScripts/|VoidLink\.xcodeproj/|moonlight-common/|third_party/|\.github/workflows/test\.yml$)'; then
+            echo "Detected code/test/build changes; enabling iOS Simulator XCTest job."
+            echo "run_ios_tests=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Docs/metadata-only change detected; skipping macOS iOS Simulator XCTest job."
+            echo "run_ios_tests=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run Python build script unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s BuildScripts/tests -p 'test_*.py' -v
+
+      - name: Enforce repository logging policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 BuildScripts/check-logging-policy.py
+
+      - name: Validate shell scripts, JSON, XML, and anti-regression guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n BuildScripts/build-ios-deps.sh
+
+          python3 - <<'PY'
+          import json
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          # Validate JSON assets
+          for rel in (
+              "VoidLink/Localization/Localizable.xcstrings",
+              "BuildScripts/app-metadata-static.json",
+          ):
+              with open(rel, "r", encoding="utf-8") as f:
+                  json.load(f)
+
+          # Validate shared scheme XML
+          ET.parse("VoidLink.xcodeproj/xcshareddata/xcschemes/VoidLink.xcscheme")
+
+          # Anti-regression: ensure EasyTier and forbidden upstream ICP publisher strings stay absent
+          forbidden_tokens = ("闽ICP备17012590号", "福州创图信息技术有限公司")
+          for path in Path("VoidLink").rglob("*"):
+              if not path.is_file():
+                  continue
+              if path.suffix.lower() not in {".swift", ".m", ".mm", ".h", ".c", ".cpp", ".xcstrings", ".plist", ".json"}:
+                  continue
+              text = path.read_text(encoding="utf-8", errors="ignore")
+              for token in forbidden_tokens:
+                  if token in text:
+                      raise SystemExit(f"Forbidden publisher string '{token}' found in {path}")
+          print("Static JSON, XML, bash syntax, and anti-regression checks passed.")
+          PY
+
+  ios-simulator-xctest:
+    name: iOS Simulator XCTest & Release Build (arm64)
+    needs: static-and-python-checks
+    if: ${{ needs.static-and-python-checks.outputs.run_ios_tests == 'true' }}
+    runs-on: macos-26
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository and locked submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Select compatible Xcode 26.x
+        id: xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          selected_xcode=""
+          selected_version=""
+          selected_is_beta=1
+
+          shopt -s nullglob
+          for app in /Applications/Xcode*.app; do
+            plist="${app}/Contents/Info.plist"
+            [[ -f "$plist" ]] || continue
+            ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist" 2>/dev/null || true)"
+            [[ "$ver" =~ ^26(\.|$) ]] || continue
+
+            is_beta=0
+            app_lower="$(printf '%s' "$app" | tr '[:upper:]' '[:lower:]')"
+            if [[ "$app_lower" == *beta* ]] || [[ "$app_lower" == *rc* ]]; then
+              is_beta=1
+            fi
+
+            if [[ -z "$selected_xcode" ]]; then
+              selected_xcode="$app"
+              selected_version="$ver"
+              selected_is_beta="$is_beta"
+            elif [[ "$selected_is_beta" -eq 1 && "$is_beta" -eq 0 ]]; then
+              selected_xcode="$app"
+              selected_version="$ver"
+              selected_is_beta=0
+            elif [[ "$selected_is_beta" -eq "$is_beta" ]]; then
+              highest="$(printf '%s\n%s\n' "$selected_version" "$ver" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)"
+              if [[ "$highest" == "$ver" && "$ver" != "$selected_version" ]]; then
+                selected_xcode="$app"
+                selected_version="$ver"
+              fi
+            fi
+          done
+          shopt -u nullglob
+
+          if [[ -n "$selected_xcode" ]]; then
+            sudo xcode-select -s "${selected_xcode}/Contents/Developer"
+          fi
+
+          xcodebuild -version
+          sim_sdk_version="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          echo "iOS Simulator SDK version: ${sim_sdk_version}"
+          echo "sim_sdk_version=${sim_sdk_version}" >> "$GITHUB_OUTPUT"
+
+      - name: Compute iOS Simulator native dependency cache key
+        id: sim_deps_key
+        shell: bash
+        env:
+          SIM_SDK_VERSION: ${{ steps.xcode.outputs.sim_sdk_version }}
+        run: |
+          set -euo pipefail
+          script_hash="$(shasum -a 256 BuildScripts/build-ios-deps.sh | awk '{print $1}' | cut -c1-16)"
+          cache_key="ios-sim-arm64-deps-v1-sdk-${SIM_SDK_VERSION}-${script_hash}"
+          echo "iOS Simulator dependency cache key: ${cache_key}"
+          echo "key=${cache_key}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached iOS Simulator native dependencies
+        id: sim_deps_cache
+        if: ${{ !inputs.discard_sim_cache }}
+        uses: actions/cache/restore@v4
+        with:
+          path: build/deps-ios-sim-arm64
+          key: ${{ steps.sim_deps_key.outputs.key }}
+
+      - name: Build iOS Simulator native dependencies from official sources
+        if: ${{ inputs.discard_sim_cache || steps.sim_deps_cache.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash BuildScripts/build-ios-deps.sh --platform iphonesimulator
+
+      - name: Save iOS Simulator native dependencies to cache
+        if: ${{ !inputs.discard_sim_cache && steps.sim_deps_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: build/deps-ios-sim-arm64
+          key: ${{ steps.sim_deps_key.outputs.key }}
+
+      - name: Install verified iOS Simulator native dependencies into libs/
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash BuildScripts/build-ios-deps.sh --platform iphonesimulator --install-only
+
+      - name: Resolve locked Swift packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -resolvePackageDependencies \
+            -project VoidLink.xcodeproj \
+            -scheme VoidLink \
+            -onlyUsePackageVersionsFromResolvedFile
+
+      - name: Select available iPhone Simulator destination
+        id: sim
+        shell: bash
+        run: |
+          set -euo pipefail
+          sim_udid="$(python3 - <<'PY'
+          import json
+          import subprocess
+
+          raw = subprocess.check_output(
+              ["xcrun", "simctl", "list", "devices", "available", "-j"],
+              text=True,
+          )
+          data = json.loads(raw)
+          devices_by_runtime = data.get("devices", {})
+
+          candidates = []
+          for runtime, devs in devices_by_runtime.items():
+              if "iOS" not in runtime:
+                  continue
+              for dev in devs:
+                  if not dev.get("isAvailable", False):
+                      continue
+                  name = dev.get("name", "")
+                  if "iPhone" not in name:
+                      continue
+                  candidates.append((runtime, name, dev["udid"]))
+
+          if not candidates:
+              raise SystemExit("No available iPhone Simulator runtime found.")
+
+          candidates.sort(reverse=True)
+          runtime, name, udid = candidates[0]
+          print(udid)
+          PY
+          )"
+          echo "Selected simulator UDID: ${sim_udid}"
+          echo "udid=${sim_udid}" >> "$GITHUB_OUTPUT"
+
+      - name: Run VoidLinkTests on iOS Simulator (arm64)
+        shell: bash
+        env:
+          SIM_UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          set -euo pipefail
+          rm -rf build/VoidLinkTests.xcresult
+          xcodebuild test \
+            -project VoidLink.xcodeproj \
+            -scheme VoidLink \
+            -configuration Debug \
+            -destination "id=${SIM_UDID}" \
+            -resultBundlePath build/VoidLinkTests.xcresult \
+            -onlyUsePackageVersionsFromResolvedFile \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Summarize XCTest results
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -d build/VoidLinkTests.xcresult ]]; then
+            xcrun xcresulttool get test-results summary --path build/VoidLinkTests.xcresult || true
+          fi
+
+      - name: Upload XCTest xcresult bundle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoidLinkTests-xcresult
+          path: build/VoidLinkTests.xcresult
+          if-no-files-found: ignore
+
+      - name: Verify Release build compiles for iOS Simulator (arm64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project VoidLink.xcodeproj \
+            -scheme VoidLink \
+            -configuration Release \
+            -sdk iphonesimulator \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=YES \
+            -onlyUsePackageVersionsFromResolvedFile \
+            CODE_SIGNING_ALLOWED=NO

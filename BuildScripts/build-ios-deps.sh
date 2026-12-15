@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reproducible source build script for VoidLink iOS (arm64) native dependencies:
+# Reproducible source build script for VoidLink iOS / iOS Simulator (arm64) native dependencies:
 #   - FFmpeg  6.1.2   (LGPL-2.1-or-later, minimal AV1 CBS + FLV muxer build)
 #   - SDL2    2.32.10 (Zlib, static library including 7.1 channel fix)
 #   - Opus    1.4     (BSD-3-Clause, static library without float-approx)
@@ -8,16 +8,15 @@
 # Compatible with macOS Bash 3.2+. Requires Xcode Command Line Tools + CMake.
 #
 # Usage:
-#   bash BuildScripts/build-ios-deps.sh [--install-to-repo]
-#   bash BuildScripts/build-ios-deps.sh --install-only   (copy already-built/cached output into libs/)
+#   bash BuildScripts/build-ios-deps.sh [--platform iphoneos|iphonesimulator] [--install-to-repo]
+#   bash BuildScripts/build-ios-deps.sh [--platform iphoneos|iphonesimulator] --install-only
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-DEPS_OUTPUT_DIR="${DEPS_OUTPUT_DIR:-${REPO_ROOT}/build/deps-ios-arm64}"
-DEPS_WORK_DIR="${DEPS_WORK_DIR:-${REPO_ROOT}/build/deps-work}"
+DEPS_PLATFORM="${DEPS_PLATFORM:-iphoneos}"
 MIN_IOS_VERSION="${MIN_IOS_VERSION:-14.0}"
 
 # Pinned official upstream source releases and verified SHA256 checksums.
@@ -43,16 +42,135 @@ OPENSSL_SHA256="2e8a40b01979afe8be0bbfb3de5dc1c6709fedb46d6c89c10da114ab5fc3d281
 
 INSTALL_TO_REPO=0
 INSTALL_ONLY=0
-for arg in "$@"; do
-  case "$arg" in
-    --install-to-repo) INSTALL_TO_REPO=1 ;;
-    --install-only)    INSTALL_ONLY=1; INSTALL_TO_REPO=1 ;;
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --platform)
+      if [[ $# -lt 2 ]]; then
+        echo "ERROR: --platform requires an argument (iphoneos or iphonesimulator)" >&2
+        exit 1
+      fi
+      DEPS_PLATFORM="$2"
+      shift 2
+      ;;
+    --platform=*)
+      DEPS_PLATFORM="${1#*=}"
+      shift
+      ;;
+    --install-to-repo)
+      INSTALL_TO_REPO=1
+      shift
+      ;;
+    --install-only)
+      INSTALL_ONLY=1
+      INSTALL_TO_REPO=1
+      shift
+      ;;
     *)
-      echo "Unknown argument: $arg" >&2
+      echo "Unknown argument: $1" >&2
       exit 1
       ;;
   esac
 done
+
+TARGET_ARCH="arm64"
+case "${DEPS_PLATFORM}" in
+  iphoneos)
+    TARGET_SDK_NAME="iphoneos"
+    LIB_SUBDIR="iOS"
+    INCLUDE_DIR_NAME="include"
+    DEFAULT_OUTPUT_DIR="${REPO_ROOT}/build/deps-ios-arm64"
+    DEFAULT_WORK_DIR="${REPO_ROOT}/build/deps-work-ios-arm64"
+    EXPECTED_MACHO_PLATFORM="IOS"
+    EXPECTED_MACHO_PLATFORM_ID="2"
+    MIN_VERSION_FLAG="-mios-version-min=${MIN_IOS_VERSION}"
+    CLANG_TARGET_TRIPLE="arm64-apple-ios${MIN_IOS_VERSION}"
+    OPENSSL_TARGET="ios64-xcrun"
+    ;;
+  iphonesimulator)
+    TARGET_SDK_NAME="iphonesimulator"
+    LIB_SUBDIR="iOS-Sim"
+    INCLUDE_DIR_NAME="include-iOS-Sim"
+    DEFAULT_OUTPUT_DIR="${REPO_ROOT}/build/deps-ios-sim-arm64"
+    DEFAULT_WORK_DIR="${REPO_ROOT}/build/deps-work-ios-sim-arm64"
+    EXPECTED_MACHO_PLATFORM="IOSSIMULATOR"
+    EXPECTED_MACHO_PLATFORM_ID="7"
+    MIN_VERSION_FLAG="-mios-simulator-version-min=${MIN_IOS_VERSION}"
+    CLANG_TARGET_TRIPLE="arm64-apple-ios${MIN_IOS_VERSION}-simulator"
+    OPENSSL_TARGET="iossimulator-xcrun"
+    ;;
+  *)
+    echo "ERROR: Unsupported platform '${DEPS_PLATFORM}'. Supported: iphoneos, iphonesimulator" >&2
+    exit 1
+    ;;
+esac
+
+DEPS_OUTPUT_DIR="${DEPS_OUTPUT_DIR:-${DEFAULT_OUTPUT_DIR}}"
+DEPS_WORK_DIR="${DEPS_WORK_DIR:-${DEFAULT_WORK_DIR}}"
+
+verify_arm64_static_lib() {
+  local lib_path="$1"
+  if [[ ! -f "$lib_path" ]]; then
+    echo "ERROR: Missing expected static library: ${lib_path}" >&2
+    exit 1
+  fi
+  local archs
+  archs="$(lipo -archs "$lib_path")"
+  if [[ "$archs" != "${TARGET_ARCH}" ]]; then
+    echo "ERROR: Expected ${TARGET_ARCH} in ${lib_path}, found '${archs}'" >&2
+    exit 1
+  fi
+}
+
+verify_macho_platform() {
+  local lib_path="$1"
+  local tmp_dir
+  tmp_dir="$(mktemp -d)"
+  local first_obj
+  first_obj="$(ar t "$lib_path" | grep '\.o$' | head -n 1 || true)"
+  if [[ -z "$first_obj" ]]; then
+    rm -rf "$tmp_dir"
+    echo "ERROR: Could not find any .o member inside ${lib_path}" >&2
+    exit 1
+  fi
+  (
+    cd "$tmp_dir"
+    ar x "$lib_path" "$first_obj"
+  )
+  local obj_path="${tmp_dir}/${first_obj}"
+  local meta=""
+  if command -v vtool >/dev/null 2>&1; then
+    meta="$(vtool -show-build "$obj_path" 2>/dev/null || true)"
+  fi
+  if [[ -z "$meta" ]]; then
+    meta="$(otool -l "$obj_path" 2>/dev/null || true)"
+  fi
+  rm -rf "$tmp_dir"
+
+  if [[ "${TARGET_SDK_NAME}" == "iphonesimulator" ]]; then
+    if ! grep -Eq "platform[[:space:]]+(IOSSIMULATOR|${EXPECTED_MACHO_PLATFORM_ID})([[:space:]]|$)" <<< "$meta"; then
+      echo "ERROR: ${lib_path} (${first_obj}) does not match expected Mach-O platform IOSSIMULATOR:" >&2
+      echo "$meta" >&2
+      exit 1
+    fi
+  else
+    if grep -Eq "platform[[:space:]]+(IOSSIMULATOR|7)([[:space:]]|$)" <<< "$meta"; then
+      echo "ERROR: ${lib_path} (${first_obj}) was unexpectedly built for IOSSIMULATOR instead of IOS:" >&2
+      echo "$meta" >&2
+      exit 1
+    fi
+    if ! grep -Eq "platform[[:space:]]+(IOS|${EXPECTED_MACHO_PLATFORM_ID})([[:space:]]|$)|LC_VERSION_MIN_IPHONEOS" <<< "$meta"; then
+      echo "ERROR: ${lib_path} (${first_obj}) does not match expected Mach-O platform IOS:" >&2
+      echo "$meta" >&2
+      exit 1
+    fi
+  fi
+}
+
+verify_platform_static_lib() {
+  local lib_path="$1"
+  verify_arm64_static_lib "$lib_path"
+  verify_macho_platform "$lib_path"
+}
 
 install_into_repo() {
   local manifest="${DEPS_OUTPUT_DIR}/manifest.txt"
@@ -61,44 +179,55 @@ install_into_repo() {
     exit 1
   fi
 
-  echo "Installing source-built iOS arm64 dependencies into ${REPO_ROOT}/libs ..."
+  if grep -q '^Platform:' "$manifest"; then
+    local manifest_platform
+    manifest_platform="$(grep '^Platform:' "$manifest" | head -n 1 | awk '{print $2}')"
+    if [[ "$manifest_platform" != "${TARGET_SDK_NAME}" ]]; then
+      echo "ERROR: Manifest platform '${manifest_platform}' does not match requested '${TARGET_SDK_NAME}'" >&2
+      exit 1
+    fi
+  fi
 
-  # FFmpeg
-  rm -rf "${REPO_ROOT}/libs/FFmpeg/include" "${REPO_ROOT}/libs/FFmpeg/lib/iOS"
-  mkdir -p "${REPO_ROOT}/libs/FFmpeg/include" "${REPO_ROOT}/libs/FFmpeg/lib/iOS"
-  cp -R "${DEPS_OUTPUT_DIR}/FFmpeg/include/." "${REPO_ROOT}/libs/FFmpeg/include/"
-  cp "${DEPS_OUTPUT_DIR}/FFmpeg/lib/iOS/"*.a "${REPO_ROOT}/libs/FFmpeg/lib/iOS/"
+  echo "Installing source-built ${TARGET_SDK_NAME} (${TARGET_ARCH}) dependencies into ${REPO_ROOT}/libs ..."
+
+  # FFmpeg (platform-isolated include and lib directories)
+  rm -rf "${REPO_ROOT}/libs/FFmpeg/${INCLUDE_DIR_NAME}" "${REPO_ROOT}/libs/FFmpeg/lib/${LIB_SUBDIR}"
+  mkdir -p "${REPO_ROOT}/libs/FFmpeg/${INCLUDE_DIR_NAME}" "${REPO_ROOT}/libs/FFmpeg/lib/${LIB_SUBDIR}"
+  cp -R "${DEPS_OUTPUT_DIR}/FFmpeg/include/." "${REPO_ROOT}/libs/FFmpeg/${INCLUDE_DIR_NAME}/"
+  cp "${DEPS_OUTPUT_DIR}/FFmpeg/lib/${LIB_SUBDIR}/"*.a "${REPO_ROOT}/libs/FFmpeg/lib/${LIB_SUBDIR}/"
 
   # SDL2
-  rm -rf "${REPO_ROOT}/libs/SDL2/include" "${REPO_ROOT}/libs/SDL2/lib/iOS"
-  mkdir -p "${REPO_ROOT}/libs/SDL2/include" "${REPO_ROOT}/libs/SDL2/lib/iOS"
-  cp -R "${DEPS_OUTPUT_DIR}/SDL2/include/." "${REPO_ROOT}/libs/SDL2/include/"
-  cp "${DEPS_OUTPUT_DIR}/SDL2/lib/iOS/libSDL2.a" "${REPO_ROOT}/libs/SDL2/lib/iOS/libSDL2.a"
+  rm -rf "${REPO_ROOT}/libs/SDL2/${INCLUDE_DIR_NAME}" "${REPO_ROOT}/libs/SDL2/lib/${LIB_SUBDIR}"
+  mkdir -p "${REPO_ROOT}/libs/SDL2/${INCLUDE_DIR_NAME}" "${REPO_ROOT}/libs/SDL2/lib/${LIB_SUBDIR}"
+  cp -R "${DEPS_OUTPUT_DIR}/SDL2/include/." "${REPO_ROOT}/libs/SDL2/${INCLUDE_DIR_NAME}/"
+  cp "${DEPS_OUTPUT_DIR}/SDL2/lib/${LIB_SUBDIR}/libSDL2.a" "${REPO_ROOT}/libs/SDL2/lib/${LIB_SUBDIR}/libSDL2.a"
 
   # Opus
-  rm -rf "${REPO_ROOT}/libs/opus/include" "${REPO_ROOT}/libs/opus/lib/iOS"
-  mkdir -p "${REPO_ROOT}/libs/opus/include" "${REPO_ROOT}/libs/opus/lib/iOS"
-  cp -R "${DEPS_OUTPUT_DIR}/opus/include/." "${REPO_ROOT}/libs/opus/include/"
-  cp "${DEPS_OUTPUT_DIR}/opus/lib/iOS/libopus.a" "${REPO_ROOT}/libs/opus/lib/iOS/libopus.a"
-  cp "${DEPS_OUTPUT_DIR}/opus/lib/iOS/libopus.a" "${REPO_ROOT}/libs/opus/lib/libopus.a"
+  rm -rf "${REPO_ROOT}/libs/opus/${INCLUDE_DIR_NAME}" "${REPO_ROOT}/libs/opus/lib/${LIB_SUBDIR}"
+  mkdir -p "${REPO_ROOT}/libs/opus/${INCLUDE_DIR_NAME}" "${REPO_ROOT}/libs/opus/lib/${LIB_SUBDIR}"
+  cp -R "${DEPS_OUTPUT_DIR}/opus/include/." "${REPO_ROOT}/libs/opus/${INCLUDE_DIR_NAME}/"
+  cp "${DEPS_OUTPUT_DIR}/opus/lib/${LIB_SUBDIR}/libopus.a" "${REPO_ROOT}/libs/opus/lib/${LIB_SUBDIR}/libopus.a"
+  if [[ "${TARGET_SDK_NAME}" == "iphoneos" ]]; then
+    cp "${DEPS_OUTPUT_DIR}/opus/lib/${LIB_SUBDIR}/libopus.a" "${REPO_ROOT}/libs/opus/lib/libopus.a"
+  fi
 
-  # OpenSSL (static libssl.a + libcrypto.a; symlink OpenSSL -> openssl for case-sensitive includes)
-  rm -rf "${REPO_ROOT}/libs/OpenSSL"
-  mkdir -p "${REPO_ROOT}/libs/OpenSSL/include" "${REPO_ROOT}/libs/OpenSSL/lib/iOS"
-  cp -R "${DEPS_OUTPUT_DIR}/OpenSSL/include/openssl" "${REPO_ROOT}/libs/OpenSSL/include/openssl"
-  ln -sfn openssl "${REPO_ROOT}/libs/OpenSSL/include/OpenSSL"
-  cp "${DEPS_OUTPUT_DIR}/OpenSSL/lib/iOS/libssl.a" "${REPO_ROOT}/libs/OpenSSL/lib/iOS/libssl.a"
-  cp "${DEPS_OUTPUT_DIR}/OpenSSL/lib/iOS/libcrypto.a" "${REPO_ROOT}/libs/OpenSSL/lib/iOS/libcrypto.a"
+  # OpenSSL (preserve sibling platform directories; symlink OpenSSL -> openssl for case-sensitive includes)
+  rm -rf "${REPO_ROOT}/libs/OpenSSL/${INCLUDE_DIR_NAME}" "${REPO_ROOT}/libs/OpenSSL/lib/${LIB_SUBDIR}"
+  mkdir -p "${REPO_ROOT}/libs/OpenSSL/${INCLUDE_DIR_NAME}" "${REPO_ROOT}/libs/OpenSSL/lib/${LIB_SUBDIR}"
+  cp -R "${DEPS_OUTPUT_DIR}/OpenSSL/include/openssl" "${REPO_ROOT}/libs/OpenSSL/${INCLUDE_DIR_NAME}/openssl"
+  ln -sfn openssl "${REPO_ROOT}/libs/OpenSSL/${INCLUDE_DIR_NAME}/OpenSSL"
+  cp "${DEPS_OUTPUT_DIR}/OpenSSL/lib/${LIB_SUBDIR}/libssl.a" "${REPO_ROOT}/libs/OpenSSL/lib/${LIB_SUBDIR}/libssl.a"
+  cp "${DEPS_OUTPUT_DIR}/OpenSSL/lib/${LIB_SUBDIR}/libcrypto.a" "${REPO_ROOT}/libs/OpenSSL/lib/${LIB_SUBDIR}/libcrypto.a"
 
-  # Verify installed .a archives match the source-built cache byte-for-byte.
+  # Verify installed .a archives match the source-built cache byte-for-byte and Mach-O platform.
   local rel_paths=(
-    "FFmpeg/lib/iOS/libavcodec.a"
-    "FFmpeg/lib/iOS/libavformat.a"
-    "FFmpeg/lib/iOS/libavutil.a"
-    "SDL2/lib/iOS/libSDL2.a"
-    "opus/lib/iOS/libopus.a"
-    "OpenSSL/lib/iOS/libssl.a"
-    "OpenSSL/lib/iOS/libcrypto.a"
+    "FFmpeg/lib/${LIB_SUBDIR}/libavcodec.a"
+    "FFmpeg/lib/${LIB_SUBDIR}/libavformat.a"
+    "FFmpeg/lib/${LIB_SUBDIR}/libavutil.a"
+    "SDL2/lib/${LIB_SUBDIR}/libSDL2.a"
+    "opus/lib/${LIB_SUBDIR}/libopus.a"
+    "OpenSSL/lib/${LIB_SUBDIR}/libssl.a"
+    "OpenSSL/lib/${LIB_SUBDIR}/libcrypto.a"
   )
   for rel in "${rel_paths[@]}"; do
     local src_hash dst_hash
@@ -108,9 +237,10 @@ install_into_repo() {
       echo "ERROR: Checksum mismatch installing ${rel}" >&2
       exit 1
     fi
+    verify_platform_static_lib "${REPO_ROOT}/libs/${rel}"
   done
 
-  echo "Verified all 7 source-built static libraries installed into libs/."
+  echo "Verified all 7 source-built ${TARGET_SDK_NAME} (${TARGET_ARCH}) static libraries installed into libs/."
 }
 
 if [[ "$INSTALL_ONLY" -eq 1 ]]; then
@@ -119,14 +249,15 @@ if [[ "$INSTALL_ONLY" -eq 1 ]]; then
 fi
 
 JOBS="$(sysctl -n hw.ncpu)"
-IOS_SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
-IOS_SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
-CLANG_BIN="$(xcrun --sdk iphoneos --find clang)"
-CLANGXX_BIN="$(xcrun --sdk iphoneos --find clang++)"
-AR_BIN="$(xcrun --sdk iphoneos --find ar)"
-RANLIB_BIN="$(xcrun --sdk iphoneos --find ranlib)"
-STRIP_BIN="$(xcrun --sdk iphoneos --find strip)"
+TARGET_SDK="$(xcrun --sdk "${TARGET_SDK_NAME}" --show-sdk-path)"
+TARGET_SDK_VERSION="$(xcrun --sdk "${TARGET_SDK_NAME}" --show-sdk-version)"
+CLANG_BIN="$(xcrun --sdk "${TARGET_SDK_NAME}" --find clang)"
+CLANGXX_BIN="$(xcrun --sdk "${TARGET_SDK_NAME}" --find clang++)"
+AR_BIN="$(xcrun --sdk "${TARGET_SDK_NAME}" --find ar)"
+RANLIB_BIN="$(xcrun --sdk "${TARGET_SDK_NAME}" --find ranlib)"
+STRIP_BIN="$(xcrun --sdk "${TARGET_SDK_NAME}" --find strip)"
 XCODE_VERSION="$(xcodebuild -version | tr '\n' ' ' | sed 's/ $//')"
+SCRIPT_SHA256="$(shasum -a 256 "$0" | awk '{print $1}')"
 
 if ! command -v cmake >/dev/null 2>&1; then
   echo "ERROR: cmake is required to build SDL2 and Opus." >&2
@@ -171,20 +302,6 @@ download_and_verify() {
   echo "Verified ${tarball} SHA256: ${actual_sha}"
 }
 
-verify_arm64_static_lib() {
-  local lib_path="$1"
-  if [[ ! -f "$lib_path" ]]; then
-    echo "ERROR: Missing expected static library: ${lib_path}" >&2
-    exit 1
-  fi
-  local archs
-  archs="$(lipo -archs "$lib_path")"
-  if [[ "$archs" != "arm64" ]]; then
-    echo "ERROR: Expected arm64 in ${lib_path}, found '${archs}'" >&2
-    exit 1
-  fi
-}
-
 verify_symbol_present() {
   local lib_path="$1"
   local symbol="$2"
@@ -209,8 +326,9 @@ lib_strings_match() {
   grep -qE -- "$pattern" <<< "$content"
 }
 
-echo "=== Building iOS arm64 dependencies from official sources ==="
-echo "Toolchain: ${XCODE_VERSION} (iOS SDK ${IOS_SDK_VERSION}, min iOS ${MIN_IOS_VERSION})"
+echo "=== Building ${TARGET_SDK_NAME} (${TARGET_ARCH}) dependencies from official sources ==="
+echo "Toolchain: ${XCODE_VERSION} (${TARGET_SDK_NAME} SDK ${TARGET_SDK_VERSION}, min iOS ${MIN_IOS_VERSION})"
+echo "Output dir: ${DEPS_OUTPUT_DIR}"
 echo "Parallel jobs: ${JOBS}"
 
 download_and_verify "FFmpeg ${FFMPEG_VERSION}" "${FFMPEG_URL}" "${FFMPEG_TARBALL}" "${FFMPEG_SHA256}"
@@ -222,7 +340,7 @@ download_and_verify "OpenSSL ${OPENSSL_VERSION}" "${OPENSSL_URL}" "${OPENSSL_TAR
 # 1. FFmpeg (LGPL-2.1-or-later, minimal AV1 CBS + FLV muxer build)
 # ---------------------------------------------------------------------------
 echo ""
-echo "=== [1/4] Building FFmpeg ${FFMPEG_VERSION} (LGPL-2.1-or-later) ==="
+echo "=== [1/4] Building FFmpeg ${FFMPEG_VERSION} (${TARGET_SDK_NAME}/${TARGET_ARCH}, LGPL-2.1-or-later) ==="
 tar -xf "${DOWNLOAD_DIR}/${FFMPEG_TARBALL}" -C "${SRC_DIR}"
 FFMPEG_SRC="${SRC_DIR}/ffmpeg-${FFMPEG_VERSION}"
 FFMPEG_PREFIX="${STAGE_DIR}/ffmpeg"
@@ -231,16 +349,16 @@ FFMPEG_PREFIX="${STAGE_DIR}/ffmpeg"
   ./configure \
     --prefix="${FFMPEG_PREFIX}" \
     --target-os=darwin \
-    --arch=arm64 \
+    --arch="${TARGET_ARCH}" \
     --enable-cross-compile \
     --cc="${CLANG_BIN}" \
     --cxx="${CLANGXX_BIN}" \
     --ar="${AR_BIN}" \
     --ranlib="${RANLIB_BIN}" \
     --strip="${STRIP_BIN}" \
-    --sysroot="${IOS_SDK}" \
-    --extra-cflags="-mios-version-min=${MIN_IOS_VERSION} -arch arm64 --target=arm64-apple-ios" \
-    --extra-ldflags="-mios-version-min=${MIN_IOS_VERSION} -arch arm64" \
+    --sysroot="${TARGET_SDK}" \
+    --extra-cflags="${MIN_VERSION_FLAG} -arch ${TARGET_ARCH} --target=${CLANG_TARGET_TRIPLE}" \
+    --extra-ldflags="${MIN_VERSION_FLAG} -arch ${TARGET_ARCH} -isysroot ${TARGET_SDK}" \
     --enable-static \
     --disable-shared \
     --disable-all \
@@ -262,42 +380,42 @@ cp "${FFMPEG_SRC}/libavcodec/av1.h" \
    "${FFMPEG_SRC}/libavcodec/cbs_av1.h" \
    "${FFMPEG_PREFIX}/include/libavcodec/"
 
-mkdir -p "${DEPS_OUTPUT_DIR}/FFmpeg/include" "${DEPS_OUTPUT_DIR}/FFmpeg/lib/iOS"
+mkdir -p "${DEPS_OUTPUT_DIR}/FFmpeg/include" "${DEPS_OUTPUT_DIR}/FFmpeg/lib/${LIB_SUBDIR}"
 cp -R "${FFMPEG_PREFIX}/include/." "${DEPS_OUTPUT_DIR}/FFmpeg/include/"
 cp "${FFMPEG_PREFIX}/lib/libavcodec.a" \
    "${FFMPEG_PREFIX}/lib/libavformat.a" \
    "${FFMPEG_PREFIX}/lib/libavutil.a" \
-   "${DEPS_OUTPUT_DIR}/FFmpeg/lib/iOS/"
+   "${DEPS_OUTPUT_DIR}/FFmpeg/lib/${LIB_SUBDIR}/"
 
-verify_arm64_static_lib "${DEPS_OUTPUT_DIR}/FFmpeg/lib/iOS/libavcodec.a"
-verify_arm64_static_lib "${DEPS_OUTPUT_DIR}/FFmpeg/lib/iOS/libavformat.a"
-verify_arm64_static_lib "${DEPS_OUTPUT_DIR}/FFmpeg/lib/iOS/libavutil.a"
+verify_platform_static_lib "${DEPS_OUTPUT_DIR}/FFmpeg/lib/${LIB_SUBDIR}/libavcodec.a"
+verify_platform_static_lib "${DEPS_OUTPUT_DIR}/FFmpeg/lib/${LIB_SUBDIR}/libavformat.a"
+verify_platform_static_lib "${DEPS_OUTPUT_DIR}/FFmpeg/lib/${LIB_SUBDIR}/libavutil.a"
 
-if ! lib_strings_match "${DEPS_OUTPUT_DIR}/FFmpeg/lib/iOS/libavutil.a" "LGPL version 2\.1 or later"; then
+if ! lib_strings_match "${DEPS_OUTPUT_DIR}/FFmpeg/lib/${LIB_SUBDIR}/libavutil.a" "LGPL version 2\.1 or later"; then
   echo "ERROR: Built FFmpeg does not report LGPL-2.1-or-later license." >&2
   exit 1
 fi
-if lib_strings_match "${DEPS_OUTPUT_DIR}/FFmpeg/lib/iOS/libavutil.a" "--enable-gpl|--enable-nonfree"; then
+if lib_strings_match "${DEPS_OUTPUT_DIR}/FFmpeg/lib/${LIB_SUBDIR}/libavutil.a" "--enable-gpl|--enable-nonfree"; then
   echo "ERROR: Built FFmpeg unexpectedly has GPL or nonfree flags enabled." >&2
   exit 1
 fi
-verify_symbol_present "${DEPS_OUTPUT_DIR}/FFmpeg/lib/iOS/libavformat.a" "ff_isom_write_av1c" "required by VideoDecoderRenderer.m"
-verify_symbol_present "${DEPS_OUTPUT_DIR}/FFmpeg/lib/iOS/libavcodec.a" "ff_cbs_init" "required by VideoDecoderRenderer.m"
-echo "FFmpeg ${FFMPEG_VERSION} built and verified (LGPL-2.1-or-later, AV1 CBS + av1C symbols present)."
+verify_symbol_present "${DEPS_OUTPUT_DIR}/FFmpeg/lib/${LIB_SUBDIR}/libavformat.a" "ff_isom_write_av1c" "required by VideoDecoderRenderer.m"
+verify_symbol_present "${DEPS_OUTPUT_DIR}/FFmpeg/lib/${LIB_SUBDIR}/libavcodec.a" "ff_cbs_init" "required by VideoDecoderRenderer.m"
+echo "FFmpeg ${FFMPEG_VERSION} built and verified (${TARGET_SDK_NAME}/${TARGET_ARCH}, LGPL-2.1-or-later, AV1 CBS + av1C symbols present)."
 
 # ---------------------------------------------------------------------------
 # 2. SDL2 (Zlib, static library)
 # ---------------------------------------------------------------------------
 echo ""
-echo "=== [2/4] Building SDL2 ${SDL2_VERSION} (Zlib) ==="
+echo "=== [2/4] Building SDL2 ${SDL2_VERSION} (${TARGET_SDK_NAME}/${TARGET_ARCH}, Zlib) ==="
 tar -xf "${DOWNLOAD_DIR}/${SDL2_TARBALL}" -C "${SRC_DIR}"
 SDL2_SRC="${SRC_DIR}/SDL2-${SDL2_VERSION}"
 SDL2_BUILD="${STAGE_DIR}/sdl2-build"
 SDL2_PREFIX="${STAGE_DIR}/sdl2"
 cmake -S "${SDL2_SRC}" -B "${SDL2_BUILD}" \
   -DCMAKE_SYSTEM_NAME=iOS \
-  -DCMAKE_OSX_SYSROOT=iphoneos \
-  -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DCMAKE_OSX_SYSROOT="${TARGET_SDK_NAME}" \
+  -DCMAKE_OSX_ARCHITECTURES="${TARGET_ARCH}" \
   -DCMAKE_OSX_DEPLOYMENT_TARGET="${MIN_IOS_VERSION}" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
@@ -310,26 +428,26 @@ cmake -S "${SDL2_SRC}" -B "${SDL2_BUILD}" \
 cmake --build "${SDL2_BUILD}" --parallel "${JOBS}"
 cmake --install "${SDL2_BUILD}"
 
-mkdir -p "${DEPS_OUTPUT_DIR}/SDL2/include" "${DEPS_OUTPUT_DIR}/SDL2/lib/iOS"
+mkdir -p "${DEPS_OUTPUT_DIR}/SDL2/include" "${DEPS_OUTPUT_DIR}/SDL2/lib/${LIB_SUBDIR}"
 cp -R "${SDL2_PREFIX}/include/SDL2/." "${DEPS_OUTPUT_DIR}/SDL2/include/"
-cp "${SDL2_PREFIX}/lib/libSDL2.a" "${DEPS_OUTPUT_DIR}/SDL2/lib/iOS/libSDL2.a"
-verify_arm64_static_lib "${DEPS_OUTPUT_DIR}/SDL2/lib/iOS/libSDL2.a"
-verify_symbol_present "${DEPS_OUTPUT_DIR}/SDL2/lib/iOS/libSDL2.a" "_SDL_OpenAudioDevice"
-echo "SDL2 ${SDL2_VERSION} built and verified."
+cp "${SDL2_PREFIX}/lib/libSDL2.a" "${DEPS_OUTPUT_DIR}/SDL2/lib/${LIB_SUBDIR}/libSDL2.a"
+verify_platform_static_lib "${DEPS_OUTPUT_DIR}/SDL2/lib/${LIB_SUBDIR}/libSDL2.a"
+verify_symbol_present "${DEPS_OUTPUT_DIR}/SDL2/lib/${LIB_SUBDIR}/libSDL2.a" "_SDL_OpenAudioDevice"
+echo "SDL2 ${SDL2_VERSION} built and verified (${TARGET_SDK_NAME}/${TARGET_ARCH})."
 
 # ---------------------------------------------------------------------------
 # 3. Opus (BSD-3-Clause, static library without float-approx)
 # ---------------------------------------------------------------------------
 echo ""
-echo "=== [3/4] Building Opus ${OPUS_VERSION} (BSD-3-Clause) ==="
+echo "=== [3/4] Building Opus ${OPUS_VERSION} (${TARGET_SDK_NAME}/${TARGET_ARCH}, BSD-3-Clause) ==="
 tar -xf "${DOWNLOAD_DIR}/${OPUS_TARBALL}" -C "${SRC_DIR}"
 OPUS_SRC="${SRC_DIR}/opus-${OPUS_VERSION}"
 OPUS_BUILD="${STAGE_DIR}/opus-build"
 OPUS_PREFIX="${STAGE_DIR}/opus"
 cmake -S "${OPUS_SRC}" -B "${OPUS_BUILD}" \
   -DCMAKE_SYSTEM_NAME=iOS \
-  -DCMAKE_OSX_SYSROOT=iphoneos \
-  -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DCMAKE_OSX_SYSROOT="${TARGET_SDK_NAME}" \
+  -DCMAKE_OSX_ARCHITECTURES="${TARGET_ARCH}" \
   -DCMAKE_OSX_DEPLOYMENT_TARGET="${MIN_IOS_VERSION}" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
@@ -343,50 +461,68 @@ cmake -S "${OPUS_SRC}" -B "${OPUS_BUILD}" \
 cmake --build "${OPUS_BUILD}" --parallel "${JOBS}"
 cmake --install "${OPUS_BUILD}"
 
-mkdir -p "${DEPS_OUTPUT_DIR}/opus/include" "${DEPS_OUTPUT_DIR}/opus/lib/iOS"
+mkdir -p "${DEPS_OUTPUT_DIR}/opus/include" "${DEPS_OUTPUT_DIR}/opus/lib/${LIB_SUBDIR}"
 cp -R "${OPUS_PREFIX}/include/." "${DEPS_OUTPUT_DIR}/opus/include/"
-cp "${OPUS_PREFIX}/lib/libopus.a" "${DEPS_OUTPUT_DIR}/opus/lib/iOS/libopus.a"
-verify_arm64_static_lib "${DEPS_OUTPUT_DIR}/opus/lib/iOS/libopus.a"
-verify_symbol_present "${DEPS_OUTPUT_DIR}/opus/lib/iOS/libopus.a" "_opus_decoder_create"
-echo "Opus ${OPUS_VERSION} built and verified."
+cp "${OPUS_PREFIX}/lib/libopus.a" "${DEPS_OUTPUT_DIR}/opus/lib/${LIB_SUBDIR}/libopus.a"
+verify_platform_static_lib "${DEPS_OUTPUT_DIR}/opus/lib/${LIB_SUBDIR}/libopus.a"
+verify_symbol_present "${DEPS_OUTPUT_DIR}/opus/lib/${LIB_SUBDIR}/libopus.a" "_opus_decoder_create"
+echo "Opus ${OPUS_VERSION} built and verified (${TARGET_SDK_NAME}/${TARGET_ARCH})."
 
 # ---------------------------------------------------------------------------
 # 4. OpenSSL (Apache-2.0, static libssl.a + libcrypto.a)
 # ---------------------------------------------------------------------------
 echo ""
-echo "=== [4/4] Building OpenSSL ${OPENSSL_VERSION} (Apache-2.0) ==="
+echo "=== [4/4] Building OpenSSL ${OPENSSL_VERSION} (${TARGET_SDK_NAME}/${TARGET_ARCH}, Apache-2.0) ==="
 tar -xf "${DOWNLOAD_DIR}/${OPENSSL_TARBALL}" -C "${SRC_DIR}"
 OPENSSL_SRC="${SRC_DIR}/openssl-${OPENSSL_VERSION}"
 OPENSSL_PREFIX="${STAGE_DIR}/openssl"
 (
   cd "${OPENSSL_SRC}"
-  ./Configure ios64-xcrun \
-    no-shared \
-    no-dso \
-    no-engine \
-    no-tests \
-    no-apps \
-    -mios-version-min="${MIN_IOS_VERSION}" \
-    --prefix="${OPENSSL_PREFIX}" \
-    --openssldir="${OPENSSL_PREFIX}/ssl"
+  if [[ "${TARGET_SDK_NAME}" == "iphonesimulator" ]]; then
+    ./Configure "${OPENSSL_TARGET}" \
+      no-shared \
+      no-dso \
+      no-engine \
+      no-tests \
+      no-apps \
+      no-asm \
+      -arch "${TARGET_ARCH}" \
+      "${MIN_VERSION_FLAG}" \
+      --prefix="${OPENSSL_PREFIX}" \
+      --openssldir="${OPENSSL_PREFIX}/ssl"
+  else
+    ./Configure "${OPENSSL_TARGET}" \
+      no-shared \
+      no-dso \
+      no-engine \
+      no-tests \
+      no-apps \
+      "${MIN_VERSION_FLAG}" \
+      --prefix="${OPENSSL_PREFIX}" \
+      --openssldir="${OPENSSL_PREFIX}/ssl"
+  fi
   make -j"${JOBS}" build_libs
   make install_dev
 )
 
-mkdir -p "${DEPS_OUTPUT_DIR}/OpenSSL/include" "${DEPS_OUTPUT_DIR}/OpenSSL/lib/iOS"
+mkdir -p "${DEPS_OUTPUT_DIR}/OpenSSL/include" "${DEPS_OUTPUT_DIR}/OpenSSL/lib/${LIB_SUBDIR}"
 cp -R "${OPENSSL_PREFIX}/include/openssl" "${DEPS_OUTPUT_DIR}/OpenSSL/include/openssl"
-cp "${OPENSSL_PREFIX}/lib/libssl.a" "${DEPS_OUTPUT_DIR}/OpenSSL/lib/iOS/libssl.a"
-cp "${OPENSSL_PREFIX}/lib/libcrypto.a" "${DEPS_OUTPUT_DIR}/OpenSSL/lib/iOS/libcrypto.a"
-verify_arm64_static_lib "${DEPS_OUTPUT_DIR}/OpenSSL/lib/iOS/libssl.a"
-verify_arm64_static_lib "${DEPS_OUTPUT_DIR}/OpenSSL/lib/iOS/libcrypto.a"
-verify_symbol_present "${DEPS_OUTPUT_DIR}/OpenSSL/lib/iOS/libcrypto.a" "_PKCS12_create"
-echo "OpenSSL ${OPENSSL_VERSION} built and verified."
+cp "${OPENSSL_PREFIX}/lib/libssl.a" "${DEPS_OUTPUT_DIR}/OpenSSL/lib/${LIB_SUBDIR}/libssl.a"
+cp "${OPENSSL_PREFIX}/lib/libcrypto.a" "${DEPS_OUTPUT_DIR}/OpenSSL/lib/${LIB_SUBDIR}/libcrypto.a"
+verify_platform_static_lib "${DEPS_OUTPUT_DIR}/OpenSSL/lib/${LIB_SUBDIR}/libssl.a"
+verify_platform_static_lib "${DEPS_OUTPUT_DIR}/OpenSSL/lib/${LIB_SUBDIR}/libcrypto.a"
+verify_symbol_present "${DEPS_OUTPUT_DIR}/OpenSSL/lib/${LIB_SUBDIR}/libcrypto.a" "_PKCS12_create"
+echo "OpenSSL ${OPENSSL_VERSION} built and verified (${TARGET_SDK_NAME}/${TARGET_ARCH})."
 
 # ---------------------------------------------------------------------------
 # Write build provenance manifest (cached alongside built libraries)
 # ---------------------------------------------------------------------------
 cat > "${DEPS_OUTPUT_DIR}/manifest.txt" <<EOF
-Toolchain: ${XCODE_VERSION} / iOS SDK ${IOS_SDK_VERSION} (min iOS ${MIN_IOS_VERSION}, arch arm64)
+Platform: ${TARGET_SDK_NAME}
+Arch: ${TARGET_ARCH}
+Min iOS: ${MIN_IOS_VERSION}
+Script SHA256: ${SCRIPT_SHA256}
+Toolchain: ${XCODE_VERSION} / ${TARGET_SDK_NAME} SDK ${TARGET_SDK_VERSION} (min iOS ${MIN_IOS_VERSION}, arch ${TARGET_ARCH})
 
 Sources:
 - FFmpeg  ${FFMPEG_VERSION}  | ${FFMPEG_URL}  | sha256:${FFMPEG_SHA256}
@@ -396,17 +532,17 @@ Sources:
 
 Built Static Libraries (SHA256):
 $(cd "${DEPS_OUTPUT_DIR}" && shasum -a 256 \
-  FFmpeg/lib/iOS/libavcodec.a \
-  FFmpeg/lib/iOS/libavformat.a \
-  FFmpeg/lib/iOS/libavutil.a \
-  SDL2/lib/iOS/libSDL2.a \
-  opus/lib/iOS/libopus.a \
-  OpenSSL/lib/iOS/libssl.a \
-  OpenSSL/lib/iOS/libcrypto.a)
+  FFmpeg/lib/${LIB_SUBDIR}/libavcodec.a \
+  FFmpeg/lib/${LIB_SUBDIR}/libavformat.a \
+  FFmpeg/lib/${LIB_SUBDIR}/libavutil.a \
+  SDL2/lib/${LIB_SUBDIR}/libSDL2.a \
+  opus/lib/${LIB_SUBDIR}/libopus.a \
+  OpenSSL/lib/${LIB_SUBDIR}/libssl.a \
+  OpenSSL/lib/${LIB_SUBDIR}/libcrypto.a)
 EOF
 
 echo ""
-echo "=== Native Dependency Manifest ==="
+echo "=== Native Dependency Manifest (${TARGET_SDK_NAME}/${TARGET_ARCH}) ==="
 cat "${DEPS_OUTPUT_DIR}/manifest.txt"
 
 if [[ "$INSTALL_TO_REPO" -eq 1 ]]; then
