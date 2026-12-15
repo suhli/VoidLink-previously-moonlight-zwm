@@ -17,3 +17,5 @@ README.md
 
 /AGENTS.md
 libs/OpenSSL/
+__pycache__/
+*.py[cod]
