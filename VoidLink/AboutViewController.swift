@@ -5,7 +5,10 @@
 //  Created by Weimin on 2025/7/14.
 //  Copyright © 2025 True砖家 @ Bilibili. All rights reserved.
 //
-
+//  Modified in unofficial fork (suhli/VoidLink-previously-moonlight-zwm) on 2026-12-15:
+//  host redesigned AboutView with AppMetadata loading, theme synchronization, and tvOS/iPadOS layout support.
+//  Licensed under GPL-3.0 (see LICENSE.txt).
+//
 
 import SwiftUI
 
@@ -20,29 +23,42 @@ import SwiftUI
     }
 
     func getNavigationElements() -> [ControllerNavigationElement] {
-        var elements: [ControllerNavigationElement] = []
-        elements.append(ControllerNavigationElement(control:ControllerNavigator.radialMenuButtonPosition == .left ? .dpadRight : .a, action: "ok"))
-        return elements
+#if os(tvOS)
+        return []
+#else
+        return [
+            ControllerNavigationElement(control: .b, action: "close"),
+        ]
+#endif
     }
-    
+
     func navigateByController(forward: Bool) {}
     func navigateByController(downward: Bool) {}
     func persistControllerNavigationHighlight() {}
     func restoreControllerNavigationHighlight() {}
     func restoreControllerNavigationHighlightAfterSettingsModeSwitch() {}
     func uiWidgetActionForControllerNavigator(forward: Bool, from navigation: ControllerNavigationElement) {}
-    
+
     func uiButtonActionForControllerNavigator(pressed: Bool, from navigation: ControllerNavigationElement) {
-        if pressed, navigation.action == "ok" {
+        if pressed, navigation.action == "close" {
             self.dismiss(animated: true)
         }
     }
-    
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        
-        let hostingVC = UIHostingController(rootView: AboutView( aboutVC: self))
-        
+
+        applyThemeStyle()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleThemeDidChange),
+            name: Notification.Name(ThemeManager.ThemeDidChangeNotification),
+            object: nil
+        )
+
+        let snapshot = AppMetadataLoader.shared.load()
+        let hostingVC = UIHostingController(rootView: AboutView(aboutVC: self, snapshot: snapshot))
+
         addChild(hostingVC)
         hostingVC.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(hostingVC.view)
@@ -55,21 +71,34 @@ import SwiftUI
             hostingVC.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
 
-        preferredContentSize = PublicUtils.isTVOS ? CGSize(width: 770, height: PublicUtils.isZhHans ? 486 : 450) : CGSize(width: 530, height: 430)
-
 #if os(tvOS)
         modalPresentationStyle = .fullScreen
 #else
+        preferredContentSize = CGSize(width: 580, height: 640)
         modalPresentationStyle = .formSheet
 #endif
     }
-    
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func handleThemeDidChange() {
+        applyThemeStyle()
+    }
+
+    private func applyThemeStyle() {
+        overrideUserInterfaceStyle = ThemeManager.userInterfaceStyle()
+    }
+
     override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
         ControllerNavigator.setUINavigationDelegate(self)
         presentationController?.delegate = self
     }
-    
+
     override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
         if isBeingDismissed {
             notifyDismissal()
         }

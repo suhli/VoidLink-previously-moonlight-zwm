@@ -5,199 +5,219 @@
 //  Created by True砖家 on 5/18/25.
 //  Copyright © 2025 True砖家 @ Bilibili. All rights reserved.
 //
-
+//  Modified in unofficial fork (suhli/VoidLink-previously-moonlight-zwm) on 2026-12-15:
+//  remove upstream publisher/ICP metadata and redesign About screen around unified AppMetadata.
+//  Licensed under GPL-3.0 (see LICENSE.txt).
+//
 
 import SwiftUI
+import UIKit
 
 @available(iOS 13.0, *)
-private extension View {
-    @ViewBuilder
-    func paddingWhenNotTVOS() -> some View {
-        if !PublicUtils.isTVOS {
-            self.padding()
+struct AboutView: View {
+    let aboutVC: UIViewController?
+    let snapshot: AppMetadataSnapshot
+
+    init(aboutVC: UIViewController?, snapshot: AppMetadataSnapshot = AppMetadataLoader.shared.load()) {
+        self.aboutVC = aboutVC
+        self.snapshot = snapshot
+    }
+
+    var body: some View {
+        if #available(iOS 14.0, tvOS 14.0, *) {
+            AboutHomeContentView(aboutVC: aboutVC, snapshot: snapshot)
         } else {
-            self
+            legacyFallbackBody
         }
     }
-}
 
-@available(iOS 13.0, *)
-
-public struct AboutView: View {
-    @Environment(\.presentationMode) var presentationMode
-    
-    public var iconSize: CGFloat = PublicUtils.isTVOS ? 150 : 90
-
-    public var aboutVC:UIViewController
-    
-    public var body: some View {
-        VStack(spacing: PublicUtils.isTVOS ? 15 : 7) {
-            // App 图标
-            Image(uiImage: UIImage(named: "AppIconMedium") ?? UIImage())
-                // .resizable()
-                .resizable(capInsets:EdgeInsets(top: 3.5, leading: 3.5, bottom: 3.5, trailing: 3.5))
-                .frame(width: iconSize, height: iconSize)
-                .clipShape(RoundedRectangle(cornerRadius: 28))
-
-            // App 名称
-            #if os(tvOS)
-            Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "App Name")
-                .font(.title3)
-                .bold()
-            #else
-            Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "App Name")
+    private var legacyFallbackBody: some View {
+        VStack(spacing: 12) {
+            Text(snapshot.appDisplayName)
                 .font(.title)
                 .bold()
-            #endif
-            
-
-            // 版本号
-            if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
-                Text("Version \(version)")
-                    .font(.subheadline)
-                    .foregroundColor(.gray)
-            }
-            
-            if PublicUtils.isZhHans {
-                if #available(iOS 14.0, *) {
-                    Text("闽ICP备17012590号-3A   主办单位：福州创图信息技术有限公司").font(.caption2)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(nil)
-                        .frame(maxWidth: PublicUtils.isTVOS ? 760 : 570) // ✅ 避免 Text 被拉得太宽无法换行
-                        //.padding()
-                } else {
-                    Text("闽ICP备17012590号-3A   主办单位：福州创图信息技术有限公司").font(.caption)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(nil)
-                        .frame(maxWidth: 570) // ✅ 避免 Text 被拉得太宽无法换行
-                        //.padding()
-                }
-            }
-            
-            // 说明文字
-            Text(LocalizationHelper.localizedString(forKey: "From the player community, to the player community."))
+            Text(snapshot.displayReleaseVersion)
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+            Text(snapshot.metadata.lineageSummary)
+                .font(.footnote)
+                .foregroundColor(.secondary)
+            Text(snapshot.metadata.independenceNotice)
+                .font(.caption)
+                .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
-                .font(Font.caption.italic())
-                .lineLimit(nil)
-                .frame(maxWidth:PublicUtils.isTVOS ? 760 : 570) // ✅ 避免 Text 被拉得太宽无法换行
-                .paddingWhenNotTVOS()
-
-            if !PublicUtils.isTVOS {
-                Text(LocalizationHelper.localizedString(forKey: "VoidLink delivers better performance now!"))
-                    .multilineTextAlignment(.center)
-                    .font(Font.callout.bold())
-                    .lineLimit(nil)
-                    .frame(maxWidth: PublicUtils.isTVOS ? 760 : 570) // ✅ 避免 Text 被拉得太宽无法换行
-                
-                // 链接按钮
-                if #available(iOS 14.0, *) {
-                    
-                    HStack(spacing: 20) {
-                        Link(LocalizationHelper.localizedString(forKey: "Learn more"), destination: URL(string: LocalizationHelper.localizedString(forKey: "supportLink"))!)
-                        
-                        if #available(iOS 16, *) {
-                            let languageCode = Locale.current.language.languageCode?.identifier
-                            if languageCode == "zh" {
-                                Link(LocalizationHelper.localizedString(forKey: "加入QQ群"), destination: URL(string: "https://voidlink.yuque.com/org-wiki-voidlink-znirha/biuzs1/qbnhtdnpwne0m83r")!)
-                            }
-                        }
-                        if PublicUtils.isIPhone {
-                            Link(LocalizationHelper.localizedString(forKey: "joinCommunity"), destination: URL(string: LocalizationHelper.localizedString(forKey: "communityLink"))!)
-                        }
-                    }
-                    .padding(.top, 10)
-                    
-                    if !PublicUtils.isIPhone {
-                        Link(LocalizationHelper.localizedString(forKey: "joinCommunity"), destination: URL(string: LocalizationHelper.localizedString(forKey: "communityLink"))!)
-                    }
-                    
-                    HStack(spacing: 15) {
-                        // Xcode 27 can infer TupleContent here, which is unavailable on
-                        // older systems. Keep the stack's content explicitly TupleView.
-                        TupleView((artistPurchaseButton, dismissButton))
-                    }
-                    
-                    
-                } else {
-                    HStack(spacing: 20) {
-                        // Xcode 27 may select TupleContent in this fallback branch.
-                        // Its type is resolved on iOS 15 even though the branch is unused.
-                        TupleView((legacyJoinButton, legacyDismissButton))
-                    }
-                    .padding(.top, 10)
-                }
+                .padding(.horizontal)
+            Button(LocalizationHelper.localizedString(forKey: "OK")) {
+                aboutVC?.dismiss(animated: true)
             }
+            .padding(.top, 8)
         }
         .padding()
-    }
-
-    @available(iOS 14.0, *)
-    @ViewBuilder
-    private var artistPurchaseButton: some View {
-        if #available(iOS 15.0, *) {
-            if PublicUtils.isIPad, PublicUtils.isIAPAddonAvailable {
-                Button(LocalizationHelper.localizedString(forKey: "I'm an artist")) {
-                    IAPManager.checkPurchaseInfo(.PencilProPack) { info in
-                        if !info.valid {
-                            IAPManager.inAppPurchaseAction(viewController: self.aboutVC, product: .PencilProPack)
-                        }
-                        else {
-                            AlertControllerUtil.showAlert(
-                                in: self.aboutVC,
-                                title: "",
-                                message: LocalizationHelper.localizedString(forKey:"Drawing Toolkit already purchased"),
-                                withCancel: false,
-                                buttonTitle: LocalizationHelper.localizedString(forKey: "OK"),
-                                countdown: 0)
-                        }
-                    }
-                }
-                .padding()
-                .background(Color.blue.opacity(1))
-                .foregroundColor(.white)
-                .frame(height: 46)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .padding(.top, 10)
-            }
-        }
-    }
-
-    @available(iOS 14.0, *)
-    private var dismissButton: some View {
-        Button(LocalizationHelper.localizedString(forKey: "OK")) {
-            aboutVC.dismiss(animated:true)
-        }
-        .padding()
-        .background(Color.blue)
-        .foregroundColor(.white)
-        .frame(height: 46)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .padding(.top, 10)
-    }
-
-    private var legacyJoinButton: some View {
-        Button(LocalizationHelper.localizedString(forKey: "Join us")) {
-            // 打开链接
-            if let url = URL(string: LocalizationHelper.localizedString(forKey: "supportLink")) {
-                UIApplication.shared.open(url)
-            }
-        }
-        .padding()
-        .background(Color.blue)
-        .foregroundColor(.white)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .frame(height: 33)
-        .frame(minWidth: 100)
-    }
-
-    private var legacyDismissButton: some View {
-        Button(LocalizationHelper.localizedString(forKey: "OK")) {
-            aboutVC.dismiss(animated:true)
-        }
-        .padding()
-        .background(Color.blue)
-        .foregroundColor(.white)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .frame(height: 33)
     }
 }
+
+@available(iOS 14.0, tvOS 14.0, *)
+private struct AboutHomeContentView: View {
+    let aboutVC: UIViewController?
+    let snapshot: AppMetadataSnapshot
+
+    private var iconSize: CGFloat {
+#if os(tvOS)
+        return 120
+#else
+        return 76
+#endif
+    }
+
+    var body: some View {
+        AboutNavigationContainer {
+            List {
+                Section {
+                    headerSection
+                }
+
+                Section {
+                    NavigationLink(destination: AboutSourceCodeView(snapshot: snapshot)) {
+                        AboutMenuRow(
+                            iconName: "chevron.left.forwardslash.chevron.right",
+                            title: AboutStrings.localized("about.row.sourceCode", fallback: "Source Code"),
+                            subtitle: snapshot.metadata.lineageSummary
+                        )
+                    }
+
+                    NavigationLink(destination: AboutChangelogView(snapshot: snapshot)) {
+                        AboutMenuRow(
+                            iconName: "doc.text",
+                            title: AboutStrings.localized("about.row.changelog", fallback: "Changelog"),
+                            subtitle: snapshot.displayReleaseVersion
+                        )
+                    }
+
+                    NavigationLink(destination: AboutContributorsView(snapshot: snapshot)) {
+                        AboutMenuRow(
+                            iconName: "person.2",
+                            title: AboutStrings.localized("about.row.contributors", fallback: "Contributors & Credits"),
+                            subtitle: AboutStrings.localized("about.row.contributorsSubtitle", fallback: "Moonlight, VoidLink & Fork")
+                        )
+                    }
+
+                    NavigationLink(destination: AboutLicensesView(snapshot: snapshot)) {
+                        AboutMenuRow(
+                            iconName: "text.book.closed",
+                            title: AboutStrings.localized("about.row.licenses", fallback: "Open Source Licenses"),
+                            subtitle: snapshot.metadata.licenseIdentifier
+                        )
+                    }
+
+                    NavigationLink(destination: AboutDependenciesView(snapshot: snapshot)) {
+                        AboutMenuRow(
+                            iconName: "shippingbox",
+                            title: AboutStrings.localized("about.row.dependencies", fallback: "Third-Party Dependencies"),
+                            subtitle: dependenciesSubtitle
+                        )
+                    }
+
+                    NavigationLink(destination: AboutBuildInfoView(snapshot: snapshot)) {
+                        AboutMenuRow(
+                            iconName: "wrench.and.screwdriver",
+                            title: AboutStrings.localized("about.row.buildInfo", fallback: "Build Information"),
+                            subtitle: buildInfoSubtitle
+                        )
+                    }
+                }
+            }
+            .aboutListStyle()
+            .aboutInlineNavigationTitle(AboutStrings.localized("about.title", fallback: "About"))
+            .toolbar {
+#if !os(tvOS)
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(AboutStrings.localized("about.done", fallback: "Done")) {
+                        aboutVC?.dismiss(animated: true)
+                    }
+                }
+#endif
+            }
+        }
+        .accentColor(Color(ThemeManager.appPrimaryColor))
+    }
+
+    private var headerSection: some View {
+        VStack(spacing: 10) {
+            if let appIcon = UIImage(named: "AppIconMedium") {
+                Image(uiImage: appIcon)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: iconSize, height: iconSize)
+                    .clipShape(RoundedRectangle(cornerRadius: iconSize * 0.24, style: .continuous))
+            }
+
+            Text(snapshot.appDisplayName)
+                .font(.title2.weight(.bold))
+                .foregroundColor(.primary)
+
+            HStack(spacing: 8) {
+                Text(formattedVersionBadge)
+                    .font(.system(.subheadline, design: .monospaced))
+                    .foregroundColor(.secondary)
+                AboutBadgeView(
+                    text: AboutStrings.localized("about.unofficialForkBadge", fallback: snapshot.metadata.forkBadge),
+                    tint: Color(ThemeManager.appPrimaryColor)
+                )
+            }
+
+            Text(snapshot.metadata.lineageSummary)
+                .font(.caption.weight(.medium))
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+
+            Text(AboutStrings.localized(
+                "about.headerSummary",
+                fallback: "Unofficial personal fork based on VoidLink (originally derived from Moonlight iOS). Licensed under GPL-3.0 and not affiliated with the official upstream App Store release."
+            ))
+            .font(.caption)
+            .foregroundColor(.secondary)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+    }
+
+    private var formattedVersionBadge: String {
+        let ver = snapshot.displayReleaseVersion
+        return ver == "Unknown" ? ver : "v\(ver)"
+    }
+
+    private var dependenciesSubtitle: String? {
+        let linkedCount = snapshot.dependencies.dependencies.filter(\.includedInCurrentTarget).count
+        guard linkedCount > 0 else { return nil }
+        return String(
+            format: AboutStrings.localized("about.row.dependenciesCountFormat", fallback: "%d linked components"),
+            linkedCount
+        )
+    }
+
+    private var buildInfoSubtitle: String {
+        if let shortSHA = snapshot.buildInfo.gitShortSHA, !shortSHA.isEmpty {
+            return "\(snapshot.buildInfo.buildConfiguration) · \(shortSHA)"
+        }
+        return snapshot.buildInfo.buildConfiguration
+    }
+}
+
+#if DEBUG
+@available(iOS 14.0, tvOS 14.0, *)
+struct AboutView_Previews: PreviewProvider {
+    static var previews: some View {
+        Group {
+            AboutView(aboutVC: nil, snapshot: AppMetadataLoader.previewSnapshot())
+                .preferredColorScheme(.light)
+            AboutView(aboutVC: nil, snapshot: AppMetadataLoader.previewSnapshot())
+                .preferredColorScheme(.dark)
+            AboutView(aboutVC: nil, snapshot: AppMetadataLoader.shared.load(resourceRootURL: nil, bundleShortVersion: "3.5.23", bundleBuildVersion: "3.5.23000"))
+                .previewDisplayName("Fallback Local Build")
+        }
+    }
+}
+#endif

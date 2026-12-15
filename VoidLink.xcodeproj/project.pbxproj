@@ -332,6 +332,14 @@
 		E1A000070000000000000003 /* FloatingJoystickController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000070000000000000001 /* FloatingJoystickController.swift */; };
 		E1A000080000000000000002 /* GestureMappingController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000080000000000000001 /* GestureMappingController.swift */; };
 		E1A000080000000000000003 /* GestureMappingController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000080000000000000001 /* GestureMappingController.swift */; };
+		E1B000010000000000000002 /* AppMetadataModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1B000010000000000000001 /* AppMetadataModels.swift */; };
+		E1B000010000000000000003 /* AppMetadataModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1B000010000000000000001 /* AppMetadataModels.swift */; };
+		E1B000020000000000000002 /* AppMetadataLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1B000020000000000000001 /* AppMetadataLoader.swift */; };
+		E1B000020000000000000003 /* AppMetadataLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1B000020000000000000001 /* AppMetadataLoader.swift */; };
+		E1B000030000000000000002 /* AboutComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1B000030000000000000001 /* AboutComponents.swift */; };
+		E1B000030000000000000003 /* AboutComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1B000030000000000000001 /* AboutComponents.swift */; };
+		E1B000040000000000000002 /* AboutDetailViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1B000040000000000000001 /* AboutDetailViews.swift */; };
+		E1B000040000000000000003 /* AboutDetailViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1B000040000000000000001 /* AboutDetailViews.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -659,6 +667,10 @@
 		E1A000060000000000000001 /* TouchOwnershipManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TouchOwnershipManager.swift; sourceTree = "<group>"; };
 		E1A000070000000000000001 /* FloatingJoystickController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingJoystickController.swift; sourceTree = "<group>"; };
 		E1A000080000000000000001 /* GestureMappingController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GestureMappingController.swift; sourceTree = "<group>"; };
+		E1B000010000000000000001 /* AppMetadataModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppMetadataModels.swift; sourceTree = "<group>"; };
+		E1B000020000000000000001 /* AppMetadataLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppMetadataLoader.swift; sourceTree = "<group>"; };
+		E1B000030000000000000001 /* AboutComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutComponents.swift; sourceTree = "<group>"; };
+		E1B000040000000000000001 /* AboutDetailViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutDetailViews.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -977,6 +989,7 @@
 				180E6E362E93BFDB0067C73A /* AlertControllerUtil.swift */,
 				1888C1902E24C2C800108730 /* AboutView.swift */,
 				1888C1912E24C33100108730 /* AboutViewController.swift */,
+				E1B000000000000000000001 /* About */,
 				FB89463719F6473800339C8A /* Launch Screen.xib */,
 				FB290D0819B2C406004C83CF /* Images.xcassets */,
 				18A0EE282EFBCBFB00BA853A /* SVGs */,
@@ -989,6 +1002,17 @@
 				97E20DE52E2164EE000D5DCA /* ImGuiRenderer.h */,
 			);
 			path = VoidLink;
+			sourceTree = "<group>";
+		};
+		E1B000000000000000000001 /* About */ = {
+			isa = PBXGroup;
+			children = (
+				E1B000010000000000000001 /* AppMetadataModels.swift */,
+				E1B000020000000000000001 /* AppMetadataLoader.swift */,
+				E1B000030000000000000001 /* AboutComponents.swift */,
+				E1B000040000000000000001 /* AboutDetailViews.swift */,
+			);
+			path = About;
 			sourceTree = "<group>";
 		};
 		FB290CFA19B2C406004C83CF /* Supporting Files */ = {
@@ -1318,6 +1342,7 @@
 				A7000000000000000003 /* Sources */,
 				A7000000000000000004 /* Frameworks */,
 				A7000000000000000005 /* Resources */,
+				E1B000060000000000000001 /* Generate App Metadata & Licenses */,
 				D33F1100000000000000000B /* Embed App Extensions */,
 			);
 			buildRules = (
@@ -1361,6 +1386,7 @@
 				FB290CEA19B2C406004C83CF /* Sources */,
 				FB290CEB19B2C406004C83CF /* Frameworks */,
 				FB290CEC19B2C406004C83CF /* Resources */,
+				E1B000050000000000000001 /* Generate App Metadata & Licenses */,
 			);
 			buildRules = (
 			);
@@ -1486,6 +1512,47 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		E1B000050000000000000001 /* Generate App Metadata & Licenses */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Generate App Metadata & Licenses";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "set -euo pipefail\nSCRIPT=\"${SRCROOT}/BuildScripts/generate-app-metadata.py\"\nif [ ! -f \"$SCRIPT\" ]; then\n  echo \"error: Missing metadata generator script at ${SCRIPT}\" >&2\n  exit 1\nfi\nPYTHON_BIN=\"$(command -v python3 || true)\"\nif [ -z \"$PYTHON_BIN\" ]; then\n  echo \"warning: python3 not found; skipping BuildMetadata generation (app will use built-in fallback metadata).\" >&2\n  exit 0\nfi\n\"$PYTHON_BIN\" \"$SCRIPT\" \\\n  --repo-root \"${SRCROOT}\" \\\n  --output-dir \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/BuildMetadata\" \\\n  --licenses-output-dir \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\" \\\n  --target-name \"${TARGET_NAME}\" \\\n  --configuration \"${CONFIGURATION}\" \\\n  --platform \"${PLATFORM_NAME}\" \\\n  --archs \"${ARCHS}\" \\\n  --sdk-name \"${SDK_NAME}\" \\\n  --marketing-version \"${MARKETING_VERSION:-}\" \\\n  --build-version \"${CURRENT_PROJECT_VERSION:-}\"\n";
+		};
+		E1B000060000000000000001 /* Generate App Metadata & Licenses */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Generate App Metadata & Licenses";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "set -euo pipefail\nSCRIPT=\"${SRCROOT}/BuildScripts/generate-app-metadata.py\"\nif [ ! -f \"$SCRIPT\" ]; then\n  echo \"error: Missing metadata generator script at ${SCRIPT}\" >&2\n  exit 1\nfi\nPYTHON_BIN=\"$(command -v python3 || true)\"\nif [ -z \"$PYTHON_BIN\" ]; then\n  echo \"warning: python3 not found; skipping BuildMetadata generation (app will use built-in fallback metadata).\" >&2\n  exit 0\nfi\n\"$PYTHON_BIN\" \"$SCRIPT\" \\\n  --repo-root \"${SRCROOT}\" \\\n  --output-dir \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/BuildMetadata\" \\\n  --licenses-output-dir \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\" \\\n  --target-name \"${TARGET_NAME}\" \\\n  --configuration \"${CONFIGURATION}\" \\\n  --platform \"${PLATFORM_NAME}\" \\\n  --archs \"${ARCHS}\" \\\n  --sdk-name \"${SDK_NAME}\" \\\n  --marketing-version \"${MARKETING_VERSION:-}\" \\\n  --build-version \"${CURRENT_PROJECT_VERSION:-}\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		2A039E522F72892B00546768 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -1510,6 +1577,10 @@
 				E1A000060000000000000003 /* TouchOwnershipManager.swift in Sources */,
 				E1A000070000000000000003 /* FloatingJoystickController.swift in Sources */,
 				E1A000080000000000000003 /* GestureMappingController.swift in Sources */,
+				E1B000010000000000000003 /* AppMetadataModels.swift in Sources */,
+				E1B000020000000000000003 /* AppMetadataLoader.swift in Sources */,
+				E1B000030000000000000003 /* AboutComponents.swift in Sources */,
+				E1B000040000000000000003 /* AboutDetailViews.swift in Sources */,
 				E82000000000000000000005 /* FoundationSunUtils.swift in Sources */,
 				D7319C4B31AF000100000003 /* HostSettingsSwiftUI.swift in Sources */,
 				A70100000000000000000001 /* SettingsSwiftUI.swift in Sources */,
@@ -1653,6 +1724,10 @@
 				E1A000060000000000000002 /* TouchOwnershipManager.swift in Sources */,
 				E1A000070000000000000002 /* FloatingJoystickController.swift in Sources */,
 				E1A000080000000000000002 /* GestureMappingController.swift in Sources */,
+				E1B000010000000000000002 /* AppMetadataModels.swift in Sources */,
+				E1B000020000000000000002 /* AppMetadataLoader.swift in Sources */,
+				E1B000030000000000000002 /* AboutComponents.swift in Sources */,
+				E1B000040000000000000002 /* AboutDetailViews.swift in Sources */,
 				F5C11000000000000000000B /* FoundationClipboardProtocol.swift in Sources */,
 				F5C11000000000000000000C /* FoundationClipboardHTTP.swift in Sources */,
 				F5C11000000000000000000D /* ClipboardHelper.swift in Sources */,
