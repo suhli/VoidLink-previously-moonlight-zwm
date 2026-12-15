@@ -101,7 +101,7 @@
 
 ### 2.6 构建、依赖、合规与发布体系
 
-- **原生依赖全源码构建**：保留 `BuildScripts/build-ios-deps.sh`（从官方 SHA256 校验源码包构建 `FFmpeg 6.1.2`、`SDL2 2.32.10`、`Opus 1.4`、`OpenSSL 3.3.2`）及 `VoidLink.xcodeproj` / `moonlight-common.xcodeproj` / `Package.resolved` 中移除预编译 SPM `OpenSSL-Package` 的配置（详见 `docs/DEPENDENCIES.md`）。
+- **iOS `arm64` CI 原生依赖源码构建**：保留 `BuildScripts/build-ios-deps.sh`（从官方 SHA256 校验源码包构建 `FFmpeg 6.1.2`、`SDL2 2.32.10`、`Opus 1.4`、`OpenSSL 3.3.2`，支持 CI 缓存与 `discard_cache` 强制重编）及 `VoidLink.xcodeproj` / `moonlight-common.xcodeproj` / `Package.resolved` 中移除预编译 SPM `OpenSSL-Package` 的配置（详见 `docs/DEPENDENCIES.md`）。
 - **CI 与未签名 IPA 发布**：保留 `.github/workflows/build.yml`（手动指定版本号含 SemVer prerelease、`discard_cache` 缓存开关、剥离嵌入式框架签名、打包 `LICENSE.txt` / `THIRD-PARTY-NOTICES.txt` / `licenses/`、EasyTier 产物强制拦截与 unsigned 校验）及共享 Scheme `VoidLink.xcodeproj/xcshareddata/xcschemes/VoidLink.xcscheme`。
 - **回归单元测试**：保留并持续维护 `VoidLinkTests/` 下全部 UI 无关 XCTest 套件。
 
@@ -162,7 +162,7 @@ test ! -e Integrations/EasyTier && echo "OK: no Integrations/EasyTier"
 test ! -e VoidLink/ja.lproj/InfoPlist.strings && echo "OK: no EasyTier-only ja InfoPlist.strings"
 
 # 2. 全仓库搜索 EasyTier 残留（仅允许出现在维护/合规文档、GPLv3 修改声明注释与 CI 拦截规则中）
-git grep -niE 'easytier|vl_et_|ETPayload|Embed ET|VLDiscoveryProbe|VLEasyTier|VOIDLINK_EASYTIER' -- ':!docs/UPSTREAM_SYNC.md' ':!docs/DEPENDENCIES.md' ':!CHANGELOG.md' ':!README.md' ':!THIRD-PARTY-NOTICES.txt' ':!.github/workflows/build.yml'
+git grep -niE 'easytier|vl_et_|ETPayload|Embed ET|VLDiscoveryProbe|VLEasyTier|VOIDLINK_EASYTIER' -- ':!docs/UPSTREAM_SYNC.md' ':!docs/DEPENDENCIES.md' ':!docs/audits/' ':!CHANGELOG.md' ':!README.md' ':!THIRD-PARTY-NOTICES.txt' ':!.github/workflows/build.yml'
 
 # 3. 检查 Xcode 工程与 Info.plist 未重新引入 EasyTier 或无用相机权限
 git grep -nE 'VoidLinkEasyTier|Embed ET Payload|NSCameraUsageDescription' -- VoidLink.xcodeproj VoidLink/Limelight-Info.plist 'VoidLink/*.lproj/InfoPlist.strings'
