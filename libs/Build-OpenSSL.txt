@@ -1,5 +1,12 @@
-1. Pull latest https://github.com/x2on/OpenSSL-for-iPhone
-2. Patch build-libssl.sh to adjust IOS_MIN_SDK_VERSION and TVOS_MIN_SDK_VERSION
-3. ./build-libssl.sh --disable-bitcode --targets="ios-sim-cross-x86_64 ios-sim-cross-arm64 ios-cross-arm64 tvos-sim-cross-x86_64 tvos-sim-cross-arm64 tvos-cross-arm64"
-4. ./create-xcframework.sh
-5. Copy OpenSSL.xcframework into moonlight-ios/libs
+[LEGACY / HISTORICAL NOTICE]
+
+This file previously described the legacy upstream OpenSSL-for-iPhone XCFramework
+build steps and is NO LONGER the active OpenSSL build process for this fork.
+
+For iOS arm64 builds, OpenSSL 3.3.2 is built from official verified source as static
+libraries (libssl.a + libcrypto.a) via BuildScripts/build-ios-deps.sh.
+
+- Current build guide: docs/BUILD.md
+- Current third-party dependency & source-build provenance: docs/DEPENDENCIES.md
+- Archived original build notes: docs/audits/HISTORICAL_BUILD_NOTES.md
+- Historical prebuilt binary audit: docs/audits/HISTORICAL_PREBUILT_DEPENDENCIES.md

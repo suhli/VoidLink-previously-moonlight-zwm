@@ -9,9 +9,10 @@
 - Submodule 与 SwiftPM 锁定文件：[`.gitmodules`](../.gitmodules)、[`Package.resolved`](../VoidLink.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved)
 - 许可证与声明文件：[`LICENSE.txt`](../LICENSE.txt)、[`THIRD-PARTY-NOTICES.txt`](../THIRD-PARTY-NOTICES.txt)、[`licenses/`](../licenses/)
 
-> **关于历史预编译二进制审计记录**
+> **关联文档与历史归档**
 >
-> 原项目整改前关于历史预编译 `FFmpeg`、`SDL2`、`Opus` 与已移除的预编译 SwiftPM `OpenSSL-Package` 的专项审计内容、原始二进制哈希及内嵌参数已完整归档至 [**`docs/audits/HISTORICAL_PREBUILT_DEPENDENCIES.md`**](audits/HISTORICAL_PREBUILT_DEPENDENCIES.md)。本文档仅描述当前实际工程状态。
+> - 本地与 CI 构建流程、平台限制及未签名 IPA 打包步骤请见 [**`docs/BUILD.md`**](BUILD.md)；测试与验证指引请见 [**`docs/TESTING.md`**](TESTING.md)。
+> - 原项目整改前关于历史预编译 `FFmpeg`、`SDL2`、`Opus`、已移除的预编译 SwiftPM `OpenSSL-Package` 及历史构建说明（`libs/Build*.txt`）的审计与原文已完整归档至 [**`docs/audits/HISTORICAL_PREBUILT_DEPENDENCIES.md`**](audits/HISTORICAL_PREBUILT_DEPENDENCIES.md) 与 [**`docs/audits/HISTORICAL_BUILD_NOTES.md`**](audits/HISTORICAL_BUILD_NOTES.md)。本文档仅描述当前实际工程状态。
 
 ---
 
@@ -337,7 +338,7 @@
 | `libs/{FFmpeg,SDL2,opus}/lib/tvOS/*.a`（5 个） | 是（`Legacy`） | 是（`VoidLink TV` `appletvos`） | **否** | **否** |
 | `libs/{FFmpeg,SDL2,opus}/lib/tvOS-Sim/*.a`（5 个） | 是（`Legacy`） | 是（`VoidLink TV` `appletvsimulator`） | **否** | **否** |
 
-> 全部 22 个历史 `.a` 文件的具体大小、SHA256、历史版本（如 FFmpeg `N-112686-g3f890fbfd9`、SDL2 本机快照 `2.31.0`、Opus AppVeyor `1.4`）、内嵌编译参数以及已移除 `OpenSSL-Package` 的完整历史审计记录，请查阅归档文档 [**`docs/audits/HISTORICAL_PREBUILT_DEPENDENCIES.md`**](audits/HISTORICAL_PREBUILT_DEPENDENCIES.md)。
+> 全部 22 个历史 `.a` 文件的具体大小、SHA256、历史版本（如 FFmpeg `N-112686-g3f890fbfd9`、SDL2 本机快照 `2.31.0`、Opus AppVeyor `1.4`）、内嵌编译参数以及已移除 `OpenSSL-Package` 的完整历史审计记录，请查阅归档文档 [**`docs/audits/HISTORICAL_PREBUILT_DEPENDENCIES.md`**](audits/HISTORICAL_PREBUILT_DEPENDENCIES.md)；原 `libs/Build.txt` 与 `libs/Build-OpenSSL.txt` 历史构建说明归档见 [**`docs/audits/HISTORICAL_BUILD_NOTES.md`**](audits/HISTORICAL_BUILD_NOTES.md)。
 
 ---
 

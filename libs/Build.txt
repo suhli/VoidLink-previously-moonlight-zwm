@@ -1,1 +1,9 @@
-Static libraries were built from https://github.com/cgutman/moonlight-mobile-deps using AppVeyor CI 
+[LEGACY / HISTORICAL NOTICE]
+
+This file previously described the legacy upstream AppVeyor prebuilt library workflow
+(moonlight-mobile-deps) and is NO LONGER the active build process for this fork.
+
+- Current build guide: docs/BUILD.md
+- Current third-party dependency & source-build provenance: docs/DEPENDENCIES.md
+- Archived original build notes: docs/audits/HISTORICAL_BUILD_NOTES.md
+- Historical prebuilt binary audit: docs/audits/HISTORICAL_PREBUILT_DEPENDENCIES.md

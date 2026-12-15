@@ -1,17 +1,34 @@
 # Repository Maintenance Guidelines (VoidLink Fork `dev`)
 
-本文件作为本仓库 `dev` 分支的长期维护约束与关键文档入口，不包含完整依赖清单、完整日志规范全文或历史明细。
+本文件作为本仓库 `dev` 分支的长期维护约束与文档同步索引，不重复各专题文档的完整清单、日志规范全文或历史明细。
 
-## 关键文档入口
+## 文档入口索引
 
+- 项目概览与 Fork 声明：[`README.md`](README.md)
+- 构建指南（本地 / CI / 平台支持与限制）：[`docs/BUILD.md`](docs/BUILD.md)
+- 第三方依赖与构建溯源权威文档：[`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md)
+- 测试与验证指南：[`docs/TESTING.md`](docs/TESTING.md)
 - 长期日志开发规范（唯一权威来源）：[`docs/LOGGING_GUIDELINES.md`](docs/LOGGING_GUIDELINES.md)
 - 当前日志与运行时诊断系统架构与使用参考：[`docs/DIAGNOSTICS.md`](docs/DIAGNOSTICS.md)
-- 历史日志审计与热路径性能审查归档：[`docs/audits/LOGGING_AUDIT.md`](docs/audits/LOGGING_AUDIT.md)
-- 当前第三方依赖与构建溯源权威文档：[`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md)
-- 历史预编译二进制审计归档：[`docs/audits/HISTORICAL_PREBUILT_DEPENDENCIES.md`](docs/audits/HISTORICAL_PREBUILT_DEPENDENCIES.md)
 - 上游选择性 Backport 同步规范与本地保护清单：[`docs/UPSTREAM_SYNC.md`](docs/UPSTREAM_SYNC.md)
+- 变更日志与发布记录：[`CHANGELOG.md`](CHANGELOG.md)
+- 历史审计归档目录：[`docs/audits/HISTORICAL_PREBUILT_DEPENDENCIES.md`](docs/audits/HISTORICAL_PREBUILT_DEPENDENCIES.md)、[`docs/audits/HISTORICAL_BUILD_NOTES.md`](docs/audits/HISTORICAL_BUILD_NOTES.md)、[`docs/audits/LOGGING_AUDIT.md`](docs/audits/LOGGING_AUDIT.md)
 - 第三方版权与许可证声明：[`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt)、[`LICENSE.txt`](LICENSE.txt)、[`licenses/`](licenses/)
-- 变更日志：[`CHANGELOG.md`](CHANGELOG.md)
+- Bug 反馈模板：[`.github/ISSUE_TEMPLATE/bug_report.md`](.github/ISSUE_TEMPLATE/bug_report.md)
+
+## 变更类型与文档同步矩阵
+
+执行以下任一类型变更时，**必须同步检查并更新对应文档**，避免同一事实在多处重复维护或彼此冲突：
+
+| 变更类型 | 必须同步核查 / 更新的文档与配置 |
+| --- | --- |
+| **功能变更**（新增/修改/移除面向用户的功能、设置或 UI 入口） | `CHANGELOG.md`（记入 `[Unreleased]`）；涉及核心特性或定位变更时同步更新 `README.md`（中英文一致）；涉及验证项时更新 `docs/TESTING.md`；涉及日志/诊断反馈流程时检查 `docs/DIAGNOSTICS.md` 与 `.github/ISSUE_TEMPLATE/bug_report.md`。 |
+| **第三方依赖变更**（新增、删除、升级、替换原生库、Submodule、SwiftPM 或内联源码） | `docs/DEPENDENCIES.md`、`THIRD-PARTY-NOTICES.txt`、`licenses/`、`BuildScripts/generate-app-metadata.py`、`BuildScripts/app-metadata-static.json` 及对应单元测试。 |
+| **构建方式变更**（`BuildScripts/*`、`.github/workflows/build.yml`、Xcode 链接/编译参数、平台支持范围或缓存策略） | `docs/BUILD.md`、`docs/DEPENDENCIES.md`、`CHANGELOG.md`。 |
+| **测试方式变更**（新增/移除 XCTest、Python 测试、静态检查或 CI 校验门禁） | `docs/TESTING.md`；影响防回退检查清单时同步更新 `docs/UPSTREAM_SYNC.md`。 |
+| **日志与诊断架构变更**（日志接口、等级语义、事件模型、脱敏规则、导出格式或性能策略） | `docs/DIAGNOSTICS.md`、`docs/LOGGING_GUIDELINES.md`、`BuildScripts/check-logging-policy.py` 及对应单测。 |
+| **架构与上游同步约束变更**（新增本 Fork 独立模块、高冲突文件、核心兼容性保护或 Backport 策略调整） | `docs/UPSTREAM_SYNC.md`、`AGENTS.md`（如需补充文档索引）。 |
+| **发版 / 打 Tag**（创建新的 GitHub Release Tag） | `CHANGELOG.md`（仅按实际 Git Release Tag 与真实 Commit 归档，不得虚构日期或版本号）。 |
 
 ## 日志与运行时诊断开发约束
 
@@ -24,11 +41,11 @@
 5. **严禁记录敏感信息**：任何日志等级（含 `TRACE`）均不得记录配对 PIN、salt、认证 Token、`rikey`、密码、私钥、含凭据原始 URL、原始剪贴板内容或用户实际输入文本；主机地址/MAC 等须在产生阶段脱敏或匿名化。
 6. **规范检查属于功能验收的一部分**：提交代码前须确保通过 `python3 BuildScripts/check-logging-policy.py` 及相关单元测试；修改日志架构、等级语义、事件模型或性能策略时，必须同步更新 `docs/DIAGNOSTICS.md` 与 `docs/LOGGING_GUIDELINES.md`。
 
-## 第三方依赖文档维护规范
+## 文档与依赖维护通用约束
 
-1. **依赖变更必须同步文档**：新增、删除、升级或替换任何第三方依赖（原生库、Git Submodule、SwiftPM 包或仓库内联源码）时，必须同步更新 `docs/DEPENDENCIES.md`（以及必要的 `THIRD-PARTY-NOTICES.txt` 与 `licenses/`）。
-2. **构建与链接变更必须同步文档**：修改依赖构建脚本（如 `BuildScripts/build-ios-deps.sh`）、CI 构建流程（`.github/workflows/build.yml`）、编译参数、平台覆盖范围、Xcode 链接方式或依赖许可证时，必须同步更新 `docs/DEPENDENCIES.md`。
-3. **当前状态文档保持时效性**：`docs/DEPENDENCIES.md` 仅记录当前实际工程状态，不得长期保留已失效的整改前结论或与当前实现冲突的历史描述。
-4. **历史审计独立归档**：历史预编译二进制分析或已完成整改前的审计证据应迁移并保留在 `docs/audits/` 目录下，不得与当前状态文档混合维护。
-5. **自动生成元数据与实际配置一致**：变更依赖版本、来源、链接目标或构建方式时，必须同步核查并保持 `BuildScripts/generate-app-metadata.py`、`BuildScripts/app-metadata-static.json` 及相关单元测试与实际构建配置一致。
-6. **严禁猜测与混淆溯源概念**：无法验证的依赖版本、来源或构建信息必须明确标记（如 `Unverified` / `Unknown`），不得猜测；严格区分源码存在、版本固定（`Pinned`）、源码编译（`Source-built`）、验证证据（`Verified`）与逐字节可复现构建，不得将单一平台的源码构建覆盖推广到未覆盖平台，也不得将 CI 缓存命中描述为每次构建均重新编译。
+1. **当前状态文档保持时效性**：`docs/DEPENDENCIES.md`、`docs/BUILD.md`、`docs/TESTING.md`、`docs/DIAGNOSTICS.md` 仅描述当前 `dev` 分支实际工程状态，不得长期保留已失效的整改前结论或与当前实现冲突的历史描述。
+2. **历史审计独立归档**：历史预编译二进制分析、过时构建说明或已完成整改前的审计证据统一归档至 `docs/audits/`，不得与当前状态文档混合维护。
+3. **不提前声明未合入或未验证功能**：尚未提交/合入或尚未验证的模块、平台与测试必须如实标明状态与限制，不得将未执行测试标为通过，不得将单一平台（如 iOS `arm64` CI）的覆盖范围推广至未覆盖平台（如 Simulator / tvOS）。
+4. **自动生成元数据与实际配置一致**：变更依赖版本、来源、构建模式或链接配置时，须同步保持 `BuildScripts/generate-app-metadata.py`、`BuildScripts/app-metadata-static.json` 及其单元测试一致。
+5. **严禁猜测与混淆溯源概念**：无法验证的依赖版本、来源或构建信息必须明确标记（如 `Unverified` / `Unknown`），严格区分源码存在、版本固定（`Pinned`）、源码编译（`Source-built`）、验证证据（`Verified`）与逐字节可复现构建，不得将 CI 缓存命中描述为每次构建均重新编译。
+6. **保留合法版权与许可证声明**：任何文档整理均不得删除仍然有效的第三方版权声明、归属说明或修改 `LICENSE.txt`。

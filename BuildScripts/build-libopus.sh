@@ -1,4 +1,12 @@
 #!/bin/bash
+#  [LEGACY / HISTORICAL SCRIPT — NOT USED BY CURRENT iOS CI]
+#  This obsolete script targets Opus 1.3.1 (AppleTV) and is NOT invoked by
+#  .github/workflows/build.yml or the active iOS arm64 dependency build flow.
+#  Current iOS arm64 native dependencies (FFmpeg, SDL2, Opus 1.4, OpenSSL) are
+#  built from verified official sources by BuildScripts/build-ios-deps.sh.
+#  See docs/BUILD.md, docs/DEPENDENCIES.md, and
+#  docs/audits/HISTORICAL_PREBUILT_DEPENDENCIES.md for details.
+#
 #  Builds libopus for iOS or tvOS.
 #
 #  Copyright 2012 Mike Tigas <mike@tig.as>

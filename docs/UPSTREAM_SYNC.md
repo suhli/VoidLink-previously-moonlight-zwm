@@ -30,7 +30,7 @@
 3. **识别增量提交范围**：
    - 使用 `git rev-parse HEAD`、`git rev-parse upstream/Integration`、`git merge-base HEAD upstream/Integration` 确认分支状态。
    - 优先检查 `<上一次已审查的上游 HEAD>..upstream/Integration` 区间内的新增提交，同时复查历史记录中的 `deferred` 项目。
-   - 若上游发生历史重写（force-push / rebase 导致上一次已审查 HEAD 不再是 `upstream/Integration` 的祖先），以 `git merge-base HEAD upstream/Integration..upstream/Integration` 结合历史记录重新核对提交范围。
+   - 若上游发生历史重写（force-push / rebase 导致上一次已审查 HEAD 不再是 `upstream/Integration` 的祖先），先运行 `BASE=$(git merge-base HEAD upstream/Integration)`，再以 `git log "${BASE}..upstream/Integration"`（或直接使用 `git log HEAD..upstream/Integration`）结合历史记录重新核对提交范围。
 4. **逐项审查与分类**：使用 `git log`、`git show`、`git diff` 逐个分析上游提交，按统一状态分类（同一提交含多项独立变更时可细分记录）：
    - `backported`：已直接移植。
    - `adapted`：结合本地架构进行了等价适配实现。
