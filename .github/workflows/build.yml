@@ -329,11 +329,12 @@ jobs:
             echo "EOF_DEPS_MANIFEST"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Run build metadata generator unit tests
+      - name: Run build script unit tests and logging policy checks
         shell: bash
         run: |
           set -euo pipefail
           python3 -m unittest discover -s BuildScripts/tests -p 'test_*.py' -v
+          python3 BuildScripts/check-logging-policy.py
 
       - name: Verify shared scheme and resolve Swift packages
         shell: bash
