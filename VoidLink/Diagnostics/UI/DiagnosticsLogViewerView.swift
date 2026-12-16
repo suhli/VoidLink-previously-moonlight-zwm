@@ -419,6 +419,10 @@ struct DiagnosticsLogDetailView: View {
     let event: LogEvent
     @Environment(\.presentationMode) private var presentationMode
 
+    init(event: LogEvent) {
+        self.event = event
+    }
+
     var body: some View {
         AboutNavigationContainer {
             List {
@@ -486,6 +490,10 @@ struct DiagnosticsHistoryView: View {
     @State private var loadedEvents: [LogEvent]?
     @State private var selectedFileName: String = ""
     @State private var showViewer = false
+
+    init(onShareArchive: @escaping (URL) -> Void) {
+        self.onShareArchive = onShareArchive
+    }
 
     var body: some View {
         List {
@@ -572,6 +580,10 @@ struct DiagnosticsMarkersView: View {
     @ObservedObject var viewModel: DiagnosticsSettingsViewModel
     @State private var customNote: String = ""
     @State private var markers: [DiagnosticMarker] = []
+
+    init(viewModel: DiagnosticsSettingsViewModel) {
+        self.viewModel = viewModel
+    }
 
     private let presets: [(String, String)] = [
         ("repro_start", "Start Reproduction"),

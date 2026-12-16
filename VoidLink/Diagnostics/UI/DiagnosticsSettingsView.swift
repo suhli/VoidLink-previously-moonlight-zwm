@@ -233,6 +233,18 @@ struct DiagnosticsSettingsView: View {
     @State private var showClearConfirmation = false
     @State private var showExportSheet = false
 
+    init(
+        viewModel: DiagnosticsSettingsViewModel,
+        inStreamMode: Bool,
+        onDismiss: @escaping () -> Void,
+        onShareArchive: @escaping (URL) -> Void
+    ) {
+        self.viewModel = viewModel
+        self.inStreamMode = inStreamMode
+        self.onDismiss = onDismiss
+        self.onShareArchive = onShareArchive
+    }
+
     var body: some View {
         AboutNavigationContainer {
             List {
@@ -731,6 +743,16 @@ struct DiagnosticsExportSheetView: View {
     @State private var includePreContext: Bool = false
     @State private var isWorking = false
     @State private var errorMessage: String?
+
+    init(
+        viewModel: DiagnosticsSettingsViewModel,
+        onComplete: @escaping (URL) -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        self.viewModel = viewModel
+        self.onComplete = onComplete
+        self.onCancel = onCancel
+    }
 
     var body: some View {
         AboutNavigationContainer {

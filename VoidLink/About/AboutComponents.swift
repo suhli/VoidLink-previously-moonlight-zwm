@@ -152,9 +152,15 @@ struct AboutMenuRow: View {
 struct CopyableInfoRow: View {
     let label: String
     let value: String
-    var monospaced: Bool = false
+    let monospaced: Bool
 
     @State private var copied = false
+
+    init(label: String, value: String, monospaced: Bool = false) {
+        self.label = label
+        self.value = value
+        self.monospaced = monospaced
+    }
 
     var body: some View {
         if AboutClipboard.isSupported {
@@ -240,10 +246,24 @@ struct MonospaceTextDetailView: View {
     let title: String
     let text: String?
     let emptyMessage: String
-    var headerLinkTitle: String? = nil
-    var headerLinkURL: URL? = nil
+    let headerLinkTitle: String?
+    let headerLinkURL: URL?
 
     @State private var copiedAll = false
+
+    init(
+        title: String,
+        text: String?,
+        emptyMessage: String,
+        headerLinkTitle: String? = nil,
+        headerLinkURL: URL? = nil
+    ) {
+        self.title = title
+        self.text = text
+        self.emptyMessage = emptyMessage
+        self.headerLinkTitle = headerLinkTitle
+        self.headerLinkURL = headerLinkURL
+    }
 
     var body: some View {
         ScrollView {

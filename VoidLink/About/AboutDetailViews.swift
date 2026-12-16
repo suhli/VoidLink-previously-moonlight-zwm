@@ -341,6 +341,10 @@ struct AboutBuildInfoView: View {
     let snapshot: AppMetadataSnapshot
     @State private var copiedDiagnostics = false
 
+    init(snapshot: AppMetadataSnapshot) {
+        self.snapshot = snapshot
+    }
+
     var body: some View {
         List {
             if AboutClipboard.isSupported {
