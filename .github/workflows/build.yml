@@ -321,10 +321,64 @@ jobs:
           if xcrun --sdk iphoneos metal --version >/dev/null 2>&1; then
             echo "Metal Toolchain already available:"
             xcrun --sdk iphoneos metal --version
+            exit 0
+          fi
+
+          echo "Metal Toolchain missing for selected Xcode; initializing Xcode and installing MetalToolchain..."
+          if sudo -n true 2>/dev/null; then
+            sudo -n xcodebuild -runFirstLaunch || true
           else
-            echo "Metal Toolchain missing for selected Xcode; downloading MetalToolchain component..."
+            xcodebuild -runFirstLaunch || true
+          fi
+
+          if ! xcrun --sdk iphoneos metal --version >/dev/null 2>&1; then
             xcodebuild -downloadComponent MetalToolchain
-            xcrun --sdk iphoneos metal --version
+            xcodebuild -showComponent MetalToolchain || true
+          fi
+
+          # Workaround for Xcode 26 headless CI runners where -downloadComponent downloads
+          # the MobileAsset DMG without mounting/registering Metal.xctoolchain automatically.
+          if ! xcrun --sdk iphoneos metal --version >/dev/null 2>&1; then
+            echo "metal tool still unavailable after download; mounting downloaded MetalToolchain DMG..."
+            metal_dmg="$(ls -t /System/Library/AssetsV2/com_apple_MobileAsset_MetalToolchain/*/AssetData/Restore/*.dmg 2>/dev/null | head -n 1 || true)"
+            if [[ -n "$metal_dmg" ]]; then
+              echo "Found MetalToolchain DMG: ${metal_dmg}"
+              if sudo -n true 2>/dev/null; then
+                sudo -n mkdir -p /Library/Developer/MetalToolchain /Library/Developer/Toolchains
+                sudo -n hdiutil attach -nobrowse -readonly -mountpoint /Library/Developer/MetalToolchain "$metal_dmg" || true
+                toolchain_dir="$(find /Library/Developer/MetalToolchain -maxdepth 3 -name 'Metal.xctoolchain' -type d 2>/dev/null | head -n 1 || true)"
+                if [[ -n "$toolchain_dir" ]]; then
+                  sudo -n ln -sfn "$toolchain_dir" /Library/Developer/Toolchains/Metal.xctoolchain
+                  echo "Linked ${toolchain_dir} -> /Library/Developer/Toolchains/Metal.xctoolchain"
+                fi
+              else
+                hdiutil attach -nobrowse -readonly "$metal_dmg" || true
+              fi
+            fi
+            xcodebuild -showComponent MetalToolchain || true
+          fi
+
+          # Final fallback: export & import MetalToolchain bundle to register with Xcode.
+          if ! xcrun --sdk iphoneos metal --version >/dev/null 2>&1; then
+            echo "Attempting export/import fallback for MetalToolchain..."
+            export_dir="$(mktemp -d)"
+            xcodebuild -downloadComponent MetalToolchain -exportPath "$export_dir" || true
+            exported_bundle="$(find "$export_dir" -maxdepth 2 -name '*.exportedBundle' -type d 2>/dev/null | head -n 1 || true)"
+            if [[ -n "$exported_bundle" ]]; then
+              if sudo -n true 2>/dev/null; then
+                sudo -n xcodebuild -importComponent MetalToolchain -importPath "$exported_bundle" || true
+              else
+                xcodebuild -importComponent MetalToolchain -importPath "$exported_bundle" || true
+              fi
+            fi
+            rm -rf "$export_dir"
+            xcodebuild -showComponent MetalToolchain || true
+          fi
+
+          if ! xcrun --sdk iphoneos metal --version; then
+            echo "::error::Metal Toolchain is still unavailable after runFirstLaunch, download, DMG mount, and import fallback."
+            ls -la /Library/Developer/Toolchains /Library/Developer/MetalToolchain 2>/dev/null || true
+            exit 1
           fi
 
       - name: Compute native dependency cache key
