@@ -582,7 +582,7 @@ struct DiagnosticsMarkersView: View {
     @State private var markers: [DiagnosticMarker] = []
 
     init(viewModel: DiagnosticsSettingsViewModel) {
-        self.viewModel = viewModel
+        self._viewModel = ObservedObject(wrappedValue: viewModel)
     }
 
     private let presets: [(String, String)] = [

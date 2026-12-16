@@ -239,7 +239,7 @@ struct DiagnosticsSettingsView: View {
         onDismiss: @escaping () -> Void,
         onShareArchive: @escaping (URL) -> Void
     ) {
-        self.viewModel = viewModel
+        self._viewModel = ObservedObject(wrappedValue: viewModel)
         self.inStreamMode = inStreamMode
         self.onDismiss = onDismiss
         self.onShareArchive = onShareArchive
@@ -749,7 +749,7 @@ struct DiagnosticsExportSheetView: View {
         onComplete: @escaping (URL) -> Void,
         onCancel: @escaping () -> Void
     ) {
-        self.viewModel = viewModel
+        self._viewModel = ObservedObject(wrappedValue: viewModel)
         self.onComplete = onComplete
         self.onCancel = onCancel
     }
