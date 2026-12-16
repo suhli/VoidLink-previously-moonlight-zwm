@@ -2,7 +2,7 @@
 
 本文档说明当前 `dev` 分支的自动化测试、静态与策略检查、CI 产物校验及真机手动测试的实际执行方式，并严格区分**已执行验证**、**当前可执行测试**与**尚未验证的场景**。
 
-> 构建环境与打包步骤见 [**`docs/BUILD.md`**](BUILD.md)；日志与运行时诊断系统说明见 [**`docs/DIAGNOSTICS.md`**](DIAGNOSTICS.md) 与 [**`docs/LOGGING_GUIDELINES.md`**](LOGGING_GUIDELINES.md)；上游 Backport 防回退清单见 [**`docs/UPSTREAM_SYNC.md`**](UPSTREAM_SYNC.md)。
+> 构建环境与打包步骤见 [**`docs/BUILD.md`**](BUILD.md)；非 macOS 本地静态检查与开发验收工具链见 [**`docs/LOCAL_VALIDATION.md`**](LOCAL_VALIDATION.md)；日志与运行时诊断系统说明见 [**`docs/DIAGNOSTICS.md`**](DIAGNOSTICS.md) 与 [**`docs/LOGGING_GUIDELINES.md`**](LOGGING_GUIDELINES.md)；上游 Backport 防回退清单见 [**`docs/UPSTREAM_SYNC.md`**](UPSTREAM_SYNC.md)。
 
 ---
 
@@ -10,7 +10,8 @@
 
 | 验证类别 | 覆盖对象 | 自动化程度 | 当前状态与说明 |
 | --- | --- | --- | --- |
-| **Python 单元测试与日志策略检查** | `BuildScripts/tests/test_generate_app_metadata.py`、`BuildScripts/tests/test_check_logging_policy.py`、`BuildScripts/tests/test_build_ios_deps_script.py`、`BuildScripts/check-logging-policy.py` | CI 自动执行 | **已执行（15/15 通过）**：已在本地 Python 3.12 环境运行通过，并接入 `.github/workflows/test.yml`（Linux 快速检查）与 `.github/workflows/build.yml`。 |
+| **Python 单元测试与日志策略检查** | `BuildScripts/tests/test_generate_app_metadata.py`、`BuildScripts/tests/test_check_logging_policy.py`、`BuildScripts/tests/test_build_ios_deps_script.py`、`BuildScripts/tests/test_local_validation.py`、`BuildScripts/check-logging-policy.py` | 本地 & CI 自动执行 | **已执行（26/26 通过）**：已在本地 Python 3.12 环境运行通过，并接入 `.github/workflows/test.yml`（Linux 快速检查）与 `.github/workflows/build.yml`。 |
+| **非 macOS 本地静态检查套件** | `BuildScripts/check-local.py`（Swift 6.4.4 `swift-frontend -parse`、Clang 21.1.6 `-fsyntax-only`、`ast-grep 0.51.3`、跨文件桥接/SwiftUI/Xcode 工程检查、Deep 纯 Foundation `swiftc -typecheck`） | 本地开发验收（Windows / Linux） | **已执行（`--fast` 9 PASS / `--deep` 10 PASS，0 FAIL）**：用于推送 macOS CI 前的前置静态验收入口；不替代 Apple SDK 完整编译与真机/Simulator 测试（详见 [`docs/LOCAL_VALIDATION.md`](LOCAL_VALIDATION.md)）。 |
 | **CI 构建与产物校验** | iOS `arm64` Release Unsigned IPA | CI 自动执行 | **已执行（历史预发布 `v3.5.23-cus.rc1` / `v3.5.23-cus.rc2` 经 CI 产出）**；`v3.5.23-cus.rc2` 之后的 `dev` 新增提交（含 Backport、About/AppMetadata 改造、统一日志诊断系统及二次 Review 整改）待下一次 CI 运行验证。 |
 | **静态与工程一致性检查** | EasyTier 防回退、`.xcstrings` JSON、`project.pbxproj` 配平、Core Data 兼容、文档链接、全量一阶日志策略 | CI 自动执行 | **已执行**：`2026-12-15` 及本次二次 Review 整改已全部通过，并纳入 `.github/workflows/test.yml` Linux Job。 |
 | **XCTest 单元测试与微基准** | `VoidLinkTests/*.swift`（9 个测试文件，含 `DiagnosticsBenchmarkTests.swift`） | **已正式接入 `VoidLinkTests` Target、共享 Scheme 与 `.github/workflows/test.yml`** | **工程与 CI 已接入，待 macOS / CI 首次实跑验证**：当前 Windows 环境无 macOS / Xcode / iOS Simulator，尚未本地实跑 `xcodebuild test`，不得标为已实跑通过。 |
@@ -22,7 +23,7 @@
 
 ## 二、Python 自动化测试与日志策略检查（BuildScripts）
 
-当前 `dev` 分支包含三套 Python 3 标准库 `unittest` 测试及一套全仓库第一方日志策略检查脚本，已接入 `.github/workflows/test.yml` 与 `.github/workflows/build.yml`：
+当前 `dev` 分支包含四套 Python 3 标准库 `unittest` 测试及一套全仓库第一方日志策略检查脚本，已接入 `.github/workflows/test.yml` 与 `.github/workflows/build.yml`：
 
 1. [`BuildScripts/tests/test_generate_app_metadata.py`](../BuildScripts/tests/test_generate_app_metadata.py)：
    - 验证 CI 与本地模式下 `AppMetadata.json`、`BuildInfo.json`、`Contributors.json`、`Dependencies.json`、`CHANGELOG.md` 及许可证文件生成；
@@ -31,7 +32,9 @@
    - 验证日志策略检查脚本对 `#ifdef DEBUG` 剥离日志、`LogCategory` 命名冲突/重复、第一方代码残留 `NSLog`/`print` 以及明文 PIN/salt 日志回退的检出能力。
 3. [`BuildScripts/tests/test_build_ios_deps_script.py`](../BuildScripts/tests/test_build_ios_deps_script.py)：
    - 验证 `BuildScripts/build-ios-deps.sh` 的 LF 行尾、iOS / Simulator 隔离目录与 Mach-O 平台校验逻辑、`VoidLink.xcodeproj` / `moonlight-common.xcodeproj` 的配平与 Simulator 隔离配置、`VoidLinkTests` Target 完整纳入全部测试文件、`VoidLink.xcscheme` `<Testables>` 合法性以及 `.github/workflows/test.yml` 独立 Simulator 缓存配置。
-4. [`BuildScripts/check-logging-policy.py`](../BuildScripts/check-logging-policy.py)：
+4. [`BuildScripts/tests/test_local_validation.py`](../BuildScripts/tests/test_local_validation.py)：
+   - 针对历史 macOS CI 失败问题（SwiftUI 裸 `@State` 冲突、SwiftUI 跨文件隐式 `private init`、`@StateObject`/默认值 `@ObservedObject` 在 `init` 中错误赋值、缺失 `Security`/`CommonCrypto` 导入、非法 `VL_LOG_*` 枚举与未声明函数、Swift↔ObjC selector 与 Bridging Header 校验、iOS 14.0 Availability 保护、Target 漏注册、`swift-frontend -parse` 与 `clang -fsyntax-only` 真实报错、状态语义隔离）执行正反例回归测试（11 项用例）。
+5. [`BuildScripts/check-logging-policy.py`](../BuildScripts/check-logging-policy.py)：
    - 覆盖 `VoidLink/` 下**全部第一方应用源码**（仅保留第三方库与底层日志桥接/存储自诊断 4 处显式例外），校验 Release 日志未被 `#ifdef DEBUG` 剥离、必需文档与测试文件存在、`LogCategory` 命名唯一合法、无未迁移 `NSLog`/`print`/`printf`/`fprintf(stderr)`、无已知明文凭据日志回归。
 
 执行命令（macOS / Linux / 已安装 Python 3 的 Windows）：
@@ -87,7 +90,15 @@ python3 BuildScripts/check-logging-policy.py
 
 ## 四、静态检查与防回退验证
 
-在任意操作系统（含 Windows / Linux / macOS）均可在提交前执行以下静态检查：
+在任意操作系统（含 Windows / Linux / macOS）均可在提交前优先运行统一本地验收入口 [`BuildScripts/check-local.py`](../BuildScripts/check-local.py)（工具安装与规则详情见 [`docs/LOCAL_VALIDATION.md`](LOCAL_VALIDATION.md)）：
+
+```bash
+python BuildScripts/check-local.py --doctor
+python BuildScripts/check-local.py --fast    # 提交前必需（覆盖全部第一方源码、AST、Clang C、桥接、工程完整性、日志策略与 Python 单测）
+python BuildScripts/check-local.py --all     # 深度验收（含纯 Foundation 模块真实 swiftc -typecheck 及可选检查）
+```
+
+该入口已自动整合以下防回退验证：
 
 1. **EasyTier、无用相机权限与上游发行商字符串防回退**：
    - 完整命令见 [`docs/UPSTREAM_SYNC.md`](UPSTREAM_SYNC.md) 第 5.1 节，涵盖确认无 `Integrations/EasyTier`、无 `ja.lproj/InfoPlist.strings`、无 EasyTier 代码引用、无 `NSCameraUsageDescription`、无上游公司名/ICP 备案号/QQ 群字符串。

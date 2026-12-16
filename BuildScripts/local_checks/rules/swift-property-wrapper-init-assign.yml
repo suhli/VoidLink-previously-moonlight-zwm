@@ -1,0 +1,42 @@
+id: swift-property-wrapper-init-assign
+language: swift
+severity: error
+message: "Cannot assign directly to '@StateObject' or default-initialized '@ObservedObject' property '$PROP' inside init(...); initialize backing storage via 'self._$PROP = StateObject(wrappedValue: ...)' or 'ObservedObject(wrappedValue: ...)'."
+note: "SwiftUI '@StateObject' wrappedValue is get-only and cannot use direct assignment syntax in init; default-initialized '@ObservedObject' properties also cannot be reassigned via wrappedValue."
+rule:
+  pattern: self.$PROP = $RHS
+  inside:
+    kind: init_declaration
+    stopBy:
+      kind: class_body
+    inside:
+      kind: class_body
+      stopBy:
+        kind: class_body
+      has:
+        kind: property_declaration
+        stopBy:
+          kind: class_body
+        any:
+          - all:
+              - has:
+                  kind: attribute
+                  regex: '^@(SwiftUI\.)?StateObject$'
+                  stopBy: end
+              - has:
+                  kind: pattern
+                  pattern: $PROP
+                  stopBy: end
+          - all:
+              - has:
+                  kind: attribute
+                  regex: '^@(SwiftUI\.)?ObservedObject$'
+                  stopBy: end
+              - has:
+                  kind: pattern
+                  pattern: $PROP
+                  stopBy: end
+              - has:
+                  field: value
+                  pattern: $DEFAULT_VAL
+                  stopBy: end

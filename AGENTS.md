@@ -8,6 +8,7 @@
 - 构建指南（本地 / CI / 平台支持与限制）：[`docs/BUILD.md`](docs/BUILD.md)
 - 第三方依赖与构建溯源权威文档：[`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md)
 - 测试与验证指南：[`docs/TESTING.md`](docs/TESTING.md)
+- 非 macOS 本地静态检查与开发验收指南：[`docs/LOCAL_VALIDATION.md`](docs/LOCAL_VALIDATION.md)
 - 长期日志开发规范（唯一权威来源）：[`docs/LOGGING_GUIDELINES.md`](docs/LOGGING_GUIDELINES.md)
 - 当前日志与运行时诊断系统架构与使用参考：[`docs/DIAGNOSTICS.md`](docs/DIAGNOSTICS.md)
 - 上游选择性 Backport 同步规范与本地保护清单：[`docs/UPSTREAM_SYNC.md`](docs/UPSTREAM_SYNC.md)
@@ -25,7 +26,7 @@
 | **功能变更**（新增/修改/移除面向用户的功能、设置或 UI 入口） | `CHANGELOG.md`（记入 `[Unreleased]`）；涉及核心特性或定位变更时同步更新 `README.md`（中英文一致）；涉及验证项时更新 `docs/TESTING.md`；涉及日志/诊断反馈流程时检查 `docs/DIAGNOSTICS.md` 与 `.github/ISSUE_TEMPLATE/bug_report.md`。 |
 | **第三方依赖变更**（新增、删除、升级、替换原生库、Submodule、SwiftPM 或内联源码） | `docs/DEPENDENCIES.md`、`THIRD-PARTY-NOTICES.txt`、`licenses/`、`BuildScripts/generate-app-metadata.py`、`BuildScripts/app-metadata-static.json` 及对应单元测试。 |
 | **构建方式变更**（`BuildScripts/*`、`.github/workflows/build.yml`、Xcode 链接/编译参数、平台支持范围或缓存策略） | `docs/BUILD.md`、`docs/DEPENDENCIES.md`、`CHANGELOG.md`。 |
-| **测试方式变更**（新增/移除 XCTest、Python 测试、静态检查或 CI 校验门禁） | `docs/TESTING.md`；影响防回退检查清单时同步更新 `docs/UPSTREAM_SYNC.md`。 |
+| **测试方式变更**（新增/移除 XCTest、Python 测试、静态检查或 CI 校验门禁） | `docs/TESTING.md`、`docs/LOCAL_VALIDATION.md`（涉及本地静态检查工具或规则时）；影响防回退检查清单时同步更新 `docs/UPSTREAM_SYNC.md`。 |
 | **日志与诊断架构变更**（日志接口、等级语义、事件模型、脱敏规则、导出格式或性能策略） | `docs/DIAGNOSTICS.md`、`docs/LOGGING_GUIDELINES.md`、`BuildScripts/check-logging-policy.py` 及对应单测。 |
 | **架构与上游同步约束变更**（新增本 Fork 独立模块、高冲突文件、核心兼容性保护或 Backport 策略调整） | `docs/UPSTREAM_SYNC.md`、`AGENTS.md`（如需补充文档索引）。 |
 | **发版 / 打 Tag**（创建新的 GitHub Release Tag） | `CHANGELOG.md`（仅按实际 Git Release Tag 与真实 Commit 归档，不得虚构日期或版本号）。 |
@@ -40,6 +41,19 @@
 4. **端到端有界队列与高频/实时路径非阻塞**：日志等级、模块过滤及限速判断必须先于字符串格式化及诊断专用参数计算；所有待写日志队列必须同时约束事件数与字节数（禁止转交下游无界 `DispatchQueue`），高频输入、渲染、串流断流与音视频实时回调严禁执行 `flushSync` / `ioQueue.sync` 或持关键业务锁写日志。
 5. **严禁记录敏感信息（先脱敏后截断）**：任何日志等级（含 `TRACE`）均不得记录配对 PIN、salt、认证 Token、`rikey`、密码、私钥、含凭据原始 URL、原始剪贴板内容或用户实际输入文本；主机 IP（IPv4/IPv6）/MAC 等须在产生阶段使用不导出的临时密钥 HMAC 匿名化，且脱敏必须早于长度截断。
 6. **严格诊断范围、可执行测试与实测性能原则**：诊断导出必须严格遵守所选会话/时间/文件范围，不得在空范围时回退至全局内存日志或给历史日志伪造当前版本信息；新增 XCTest 必须正式加入 `VoidLinkTests` Target 与共享 Scheme；严禁将未执行测试标为通过或写入未经实测的性能数字；提交前须通过 `python3 BuildScripts/check-logging-policy.py` 及全部 `BuildScripts/tests` 单测，并在架构变更时同步更新 `docs/DIAGNOSTICS.md` 与 `docs/LOGGING_GUIDELINES.md`。
+
+## 非 macOS 本地静态检查与开发验收约束
+
+在 Windows / Linux 等非 macOS 环境修改代码时，**必须**执行本地静态检查与开发验收流程，完整工具清单、规则说明与边界见 [`docs/LOCAL_VALIDATION.md`](docs/LOCAL_VALIDATION.md)：
+
+1. **首次或环境异常时先做体检**：执行 `python BuildScripts/check-local.py --doctor`；缺少必需工具（官方 Swift、Clang、`ast-grep`）时先运行 `python BuildScripts/setup-local-tools.py` 安装并复验，无法安装时必须明确报告阻塞原因，不得跳过检查或伪造通过。
+2. **代码修改后的最低必跑验收命令**：
+   - 修改 Swift、Objective-C、C/C++、Header、`VoidLink.xcodeproj`、`Package.resolved`、`.xcstrings`、`Info.plist` 或 `BuildScripts/*` 后，**提交或宣布完成前必须运行 `python BuildScripts/check-local.py --fast` 且全部必需检查返回 `PASS`（退出码 `0`）**；在具备宿主 Swift SDK 的常规终端下，推荐运行 `python BuildScripts/check-local.py --all` 以同时执行纯 Foundation 模块真实 `swiftc -typecheck`。
+   - 仅在迭代修改单一实现文件且未改动公共接口时可使用 `python BuildScripts/check-local.py --changed` 做快速反馈；一旦涉及头文件（`.h`/`.hpp`）、`VoidLink-Bridging-Header.h`、`project.pbxproj`、`Package.resolved`、新增/删除/重命名源码文件、跨文件 API 变更或提交前最终验收，**必须运行全量检查**（`--changed` 也会对上述高风险变更自动升级为全量）。
+3. **失败闭环与禁止绕过规则**：若本地检查返回 `FAIL`（退出码 `1`），必须根据诊断定位修复代码并**重新运行直到完全通过**，才可提交或向用户报告完成；禁止为迎合静态检查而削弱类型安全、修改正常业务逻辑、引入 Apple SDK Stub 层、或删除/放宽已有检查规则。
+4. **严格区分检查状态与 macOS CI 边界**：
+   - 必需检查报 `UNAVAILABLE`（退出码 `2`）属于环境未就绪，必须安装工具或如实上报阻塞；可选工具（`SwiftLint`、`xcross`）或 Apple SDK 编译项报 `UNAVAILABLE` / `UNSUPPORTED` 时须如实记录，**严禁将静态检查 `PASS` 描述为 iOS 编译通过、XCTest 已实跑通过或 IPA 可直接运行**。
+   - 依赖 Apple SDK 的完整 Swift/Objective-C 语义编译、Core Data `momc`、Metal `Shaders.metal`、Storyboard `ibtool`、原生静态库链接、`VoidLinkTests` 实跑及 Unsigned IPA 打包仍必须由 macOS / Xcode CI 最终验证，汇报结果时应明确列出上述待 macOS 复验项。
 
 ## 文档与依赖维护通用约束
 

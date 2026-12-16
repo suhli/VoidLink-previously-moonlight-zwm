@@ -11,6 +11,9 @@ Release sections below are organized by actual Git Release Tags verified on `ori
 Commits on `dev` after tag `v3.5.23-cus.rc2` (`88cf2bee`).
 
 ### Added
+- **2026-12-16 — Non-macOS Local Static Analysis & Development Validation Workflow**:
+  - Added repeatable local toolchain installer (`BuildScripts/setup-local-tools.py`) and unified validation CLI (`BuildScripts/check-local.py` supporting `--fast`, `--deep`, `--all`, `--changed`, `--doctor`, `--json`) under `BuildScripts/local_checks/` covering official Swift `6.4.4` `swift-frontend -parse` (plus host `swiftc -typecheck` on pure-Foundation modules in Deep mode), Clang `21.1.6` `-fsyntax-only` on SDK-free C/C++ targets (`NativeLogBridge.h`, `Limelight.h`, `moonlight-audio-haptics`), `ast-grep 0.51.3` AST rules, cross-file SwiftUI/ObjC-bridging/import/availability/Xcode project integrity analyzers, optional `SwiftLint` / `xcross` hooks, and explicit `PASS`/`FAIL`/`SKIPPED`/`UNAVAILABLE`/`UNSUPPORTED` status boundaries.
+  - Added 11 positive/negative regression tests in `BuildScripts/tests/test_local_validation.py` derived from historical macOS CI failures (`726cf9af`, `be2eda77`, `ee13056a`, `64d6b82a`), ignored `.local-tools/` and `.local-check-cache/` in `.gitignore`, added `docs/LOCAL_VALIDATION.md`, and updated `AGENTS.md`, `docs/TESTING.md`, and `docs/BUILD.md`.
 - **2026-12-15 (`d9a4621c`) — Japanese (`ja`) Localization & Widget Label Polish (Selective Upstream Backport)**:
   - Structurally merged Japanese (`ja`) localizations from upstream for existing fork features (`1253` keys in `Localizable.xcstrings`, `242` in `iPhone.xcstrings`, `248` in `iPad.xcstrings`) and registered `ja` in `VoidLink.xcodeproj` `knownRegions` without reintroducing EasyTier strings or `ja.lproj/InfoPlist.strings`.
   - Merged Chinese/Hong Kong label updates for `=pressureCurve` and `=pushToTalk`.

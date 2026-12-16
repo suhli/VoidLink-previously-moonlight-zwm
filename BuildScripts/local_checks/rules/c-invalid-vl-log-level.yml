@@ -1,0 +1,11 @@
+id: c-invalid-vl-log-level
+language: c
+severity: error
+message: "Invalid VL_LOG_* constant; use VL_LOG_LEVEL_TRACE, VL_LOG_LEVEL_DEBUG, VL_LOG_LEVEL_INFO, VL_LOG_LEVEL_WARN, or VL_LOG_LEVEL_ERROR."
+note: "NativeLogBridge.h defines VLLogLevelC enum constants with the VL_LOG_LEVEL_ prefix."
+rule:
+  kind: identifier
+  all:
+    - regex: '^VL_LOG_[A-Z0-9_]+$'
+    - not:
+        regex: '^VL_LOG_LEVEL_(TRACE|DEBUG|INFO|WARN|ERROR)$'

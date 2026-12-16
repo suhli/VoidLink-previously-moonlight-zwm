@@ -1,0 +1,8 @@
+id: swift-bare-state-collision
+language: swift
+severity: error
+message: "Unqualified '@State' is ambiguous with Objective-C enum 'State' from TemporaryHost.h; use '@SwiftUI.State'."
+note: "VoidLink-Bridging-Header.h imports TemporaryHost.h which declares 'typedef enum State'. Always qualify SwiftUI's property wrapper as '@SwiftUI.State'."
+rule:
+  kind: attribute
+  regex: '^@State$'

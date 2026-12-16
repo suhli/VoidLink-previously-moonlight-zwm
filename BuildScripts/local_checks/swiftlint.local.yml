@@ -1,0 +1,29 @@
+# Focused correctness & bug-prevention SwiftLint rules for non-macOS local validation.
+# Intentionally avoids noisy style/formatting rules on legacy code.
+# All rules below operate via SwiftSyntax (do NOT require SourceKit / macOS / Apple SDK).
+
+only_rules:
+  - compiler_protocol_init
+  - discarded_notification_center_observer
+  - duplicate_imports
+  - identical_operands
+  - legacy_hashing
+  - no_fallthrough_only
+  - notification_center_detachment
+  - nsobject_prefer_isequal
+  - private_unit_test
+  - redundant_discardable_let
+  - unavailable_condition
+  - unowned_variable_capture
+  - unused_setter_value
+  - valid_ibinspectable
+  - xctfail_message
+
+excluded:
+  - VoidLink/ThirdParty
+  - build
+  - .local-tools
+  - .local-check-cache
+  - moonlight-common
+  - third_party
+  - libs

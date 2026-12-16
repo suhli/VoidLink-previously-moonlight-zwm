@@ -1,0 +1,16 @@
+id: swift-missing-security-import
+language: swift
+severity: error
+message: "Uses Security framework symbol without 'import Security' in this file."
+note: "Add 'import Security' at the top of the file; Foundation does not re-export Security symbols on iOS."
+rule:
+  kind: simple_identifier
+  regex: '^(SecRandomCopyBytes|kSecRandomDefault|errSecSuccess|SecItemAdd|SecItemCopyMatching|SecItemDelete|SecItemUpdate|SecTrustCopyCertificateChain|SecCertificateCreateWithData)$'
+  inside:
+    kind: source_file
+    stopBy: end
+    not:
+      has:
+        kind: import_declaration
+        regex: 'import\s+Security\b'
+        stopBy: end

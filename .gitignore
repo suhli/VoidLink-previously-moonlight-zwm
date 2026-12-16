@@ -18,3 +18,5 @@ README.md
 libs/OpenSSL/
 __pycache__/
 *.py[cod]
+.local-tools/
+.local-check-cache/

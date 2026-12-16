@@ -1,0 +1,16 @@
+id: swift-missing-os-import
+language: swift
+severity: warning
+message: "Uses os_unfair_lock API without explicit 'import os' in this file."
+note: "Add 'import os' for explicit modular header compatibility under Xcode 26+."
+rule:
+  kind: simple_identifier
+  regex: '^(os_unfair_lock_s|os_unfair_lock_lock|os_unfair_lock_unlock|os_unfair_lock_trylock)$'
+  inside:
+    kind: source_file
+    stopBy: end
+    not:
+      has:
+        kind: import_declaration
+        regex: 'import\s+os(\.lock)?\b'
+        stopBy: end

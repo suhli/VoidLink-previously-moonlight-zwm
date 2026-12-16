@@ -1,0 +1,16 @@
+id: swift-missing-commoncrypto-import
+language: swift
+severity: error
+message: "Uses CommonCrypto symbol without 'import CommonCrypto' in this file."
+note: "Add 'import CommonCrypto' at the top of the file."
+rule:
+  kind: simple_identifier
+  regex: '^(CCHmac|CCHmacAlgorithm|kCCHmacAlgSHA256|CC_SHA256|CC_SHA256_DIGEST_LENGTH|CC_MD5|CCCrypt)$'
+  inside:
+    kind: source_file
+    stopBy: end
+    not:
+      has:
+        kind: import_declaration
+        regex: 'import\s+CommonCrypto\b'
+        stopBy: end

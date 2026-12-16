@@ -2,7 +2,7 @@
 
 本文档记录当前 `dev` 分支在本地 macOS 与 GitHub Actions CI 中的实际构建流程、依赖准备、缓存管理、版本号注入、未签名 IPA 打包校验，以及各目标平台的真实支持范围。
 
-> 第三方依赖版本、官方源码 SHA256、具体编译参数与溯源状态统一维护在 [**`docs/DEPENDENCIES.md`**](DEPENDENCIES.md)，本文档不重复完整依赖清单。测试与验证方式见 [**`docs/TESTING.md`**](TESTING.md)。
+> 第三方依赖版本、官方源码 SHA256、具体编译参数与溯源状态统一维护在 [**`docs/DEPENDENCIES.md`**](DEPENDENCIES.md)，本文档不重复完整依赖清单。测试与验证方式见 [**`docs/TESTING.md`**](TESTING.md)；非 macOS（Windows / Linux）开发时的前置本地静态检查流程见 [**`docs/LOCAL_VALIDATION.md`**](LOCAL_VALIDATION.md)。
 
 ---
 
