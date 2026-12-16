@@ -313,6 +313,20 @@ jobs:
             echo "ios_sdk_version=${ios_sdk_version}"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Ensure Metal Toolchain is installed
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if xcrun --sdk iphoneos metal --version >/dev/null 2>&1; then
+            echo "Metal Toolchain already available:"
+            xcrun --sdk iphoneos metal --version
+          else
+            echo "Metal Toolchain missing for selected Xcode; downloading MetalToolchain component..."
+            xcodebuild -downloadComponent MetalToolchain
+            xcrun --sdk iphoneos metal --version
+          fi
+
       - name: Compute native dependency cache key
         id: deps_key
         shell: bash

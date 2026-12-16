@@ -125,7 +125,7 @@ xcodebuild -resolvePackageDependencies \
 | --- | --- | --- |
 | `version` | `string`（必填） | 发布版本号，不含前导 `v`（最大 64 字符），支持 2/3/4 段数字核心及可选 SemVer prerelease 后缀（如 `3.5.23`、`3.5.23.1`、`3.5.23-cus.rc1`；第 4 段数字须为 `0–999`）。 |
 | `discard_cache` | `boolean`（默认 `false`） | 设为 `true` 时丢弃/绕过原生依赖 `actions/cache`，强制重新从官方源码全量编译 4 项原生库且不写回缓存。 |
-| `runner` | `choice`（默认 `macos-latest`） | 选择 macOS 构建 Runner：`macos-latest`（GitHub 官方 Runner）或 `getmac`（GetMac Apple Silicon ARM64 按需 Runner）。工作流会自动补齐 `/opt/homebrew/bin` 到 `PATH`、按需检测 `cmake`/`gh`，并通过 `DEVELOPER_DIR`（在支持免密 `sudo` 时同步 `xcode-select`）选择 Xcode 26.x，无硬编码 Runner 路径。 |
+| `runner` | `choice`（默认 `macos-latest`） | 选择 macOS 构建 Runner：`macos-latest`（GitHub 官方 Runner）或 `getmac`（GetMac Apple Silicon ARM64 按需 Runner）。工作流会自动补齐 `/opt/homebrew/bin` 到 `PATH`、按需检测 `cmake`/`gh`、通过 `DEVELOPER_DIR`（在支持免密 `sudo` 时同步 `xcode-select`）选择 Xcode 26.x，并在检测到缺失 Metal Toolchain 时自动执行 `xcodebuild -downloadComponent MetalToolchain`，无硬编码 Runner 路径。 |
 
 iOS `Info.plist` 版本映射与 Release 规则（不修改仓库 `project.pbxproj`）：
 
