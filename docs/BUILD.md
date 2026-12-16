@@ -10,7 +10,7 @@
 
 | 工具 / 环境 | 要求说明 |
 | --- | --- |
-| **操作系统** | macOS（CI 使用 GitHub-hosted `macos-26`） |
+| **操作系统** | macOS（IPA 构建 CI 默认使用 GitHub-hosted `macos-latest`，并可通过 `runner` 参数切换至 GetMac 按需 Runner `getmac`；其他触发方式回退至原 `macos-26`；自动化测试 CI 使用 `macos-26`） |
 | **Xcode / iOS SDK** | **Xcode 26+** / iOS 26 SDK（`.github/workflows/build.yml` 强制校验主版本 `>= 26`；最低部署目标 `IPHONEOS_DEPLOYMENT_TARGET=14.0`） |
 | **CMake** | 用于编译 `SDL2` 与 `Opus`（`BuildScripts/build-ios-deps.sh` 启动时校验 `cmake` 可用） |
 | **标准命令行工具** | `bash`（兼容 macOS Bash 3.2+）、`git`、`curl`、`tar`、`shasum`、`lipo`、`nm`、`strings`、`xcrun`、`xcodebuild`、`ditto`、`zip`、`unzip` |
@@ -117,7 +117,7 @@ xcodebuild -resolvePackageDependencies \
 
 ## 四、GitHub Actions CI 构建与发布流程
 
-工作流定义位于 [`.github/workflows/build.yml`](../.github/workflows/build.yml)（**Build & Release Unsigned IPA**），仅支持手动 `workflow_dispatch` 触发，运行于 `macos-26`（超时 60 分钟，按 `inputs.version` 做并发隔离，不自动取消进行中的任务）。
+工作流定义位于 [`.github/workflows/build.yml`](../.github/workflows/build.yml)（**Build & Release Unsigned IPA**），通过手动 `workflow_dispatch` 触发，默认运行于 GitHub 官方 `macos-latest`（可选切换至 GetMac 按需 Runner `getmac`；其他触发方式默认回退至原有 `macos-26`，超时 60 分钟，按 `inputs.version` 做并发隔离，不自动取消进行中的任务）。
 
 ### 1. 触发参数与版本号映射规则
 
@@ -125,6 +125,7 @@ xcodebuild -resolvePackageDependencies \
 | --- | --- | --- |
 | `version` | `string`（必填） | 发布版本号，不含前导 `v`（最大 64 字符），支持 2/3/4 段数字核心及可选 SemVer prerelease 后缀（如 `3.5.23`、`3.5.23.1`、`3.5.23-cus.rc1`；第 4 段数字须为 `0–999`）。 |
 | `discard_cache` | `boolean`（默认 `false`） | 设为 `true` 时丢弃/绕过原生依赖 `actions/cache`，强制重新从官方源码全量编译 4 项原生库且不写回缓存。 |
+| `runner` | `choice`（默认 `macos-latest`） | 选择 macOS 构建 Runner：`macos-latest`（GitHub 官方 Runner）或 `getmac`（GetMac Apple Silicon ARM64 按需 Runner）。工作流会自动补齐 `/opt/homebrew/bin` 到 `PATH`、按需检测 `cmake`/`gh`，并通过 `DEVELOPER_DIR`（在支持免密 `sudo` 时同步 `xcode-select`）选择 Xcode 26.x，无硬编码 Runner 路径。 |
 
 iOS `Info.plist` 版本映射与 Release 规则（不修改仓库 `project.pbxproj`）：
 

@@ -51,6 +51,8 @@ Commits on `dev` after tag `v3.5.23-cus.rc2` (`88cf2bee`).
   - Updated `OSCProfilesManager` (`OSCProfileSelectionResolver`) to preserve the currently selected profile by stable profile name across default template imports instead of forcing index `0`, with bounds, deletion, and fallback hardening.
 
 ### Changed
+- **2026-12-16 — Configurable macOS Runner Selection (`macos-latest` / `getmac`) in IPA Build Workflow**:
+  - Added a `runner` choice input (`macos-latest` default, `getmac` on-demand) to `.github/workflows/build.yml` with `runs-on: ${{ inputs.runner || 'macos-26' }}` fallback for non-dispatch triggers, plus ARM64 runner environment preparation (`/opt/homebrew/bin` PATH wiring, `cmake`/`gh` check, and `DEVELOPER_DIR`-backed Xcode 26.x selection without hardcoded runner paths).
 - **2026-12-15 (`85811e01`) — Ignore Python Bytecode Cache**:
   - Added `__pycache__/` and `*.py[cod]` to `.gitignore`.
 
