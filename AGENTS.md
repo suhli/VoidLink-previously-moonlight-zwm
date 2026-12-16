@@ -54,6 +54,9 @@
 4. **严格区分检查状态与 macOS CI 边界**：
    - 必需检查报 `UNAVAILABLE`（退出码 `2`）属于环境未就绪，必须安装工具或如实上报阻塞；可选工具（`SwiftLint`、`xcross`）或 Apple SDK 编译项报 `UNAVAILABLE` / `UNSUPPORTED` 时须如实记录，**严禁将静态检查 `PASS` 描述为 iOS 编译通过、XCTest 已实跑通过或 IPA 可直接运行**。
    - 依赖 Apple SDK 的完整 Swift/Objective-C 语义编译、Core Data `momc`、Metal `Shaders.metal`、Storyboard `ibtool`、原生静态库链接、`VoidLinkTests` 实跑及 Unsigned IPA 打包仍必须由 macOS / Xcode CI 最终验证，汇报结果时应明确列出上述待 macOS 复验项。
+5. **CI 编译错误回灌与通用规则演进**：
+   - 每当 macOS CI 暴露新的编译、链接或跨语言互操作错误时，除修复业务代码外，必须同步分析本地静态检查的遗漏根因，评估补齐通用、结构化的本地检查规则，并在 `BuildScripts/tests/test_local_validation.py` 补充最小化正反例回归测试。
+   - 严禁通过按单文件、单类、单方法硬编码特化白名单或临时豁免来掩盖误报或追求表面通过；对跨语言调用的一方 Swift 接口优先显式声明稳定的 `@objc(...)` Selector。
 
 ## 文档与依赖维护通用约束
 

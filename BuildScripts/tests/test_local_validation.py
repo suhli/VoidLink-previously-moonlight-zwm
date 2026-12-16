@@ -36,6 +36,10 @@ from local_checks.project_checker import (  # noqa: E402
     check_xcode_project_and_resources,
 )
 from local_checks.swift_checker import run_swift_parse  # noqa: E402
+from local_checks.swift_objc_interop import (  # noqa: E402
+    run_swift_objc_interop_check,
+    synthesize_swift_objc_selector,
+)
 from local_checks.tool_registry import (  # noqa: E402
     discover_ast_grep,
     discover_clang,
@@ -262,6 +266,7 @@ struct GoodStateObjView: View {
             self.assertEqual(hits[0].line, 8)
 
     def test_objc_swift_selector_and_header_import_verification(self) -> None:
+        swiftc_info = discover_swiftc()
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             _write(root, "VoidLink/VoidLink-Bridging-Header.h", '#import "MissingHeader.h"\n')
@@ -287,12 +292,27 @@ final class VLDiagnosticsBridge: NSObject {
                 "VoidLink/CallerGood.m",
                 '#import "VoidLink-Swift.h"\nvoid g(int ok) { [VLDiagnosticsBridge emitWithLevel:1 event:(ok ? @"a" : @"b")]; [VLDiagnosticsBridge requestFlushLogs]; }\n',
             )
-            res = check_swift_objc_bridge(root, [], [bad_m, good_m])
-            self.assertEqual(res.status, CheckStatus.FAIL)
-            rules = {(d.file, d.rule_id) for d in res.diagnostics}
-            self.assertIn(("VoidLink/VoidLink-Bridging-Header.h", "bridging-header-missing-file"), rules)
-            self.assertIn(("VoidLink/CallerBad.m", "objc-missing-swift-header"), rules)
-            self.assertIn(("VoidLink/CallerBad.m", "objc-unknown-swift-selector"), rules)
+            bridge_res = check_swift_objc_bridge(root, [], [bad_m, good_m])
+            self.assertEqual(bridge_res.status, CheckStatus.FAIL)
+            bridge_rules = {(d.file, d.rule_id) for d in bridge_res.diagnostics}
+            self.assertIn(("VoidLink/VoidLink-Bridging-Header.h", "bridging-header-missing-file"), bridge_rules)
+
+            if not swiftc_info.available:
+                self.skipTest("swiftc not installed")
+            pbx = self._make_synthetic_pbxproj(
+                root,
+                sources=[
+                    ("VoidLink/Diagnostics/Bridge/DiagnosticsObjCBridge.swift", "sourcecode.swift", ""),
+                    ("VoidLink/CallerBad.m", "sourcecode.c.objc", ""),
+                    ("VoidLink/CallerGood.m", "sourcecode.c.objc", ""),
+                ],
+                target_settings={"SWIFT_OBJC_INTERFACE_HEADER_NAME": '"VoidLink-Swift.h"'},
+            )
+            interop_res = run_swift_objc_interop_check(root, swiftc_info, project_paths=[pbx])
+            self.assertEqual(interop_res.status, CheckStatus.FAIL)
+            rules = {(d.file, d.rule_id) for d in interop_res.diagnostics}
+            self.assertIn(("VoidLink/CallerBad.m", "objc-swift-missing-header"), rules)
+            self.assertIn(("VoidLink/CallerBad.m", "objc-swift-unknown-selector"), rules)
             self.assertFalse(any(f == "VoidLink/CallerGood.m" for f, _ in rules))
 
     def test_swift_frontend_parse_catches_real_syntax_error(self) -> None:
@@ -750,6 +770,502 @@ final class VLDiagnosticsBridge: NSObject {
             self.assertIn(("VoidLink/BadShared.h", "cross-lang-missing-impl"), found)
             self.assertIn(("VoidLink/BadShared.h", "cross-lang-param-count-mismatch"), found)
             self.assertFalse(any(f == "VoidLink/GoodShared.h" for f, _ in found))
+
+
+class SwiftObjCInteropTests(unittest.TestCase):
+    """Positive & negative regression suite for compiler-AST-backed Swift <-> ObjC interop checking."""
+
+    @staticmethod
+    def _make_multi_target_pbxproj(
+        root: pathlib.Path,
+        targets: list[tuple[str, list[tuple[str, str]], dict[str, str]]],
+    ) -> pathlib.Path:
+        """Builds a minimal multi-target project.pbxproj for testing Target Membership & iOS/tvOS isolation."""
+        build_file_lines: list[str] = []
+        file_ref_lines: list[str] = []
+        target_lines: list[str] = []
+        phase_lines: list[str] = []
+        cfg_lines: list[str] = [
+            "\t\t100000000000000000000001 /* Release */ = {",
+            "\t\t\tisa = XCBuildConfiguration;",
+            "\t\t\tbuildSettings = { CLANG_ENABLE_MODULES = YES; };",
+            "\t\t\tname = Release;",
+            "\t\t};",
+        ]
+        cfg_list_lines: list[str] = [
+            "\t\t200000000000000000000001 /* Project configs */ = {",
+            "\t\t\tisa = XCConfigurationList;",
+            "\t\t\tbuildConfigurations = ( 100000000000000000000001 /* Release */, );",
+            "\t\t};",
+        ]
+
+        ref_by_path: dict[str, str] = {}
+        ref_seq = 1
+        bf_seq = 1
+        for tidx, (tname, sources, settings) in enumerate(targets, start=1):
+            phase_id = f"EE00000000000000000000{tidx:02d}"
+            target_id = f"CC00000000000000000000{tidx:02d}"
+            cfg_id = f"1100000000000000000000{tidx:02d}"
+            cfg_list_id = f"DD00000000000000000000{tidx:02d}"
+
+            phase_entries: list[str] = []
+            for rel_path, file_type in sources:
+                if rel_path not in ref_by_path:
+                    ref_id = f"AA000000000000000000{ref_seq:04d}"
+                    ref_seq += 1
+                    ref_by_path[rel_path] = ref_id
+                    fname = pathlib.Path(rel_path).name
+                    file_ref_lines.append(
+                        f'\t\t{ref_id} /* {fname} */ = {{isa = PBXFileReference; lastKnownFileType = {file_type}; path = "{rel_path}"; sourceTree = "<group>"; }};'
+                    )
+                bf_id = f"BB000000000000000000{bf_seq:04d}"
+                bf_seq += 1
+                fname = pathlib.Path(rel_path).name
+                build_file_lines.append(
+                    f"\t\t{bf_id} /* {fname} in Sources */ = {{isa = PBXBuildFile; fileRef = {ref_by_path[rel_path]} /* {fname} */; }};"
+                )
+                phase_entries.append(f"\t\t\t\t{bf_id} /* {fname} in Sources */,")
+
+            phase_lines.extend([
+                f"\t\t{phase_id} /* Sources */ = {{",
+                "\t\t\tisa = PBXSourcesBuildPhase;",
+                "\t\t\tfiles = (",
+                *phase_entries,
+                "\t\t\t);",
+                "\t\t};",
+            ])
+            bs_text = "\n".join(f"\t\t\t\t{k} = {v};" for k, v in settings.items())
+            cfg_lines.extend([
+                f"\t\t{cfg_id} /* Release */ = {{",
+                "\t\t\tisa = XCBuildConfiguration;",
+                "\t\t\tbuildSettings = {",
+                bs_text,
+                "\t\t\t};",
+                "\t\t\tname = Release;",
+                "\t\t};",
+            ])
+            cfg_list_lines.extend([
+                f"\t\t{cfg_list_id} /* Target configs */ = {{",
+                "\t\t\tisa = XCConfigurationList;",
+                f"\t\t\tbuildConfigurations = ( {cfg_id} /* Release */, );",
+                "\t\t};",
+            ])
+            target_lines.extend([
+                f'\t\t{target_id} /* {tname} */ = {{',
+                "\t\t\tisa = PBXNativeTarget;",
+                f"\t\t\tbuildConfigurationList = {cfg_list_id} /* Target configs */;",
+                f"\t\t\tbuildPhases = ( {phase_id} /* Sources */, );",
+                f'\t\t\tname = "{tname}";',
+                "\t\t};",
+            ])
+
+        pbx = "\n".join([
+            "// !$*UTF8*$!",
+            "{",
+            "\tobjects = {",
+            "/* Begin PBXBuildFile section */",
+            *build_file_lines,
+            "/* End PBXBuildFile section */",
+            "/* Begin PBXFileReference section */",
+            *file_ref_lines,
+            "/* End PBXFileReference section */",
+            "/* Begin PBXNativeTarget section */",
+            *target_lines,
+            "/* End PBXNativeTarget section */",
+            "/* Begin PBXProject section */",
+            "\t\tFF0000000000000000000001 /* Project object */ = {",
+            "\t\t\tisa = PBXProject;",
+            "\t\t\tbuildConfigurationList = 200000000000000000000001 /* Project configs */;",
+            "\t\t};",
+            "/* End PBXProject section */",
+            "/* Begin PBXSourcesBuildPhase section */",
+            *phase_lines,
+            "/* End PBXSourcesBuildPhase section */",
+            "/* Begin XCBuildConfiguration section */",
+            *cfg_lines,
+            "/* End XCBuildConfiguration section */",
+            "/* Begin XCConfigurationList section */",
+            *cfg_list_lines,
+            "/* End XCConfigurationList section */",
+            "\t};",
+            "}",
+        ])
+        return _write(root, "InteropDemo.xcodeproj/project.pbxproj", pbx)
+
+    def _require_swiftc(self):
+        swiftc_info = discover_swiftc()
+        if not swiftc_info.available:
+            self.skipTest("swiftc not installed")
+        return swiftc_info
+
+    def test_swift_selector_synthesis_decl_cpp_preposition_rules(self) -> None:
+        # 1. Exact Swift Decl.cpp + PartsOfSpeech.def preposition synthesis
+        self.assertEqual(synthesize_swift_objc_selector("init", ["inStreamMode"], is_init=True), "initInStreamMode:")
+        self.assertEqual(synthesize_swift_objc_selector("init", ["streamMode"], is_init=True), "initWithStreamMode:")
+        self.assertEqual(synthesize_swift_objc_selector("init", ["fromFile", "encoding"], is_init=True), "initFromFile:encoding:")
+        self.assertEqual(synthesize_swift_objc_selector("init", ["_"], is_init=True), "init:")
+        self.assertEqual(synthesize_swift_objc_selector("init", [], is_init=True), "init")
+        self.assertEqual(synthesize_swift_objc_selector("load", ["at"], is_init=False), "loadAt:")
+        self.assertEqual(synthesize_swift_objc_selector("load", ["withData"], is_init=False), "loadWithData:")
+        self.assertEqual(synthesize_swift_objc_selector("load", ["data"], is_init=False), "loadWithData:")
+        self.assertEqual(synthesize_swift_objc_selector("presentIn", ["mode"], is_init=False), "presentInMode:")
+        self.assertEqual(synthesize_swift_objc_selector("save", ["data"], is_init=False, is_throws=True), "saveWithData:error:")
+        self.assertEqual(synthesize_swift_objc_selector("fetch", [], is_init=False, is_async=True), "fetchWithCompletionHandler:")
+
+    def test_ci19_diagnostics_vc_preposition_repro_and_explicit_objc_fix(self) -> None:
+        swiftc = self._require_swiftc()
+        # Unfixed: `@objc init(inStreamMode: Bool = false)` synthesizes `initInStreamMode:`, NOT `initWithInStreamMode:`
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write(
+                root,
+                "VoidLink/DiagnosticsViewController.swift",
+                """
+import UIKit
+@objc class DiagnosticsViewController: UIViewController {
+    @objc init(inStreamMode: Bool = false) { super.init(nibName: nil, bundle: nil) }
+    @objc required init?(coder: NSCoder) { fatalError() }
+}
+""",
+            )
+            _write(
+                root,
+                "VoidLink/StreamFrameViewController.m",
+                """
+#import "VoidLink-Swift.h"
+void openDiag(void) {
+    DiagnosticsViewController *vc = [[DiagnosticsViewController alloc] initWithInStreamMode:YES];
+    (void)vc;
+}
+""",
+            )
+            pbx = self._make_multi_target_pbxproj(
+                root,
+                [("VoidLink", [("VoidLink/DiagnosticsViewController.swift", "sourcecode.swift"), ("VoidLink/StreamFrameViewController.m", "sourcecode.c.objc")], {"SDKROOT": "iphoneos", "SWIFT_OBJC_INTERFACE_HEADER_NAME": '"VoidLink-Swift.h"'})],
+            )
+            res = run_swift_objc_interop_check(root, swiftc, project_paths=[pbx])
+            self.assertEqual(res.status, CheckStatus.FAIL)
+            self.assertTrue(
+                any(d.rule_id == "objc-swift-preposition-selector-mismatch" and "initInStreamMode:" in d.message for d in res.diagnostics),
+                msg=str([d.format_text() for d in res.diagnostics]),
+            )
+
+        # Fixed: explicit `@objc(initWithInStreamMode:)` exports exact selector `initWithInStreamMode:`
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write(
+                root,
+                "VoidLink/DiagnosticsViewController.swift",
+                """
+import UIKit
+@objc class DiagnosticsViewController: UIViewController {
+    @objc(initWithInStreamMode:)
+    init(inStreamMode: Bool = false) { super.init(nibName: nil, bundle: nil) }
+    @objc required init?(coder: NSCoder) { fatalError() }
+}
+""",
+            )
+            _write(
+                root,
+                "VoidLink/StreamFrameViewController.m",
+                """
+#import "VoidLink-Swift.h"
+void openDiag(void) {
+    DiagnosticsViewController *vc = [[DiagnosticsViewController alloc] initWithInStreamMode:YES];
+    (void)vc;
+}
+""",
+            )
+            pbx = self._make_multi_target_pbxproj(
+                root,
+                [("VoidLink", [("VoidLink/DiagnosticsViewController.swift", "sourcecode.swift"), ("VoidLink/StreamFrameViewController.m", "sourcecode.c.objc")], {"SDKROOT": "iphoneos", "SWIFT_OBJC_INTERFACE_HEADER_NAME": '"VoidLink-Swift.h"'})],
+            )
+            res = run_swift_objc_interop_check(root, swiftc, project_paths=[pbx])
+            self.assertEqual(res.status, CheckStatus.PASS, msg=str([d.format_text() for d in res.diagnostics]))
+
+    def test_default_params_unknown_selector_class_vs_instance_and_arity(self) -> None:
+        swiftc = self._require_swiftc()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write(
+                root,
+                "VoidLink/Worker.swift",
+                """
+import Foundation
+@objcMembers
+final class Worker: NSObject {
+    init(timeout: Int32 = 30) { super.init() }
+    static func sharedVersion() -> Int32 { 1 }
+    func send(level: Int32, tag: String = "core") {}
+    private func secretHelper() {}
+    func unexportable(count: Int?) {}
+}
+""",
+            )
+            _write(
+                root,
+                "VoidLink/Caller.m",
+                """
+#import "VoidLink-Swift.h"
+@interface Caller : NSObject
+@end
+@implementation Caller
+- (void)run {
+    Worker *good = [[Worker alloc] initWithTimeout:10];
+    [good sendWithLevel:1 tag:@"ok"];
+    [Worker sharedVersion];
+
+    // Negative cases:
+    Worker *badDefaultInit = [[Worker alloc] init];
+    [good sendWithLevel:1];
+    [good nonexistentMethod];
+    [good sharedVersion];
+    [Worker sendWithLevel:1 tag:@"wrong"];
+    [good secretHelper];
+    [good unexportableWithCount:nil];
+    (void)badDefaultInit;
+}
+@end
+""",
+            )
+            pbx = self._make_multi_target_pbxproj(
+                root,
+                [("VoidLink", [("VoidLink/Worker.swift", "sourcecode.swift"), ("VoidLink/Caller.m", "sourcecode.c.objc")], {"SDKROOT": "iphoneos", "SWIFT_OBJC_INTERFACE_HEADER_NAME": '"VoidLink-Swift.h"'})],
+            )
+            res = run_swift_objc_interop_check(root, swiftc, project_paths=[pbx])
+            self.assertEqual(res.status, CheckStatus.FAIL)
+            rules = {d.rule_id for d in res.diagnostics}
+            self.assertIn("objc-swift-default-arg-not-exported", rules)
+            self.assertIn("objc-swift-selector-mismatch", rules)
+            self.assertIn("objc-swift-unknown-selector", rules)
+            self.assertIn("objc-swift-class-called-as-instance", rules)
+            self.assertIn("objc-swift-instance-called-as-class", rules)
+            self.assertIn("objc-swift-unexported-member", rules)
+            # Good calls on lines 7-9 must NOT be flagged
+            bad_lines = {d.line for d in res.diagnostics}
+            self.assertNotIn(7, bad_lines)
+            self.assertNotIn(8, bad_lines)
+            self.assertNotIn(9, bad_lines)
+
+    def test_inheritance_extensions_properties_and_multiline_messages(self) -> None:
+        swiftc = self._require_swiftc()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write(
+                root,
+                "VoidLink/Hierarchy.swift",
+                """
+import Foundation
+@objcMembers
+class BaseService: NSObject {
+    func baseAction(code: Int32) {}
+    let readOnlyId: String = "id"
+    var mutableFlag: Bool = false
+    private(set) var lockedCount: Int32 = 0
+}
+@objcMembers
+final class ChildService: BaseService {}
+@objc extension ChildService {
+    func extendedAction(first: Int32, second: String) {}
+}
+""",
+            )
+            _write(
+                root,
+                "VoidLink/UseHierarchy.m",
+                """
+#import "VoidLink-Swift.h"
+@interface UseHierarchy : NSObject
+@end
+@implementation UseHierarchy
+- (void)exercise {
+    ChildService *svc = [[ChildService alloc] init];
+    [svc baseActionWithCode:42];
+    [svc extendedActionWithFirst:1
+                          second:@"hello"];
+    NSString *rid = svc.readOnlyId;
+    svc.mutableFlag = YES;
+    int32_t c = svc.lockedCount;
+    (void)rid; (void)c;
+
+    // Negative: writing read-only `let` & `private(set) var`, plus bad multi-line selector
+    svc.readOnlyId = @"nope";
+    svc.lockedCount = 9;
+    [svc setReadOnlyId:@"nope"];
+    [svc extendedActionWithFirst:1
+                      wrongLabel:@"bad"];
+}
+@end
+""",
+            )
+            pbx = self._make_multi_target_pbxproj(
+                root,
+                [("VoidLink", [("VoidLink/Hierarchy.swift", "sourcecode.swift"), ("VoidLink/UseHierarchy.m", "sourcecode.c.objc")], {"SDKROOT": "iphoneos", "SWIFT_OBJC_INTERFACE_HEADER_NAME": '"VoidLink-Swift.h"'})],
+            )
+            res = run_swift_objc_interop_check(root, swiftc, project_paths=[pbx])
+            self.assertEqual(res.status, CheckStatus.FAIL)
+            # Lines 7-13 are all legal (init, inherited baseAction, multi-line extension, prop reads, mutable write)
+            err_lines = {d.line for d in res.diagnostics}
+            for ok_line in (7, 8, 9, 10, 11, 12, 13):
+                self.assertNotIn(ok_line, err_lines, msg=str([d.format_text() for d in res.diagnostics]))
+            # Lines 17, 18, 19 (readonly writes) and 20 (multi-line wrong label) MUST fail
+            self.assertIn(17, err_lines)
+            self.assertIn(18, err_lines)
+            self.assertIn(19, err_lines)
+            self.assertIn(20, err_lines)
+
+    def test_target_membership_and_ios_vs_tvos_conditional_compilation(self) -> None:
+        swiftc = self._require_swiftc()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            # Class only compiled on iOS (`#if !os(tvOS)`), and another class only in Target A
+            _write(
+                root,
+                "VoidLink/IOSOnlyWidget.swift",
+                """
+import Foundation
+#if !os(tvOS)
+@objcMembers
+final class IOSOnlyWidget: NSObject {
+    static func ping() {}
+}
+#endif
+""",
+            )
+            _write(
+                root,
+                "VoidLink/TargetAOnly.swift",
+                """
+import Foundation
+@objcMembers
+final class TargetAOnly: NSObject {
+    static func hello() {}
+}
+""",
+            )
+            # Shared ObjC file compiled in BOTH iOS and tvOS targets:
+            # - Line 6: guarded with `#if !TARGET_OS_TV` (VALID in both!)
+            # - Line 9: unguarded call to `IOSOnlyWidget` (VALID on iOS, FAILS on tvOS!)
+            _write(
+                root,
+                "VoidLink/SharedCaller.m",
+                """
+#import "VoidLink-Swift.h"
+void callShared(void) {
+#if !TARGET_OS_TV
+    [IOSOnlyWidget ping];
+#endif
+    [IOSOnlyWidget ping];
+}
+""",
+            )
+            # ObjC file in Target B calling TargetAOnly (FAILS due to Target Membership!)
+            _write(
+                root,
+                "VoidLink/ExtensionCaller.m",
+                """
+#import "VoidLinkExt-Swift.h"
+void callExt(void) {
+    [TargetAOnly hello];
+}
+""",
+            )
+            pbx = self._make_multi_target_pbxproj(
+                root,
+                [
+                    (
+                        "VoidLink",
+                        [
+                            ("VoidLink/IOSOnlyWidget.swift", "sourcecode.swift"),
+                            ("VoidLink/TargetAOnly.swift", "sourcecode.swift"),
+                            ("VoidLink/SharedCaller.m", "sourcecode.c.objc"),
+                        ],
+                        {"SDKROOT": "iphoneos", "SWIFT_OBJC_INTERFACE_HEADER_NAME": '"VoidLink-Swift.h"'},
+                    ),
+                    (
+                        "VoidLink TV",
+                        [
+                            ("VoidLink/IOSOnlyWidget.swift", "sourcecode.swift"),
+                            ("VoidLink/SharedCaller.m", "sourcecode.c.objc"),
+                        ],
+                        {"SDKROOT": "appletvos", "SWIFT_OBJC_INTERFACE_HEADER_NAME": '"VoidLink-Swift.h"'},
+                    ),
+                    (
+                        "VoidLinkExt",
+                        [
+                            ("VoidLink/ExtensionCaller.m", "sourcecode.c.objc"),
+                        ],
+                        {"SDKROOT": "iphoneos", "SWIFT_OBJC_INTERFACE_HEADER_NAME": '"VoidLinkExt-Swift.h"'},
+                    ),
+                ],
+            )
+            res = run_swift_objc_interop_check(root, swiftc, project_paths=[pbx])
+            self.assertEqual(res.status, CheckStatus.FAIL)
+            hits = [(d.file, d.line, d.rule_id, d.message) for d in res.diagnostics]
+            # 1) tvOS unguarded line 7 MUST fail with objc-swift-symbol-not-in-target
+            self.assertTrue(
+                any(f == "VoidLink/SharedCaller.m" and ln == 7 and rid == "objc-swift-symbol-not-in-target" and "tvos" in msg for f, ln, rid, msg in hits),
+                msg=str(hits),
+            )
+            # 2) Guarded line 5 MUST NOT fail on tvOS or iOS
+            self.assertFalse(any(f == "VoidLink/SharedCaller.m" and ln == 5 for f, ln, _, _ in hits))
+            # 3) Target B calling Target A class MUST fail with objc-swift-symbol-not-in-target
+            self.assertTrue(
+                any(f == "VoidLink/ExtensionCaller.m" and rid == "objc-swift-symbol-not-in-target" and "TargetAOnly" in msg for f, _, rid, msg in hits),
+                msg=str(hits),
+            )
+
+    def test_external_framework_dynamic_calls_and_unverifiable_superclass_tracking(self) -> None:
+        swiftc = self._require_swiftc()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write(
+                root,
+                "VoidLink/CustomPanelVC.swift",
+                """
+import UIKit
+@objc class CustomPanelVC: UIViewController {
+    @objc func refreshPanel() {}
+}
+""",
+            )
+            _write(
+                root,
+                "VoidLink/HostScreen.m",
+                """
+#import "VoidLink-Swift.h"
+@interface HostScreen : UIViewController
+@end
+@implementation HostScreen
+- (void)showPanel {
+    CustomPanelVC *panel = [[CustomPanelVC alloc] init];
+    [panel refreshPanel];
+    // Inherited from external UIKit superclass UIViewController -> tracked as unverifiable, NOT false positive
+    panel.modalPresentationStyle = 0;
+    [panel loadViewIfNeeded];
+    // External system framework & dynamic runtime calls -> 0 false positives
+    id dynObj = panel;
+    [dynObj performSelector:@selector(anythingDynamic)];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"T" message:@"M" preferredStyle:0];
+    (void)alert;
+}
+- (void)otherMethodShadowing {
+    // Local variable named `panel` typed as UIView must NOT inherit CustomPanelVC from previous method
+    UIView *panel = [[UIView alloc] init];
+    panel.alpha = 0.5;
+}
+@end
+""",
+            )
+            pbx = self._make_multi_target_pbxproj(
+                root,
+                [("VoidLink", [("VoidLink/CustomPanelVC.swift", "sourcecode.swift"), ("VoidLink/HostScreen.m", "sourcecode.c.objc")], {"SDKROOT": "iphoneos", "SWIFT_OBJC_INTERFACE_HEADER_NAME": '"VoidLink-Swift.h"'})],
+            )
+            res = run_swift_objc_interop_check(root, swiftc, project_paths=[pbx])
+            self.assertEqual(res.status, CheckStatus.PASS, msg=str([d.format_text() for d in res.diagnostics]))
+            self.assertEqual(res.error_count, 0)
+            # Explicitly tracks the 2 inherited UIViewController calls (`modalPresentationStyle`, `loadViewIfNeeded`) as unverifiable
+            self.assertIn("2 external-superclass call(s) unverifiable without Apple SDK", res.summary)
 
 
 if __name__ == "__main__":

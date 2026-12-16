@@ -28,7 +28,6 @@
 #include "Limelight.h"
 #include "opus_multistream.h"
 #include <stdatomic.h>
-#include "VoidLink-Swift.h"
 
 @implementation Connection {
     SERVER_INFORMATION _serverInfo;

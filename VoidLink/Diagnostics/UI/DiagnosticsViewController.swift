@@ -13,7 +13,10 @@ import UIKit
 final class DiagnosticsViewController: UIViewController {
     private let inStreamMode: Bool
 
-    @objc init(inStreamMode: Bool = false) {
+    // Explicit Objective-C selector required because first-word "in" in `inStreamMode` is a Swift
+    // preposition; without `@objc(initWithInStreamMode:)`, Swift synthesizes `initInStreamMode:`.
+    @objc(initWithInStreamMode:)
+    init(inStreamMode: Bool = false) {
         self.inStreamMode = inStreamMode
         super.init(nibName: nil, bundle: nil)
 #if os(tvOS)

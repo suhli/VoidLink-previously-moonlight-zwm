@@ -49,6 +49,7 @@ from local_checks.swift_checker import (  # noqa: E402
     run_swift_foundation_typecheck,
     run_swift_parse,
 )
+from local_checks.swift_objc_interop import run_swift_objc_interop_check  # noqa: E402
 from local_checks.swiftlint_checker import run_swiftlint  # noqa: E402
 from local_checks.tool_registry import (  # noqa: E402
     PINNED_VERSIONS,
@@ -174,7 +175,7 @@ def run_doctor(repo_root: pathlib.Path, as_json: bool) -> int:
             "SwiftSyntax correctness linting (SwiftLint)" if tools["swiftlint"].available else None,
             "SDK-free C/C++ Clang -fsyntax-only verification (NativeLogBridge.h, Limelight.h, moonlight-audio-haptics)" if tools["clang"].available else None,
             "Host pure-Foundation Swift -typecheck (AppMetadataModels/AppMetadataLoader, Deep mode)" if tools["swiftc"].available else None,
-            "Cross-file SwiftUI initializer visibility, ObjC/Swift bridging, Objective-C++ transitive header/@import & extern \"C\" compatibility, enum/macro, Xcode pbxproj/scheme/SwiftPM/xcstrings/plist, logging policy & Python regression tests",
+            "Cross-file SwiftUI initializer visibility, Bridging Header & @State collision, target- & platform-aware Swift<->ObjC AST interop index (swift-frontend -dump-parse + Decl.cpp preposition rules), Objective-C++ transitive header/@import & extern \"C\" compatibility, enum/macro, Xcode pbxproj/scheme/SwiftPM/xcstrings/plist, logging policy & Python regression tests",
             "Optional xcross + Darwin SDK read-only doctor" if (tools["xcross"].available and darwin_sdk) else None,
         ],
         "missing_or_unsupported": MACOS_ONLY_AREAS,
@@ -259,6 +260,7 @@ def run_validation(
         lambda: check_objc_enums_and_macros(repo_root, target_objc_c),
         lambda: run_objcpp_compatibility_check(repo_root),
         lambda: check_swift_objc_bridge(repo_root, target_swift, target_objc_c),
+        lambda: run_swift_objc_interop_check(repo_root, tools["swiftc"]),
         lambda: check_swiftui_and_imports(repo_root, target_swift, all_swift_files=all_swift),
         lambda: check_xcode_project_and_resources(repo_root),
         lambda: _run_logging_policy_check(repo_root),
@@ -289,7 +291,9 @@ def run_validation(
         "swiftlint-correctness": 25,
         "clang-c-syntax": 30,
         "objc-symbols-and-macros": 40,
+        "objcpp-compatibility": 45,
         "swift-objc-bridge": 50,
+        "swift-objc-interop": 55,
         "swiftui-and-imports": 60,
         "xcode-project-integrity": 70,
         "logging-policy": 80,

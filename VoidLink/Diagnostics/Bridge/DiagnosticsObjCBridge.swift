@@ -11,11 +11,13 @@ import Foundation
 @objcMembers
 final class VLDiagnosticsBridge: NSObject {
 
+    @objc(isEnabledWithLevel:category:)
     static func isEnabled(level: Int32, category: String) -> Bool {
         guard let mapped = DiagnosticsLogLevel(rawValue: level) else { return false }
         return AppLogger.shared.isEnabled(level: mapped, categoryRaw: category)
     }
 
+    @objc(emitWithLevel:category:event:message:jsonFields:operationId:rateLimitKey:minIntervalSeconds:sourceFile:sourceLine:)
     static func emit(
         level: Int32,
         category: String,
@@ -56,6 +58,7 @@ final class VLDiagnosticsBridge: NSObject {
         )
     }
 
+    @objc(emitRealtimeNumericWithLevel:category:event:code1:code2:valueDouble:)
     static func emitRealtimeNumeric(
         level: Int32,
         category: String,
@@ -79,18 +82,22 @@ final class VLDiagnosticsBridge: NSObject {
         )
     }
 
+    @objc(sanitizeURL:)
     static func sanitizeURL(_ urlString: String) -> String {
         AppLogger.shared.sanitizeURL(urlString)
     }
 
+    @objc(anonymizeHost:)
     static func anonymizeHost(_ value: String) -> String {
         AppLogger.shared.anonymizeHost(value)
     }
 
+    @objc(anonymizeMAC:)
     static func anonymizeMAC(_ value: String) -> String {
         AppLogger.shared.anonymizeMAC(value)
     }
 
+    @objc(beginConnectionAttemptWithHostIdentifier:appName:transport:)
     @discardableResult
     static func beginConnectionAttempt(hostIdentifier: String?, appName: String?, transport: String) -> String {
         AppLogger.shared.beginConnectionAttempt(
@@ -100,10 +107,12 @@ final class VLDiagnosticsBridge: NSObject {
         )
     }
 
+    @objc(endConnectionAttempt:outcome:reason:)
     static func endConnectionAttempt(_ attemptId: String?, outcome: String, reason: String?) {
         AppLogger.shared.endConnectionAttempt(attemptId, outcome: outcome, reason: reason)
     }
 
+    @objc(beginStreamSessionWithHostIdentifier:appName:attemptId:)
     @discardableResult
     static func beginStreamSession(hostIdentifier: String?, appName: String?, attemptId: String?) -> String {
         let sid = AppLogger.shared.beginStreamSession(
@@ -115,39 +124,47 @@ final class VLDiagnosticsBridge: NSObject {
         return sid
     }
 
+    @objc(beginStreamSessionWithHostIdentifier:appName:)
     @discardableResult
     static func beginStreamSession(hostIdentifier: String?, appName: String?) -> String {
         beginStreamSession(hostIdentifier: hostIdentifier, appName: appName, attemptId: nil)
     }
 
+    @objc(endStreamSession:reason:)
     static func endStreamSession(_ sessionId: String?, reason: String) {
         DiagnosticsMetricsCollector.shared.endSession()
         AppLogger.shared.endStreamSession(sessionId, reason: reason)
     }
 
+    @objc(endStreamSessionWithReason:)
     static func endStreamSession(reason: String) {
         endStreamSession(nil, reason: reason)
     }
 
     /// Non-blocking flush request safe for app lifecycle, UI, and stream teardown.
+    @objc(requestFlushLogs)
     static func requestFlushLogs() {
         AppLogger.shared.requestFlush()
     }
 
     /// Asynchronous flush completion (e.g. for UIApplication background task completion).
+    @objc(flushLogsAsync:)
     static func flushLogsAsync(_ completion: @escaping () -> Void) {
         AppLogger.shared.flushAsync(completion: completion)
     }
 
     /// Kept for backward compatibility; now non-blocking by default to prevent UI/stream stalls.
+    @objc(flushLogs)
     static func flushLogs() {
         AppLogger.shared.requestFlush()
     }
 
+    @objc(isMetricsCollectionEnabled)
     static func isMetricsCollectionEnabled() -> Bool {
         AppLogger.shared.configurationStore.snapshot.metricsCollectionEnabled
     }
 
+    @objc(recordVideoAndNetworkSampleWithReceivedFps:renderedFps:interpolatedFps:avgBitrateMbps:peakBitrateMbps:rttMs:rttVarianceMs:networkDropRatio:pacingDropRatio:decodeAvgMs:frameQueueAvg:)
     static func recordVideoAndNetworkSample(
         receivedFps: Double,
         renderedFps: Double,
@@ -176,6 +193,7 @@ final class VLDiagnosticsBridge: NSObject {
         )
     }
 
+    @objc(recordAudioSampleWithQueueFrames:underrunCount:errorCount:)
     static func recordAudioSample(queueFrames: Int, underrunCount: Int, errorCount: Int) {
         DiagnosticsMetricsCollector.shared.recordAudioSample(
             queueFrames: queueFrames,
@@ -184,6 +202,7 @@ final class VLDiagnosticsBridge: NSObject {
         )
     }
 
+    @objc(recordInputSampleWithTouchEventsPerSec:joystickUpdatesPerSec:processingAvgMs:)
     static func recordInputSample(touchEventsPerSec: Int, joystickUpdatesPerSec: Int, processingAvgMs: Double) {
         DiagnosticsMetricsCollector.shared.recordInputSample(
             touchEventsPerSec: touchEventsPerSec,
