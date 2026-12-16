@@ -8,6 +8,7 @@
 //
 
 import Foundation
+import os
 
 /// Immutable runtime snapshot of logging & diagnostics configuration.
 struct LogConfigurationSnapshot: Codable, Equatable {

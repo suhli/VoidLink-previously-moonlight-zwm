@@ -86,7 +86,7 @@ static const int dynamicPorts[numDynamicPorts] = {
             }
             rawAddress = [self calculateBroadcastAddressForIP:rawAddress withSubnetMask:subnetMask];
         }
-        if (vl_log_is_enabled(VL_LOG_DEBUG, "host.wol")) {
+        if (vl_log_is_enabled(VL_LOG_LEVEL_DEBUG, "host.wol")) {
             VLLog(LOG_D, "host.wol", @"wol.target.resolved", @"WOL target candidate: kind=%@ target=%@ basePort=%u",
                   candidateKind, [VLDiagnosticsBridge anonymizeHost:rawAddress ?: @""], basePort);
         }
@@ -171,7 +171,7 @@ static const int dynamicPorts[numDynamicPorts] = {
 
 + (NSData*) macStringToBytes:(NSString*)mac {
     NSString* macString = [mac stringByReplacingOccurrencesOfString:@":" withString:@""];
-    if (vl_log_is_enabled(VL_LOG_DEBUG, "host.wol")) {
+    if (vl_log_is_enabled(VL_LOG_LEVEL_DEBUG, "host.wol")) {
         VLLog(LOG_D, "host.wol", @"wol.payload.mac", @"Building WOL payload for %@", [VLDiagnosticsBridge anonymizeMAC:mac ?: @""]);
     }
     return [Utils hexToBytes:macString];

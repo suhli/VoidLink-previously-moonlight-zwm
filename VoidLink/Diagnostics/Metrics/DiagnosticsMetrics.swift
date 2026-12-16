@@ -10,6 +10,7 @@
 
 import Foundation
 import MachO
+import os
 
 struct NetworkMetricSample: Equatable {
     let timestamp: String

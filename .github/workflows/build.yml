@@ -488,6 +488,9 @@ jobs:
         run: |
           set -euo pipefail
 
+          archive_log="$PWD/build/xcodebuild-archive.log"
+          mkdir -p "$PWD/build"
+          set +e
           xcodebuild archive \
             -project VoidLink.xcodeproj \
             -scheme VoidLink \
@@ -522,7 +525,14 @@ jobs:
             CODE_SIGN_ENTITLEMENTS="" \
             DEVELOPMENT_TEAM="" \
             PROVISIONING_PROFILE="" \
-            PROVISIONING_PROFILE_SPECIFIER=""
+            PROVISIONING_PROFILE_SPECIFIER="" 2>&1 | tee "$archive_log"
+          archive_status="${PIPESTATUS[0]}"
+          set -e
+          if [[ "$archive_status" -ne 0 ]]; then
+            echo "=== Compiler / Build Errors Summary ==="
+            grep -nE '(: error:|: fatal error:|Undefined symbols|ld: symbol|ld: framework|ld: library)' "$archive_log" | head -n 120 || true
+            exit "$archive_status"
+          fi
 
       - name: Package Unsigned IPA, verify bundle, and generate SHA256
         id: package

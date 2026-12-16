@@ -9,6 +9,7 @@
 
 import CommonCrypto
 import Foundation
+import Security
 
 // MARK: - Schema Version
 

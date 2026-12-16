@@ -471,7 +471,7 @@ final class DiagnosticsLoggingTests: XCTestCase {
         )
         logger.stopDiagnosticSession(reason: "done_1")
 
-        let diag2 = logger.startDiagnosticSession(globalLevel: .debug, durationMinutes: 5, enableMetrics: true)
+        _ = logger.startDiagnosticSession(globalLevel: .debug, durationMinutes: 5, enableMetrics: true)
         logger.debug(.inputTouch, event: "test.diag2.only", "Inside session 2")
         _ = logger.addMarker(kind: "stutter", label: "Marker 2", note: nil)
         logger.stopDiagnosticSession(reason: "done_2")
@@ -542,7 +542,7 @@ final class DiagnosticsLoggingTests: XCTestCase {
         let manifest = try JSONDecoder().decode(DiagnosticsManifest.self, from: try XCTUnwrap(entries["diagnostics/manifest.json"]))
         XCTAssertEqual(manifest.releaseVersion, "Unknown", "Historical logs without saved metadata must NOT inherit current app version")
         XCTAssertNil(manifest.gitCommitSHA, "Historical logs without saved metadata must NOT inherit current Git SHA")
-        XCTAssertEqual(manifest.buildMetadataSource, "unknown_historical_missing")
+        XCTAssertEqual(manifest.buildMetadataSource, "historical_metadata_unavailable")
     }
 
     // MARK: - 7. Context-Aware Duplicate Aggregation & Timed Flush

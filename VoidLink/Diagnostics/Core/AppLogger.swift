@@ -14,6 +14,7 @@
 //
 
 import Foundation
+import os
 
 struct LogRuntimeDiagnosticsStats: Equatable {
     let totalAcceptedCount: UInt64

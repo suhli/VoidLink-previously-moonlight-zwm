@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import os
 
 // MARK: - Centralized Capacity & Retention Policies
 

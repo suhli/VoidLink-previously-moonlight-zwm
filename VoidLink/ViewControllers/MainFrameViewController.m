@@ -786,7 +786,7 @@ static NSMutableSet* hostList;
 
 
 - (void) noneUserInitiatedHostAction:(TemporaryHost *)host view:(UIView *)view {
-    if (vl_log_is_enabled(VL_LOG_DEBUG, "ui.interaction")) {
+    if (vl_log_is_enabled(VL_LOG_LEVEL_DEBUG, "ui.interaction")) {
         VLLog(LOG_D, "ui.interaction", @"main_frame.host.clicked", @"Clicked host: %@", [VLDiagnosticsBridge anonymizeHost:host.name ?: @""]);
     }
     _selectedHost = host;
