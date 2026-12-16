@@ -1,9 +1,11 @@
 //
-//  NativeLogBridge.mm
+//  NativeLogBridge.m
 //  VoidLink
 //
-//  Lock-free atomic fast-path filtering, pre-format bounded rate-limit table,
+//  Lock-free C11 atomic fast-path filtering, pre-format bounded rate-limit table,
 //  pre-format Moonlight Common C classifier, and non-blocking RT numeric ring buffer.
+//  Implemented in pure Objective-C (not Objective-C++) so `#import "VoidLink-Swift.h"`
+//  remains compatible with `@import` directives in bridged ObjC headers without `-fcxx-modules`.
 //  Licensed under GPL-3.0 (see LICENSE.txt).
 //
 
@@ -12,21 +14,27 @@
 #import <os/lock.h>
 #import <QuartzCore/QuartzCore.h>
 
-#include <atomic>
-#include <cstdio>
-#include <cstring>
-#include <cstdint>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 
-static std::atomic<int32_t> g_vl_fast_min_level(VL_LOG_LEVEL_INFO);
+static _Atomic(int32_t) g_vl_fast_min_level = VL_LOG_LEVEL_INFO;
 
 // Bounded, fixed-slot native pre-format rate-limit cache (zero heap allocations on hot paths!)
-static constexpr size_t kNativeRateLimitSlots = 128;
-struct NativeRateLimitSlot {
+enum {
+    kNativeRateLimitSlots = 128,
+    kNativeRTRingCap = 128,
+};
+
+typedef struct {
     uint64_t keyHash;
     double lastTimestamp;
-};
+} NativeRateLimitSlot;
+
 static os_unfair_lock g_vl_rate_lock = OS_UNFAIR_LOCK_INIT;
-static NativeRateLimitSlot g_vl_rate_slots[kNativeRateLimitSlots] = {};
+static NativeRateLimitSlot g_vl_rate_slots[kNativeRateLimitSlots] = { { 0, 0.0 } };
 
 static uint64_t vl_fnv1a_pair(const char *a, const char *b) {
     uint64_t h = 14695981039346656037ULL;
@@ -86,11 +94,11 @@ static bool vl_check_native_rate_limit(const char *category, const char *rateKey
 }
 
 void vl_log_set_fast_min_level(int32_t min_level) {
-    g_vl_fast_min_level.store(min_level, std::memory_order_relaxed);
+    atomic_store_explicit(&g_vl_fast_min_level, min_level, memory_order_relaxed);
 }
 
 bool vl_log_is_enabled(int32_t level, const char * _Nullable category) {
-    int32_t floorLevel = g_vl_fast_min_level.load(std::memory_order_relaxed);
+    int32_t floorLevel = atomic_load_explicit(&g_vl_fast_min_level, memory_order_relaxed);
     if (level < floorLevel) {
         return false;
     }
@@ -125,7 +133,7 @@ void vl_log_emit_c(
     const char * _Nullable source_file,
     int32_t source_line
 ) {
-    if (level < g_vl_fast_min_level.load(std::memory_order_relaxed)) {
+    if (level < atomic_load_explicit(&g_vl_fast_min_level, memory_order_relaxed)) {
         return;
     }
     @autoreleasepool {
@@ -181,15 +189,15 @@ void vl_log_emit_c_rate_limited(
 }
 
 // Strict real-time non-blocking C ring buffer (fixed POD records, try-lock only, background drain)
-static constexpr size_t kNativeRTRingCap = 128;
-struct NativeRTRecord {
+typedef struct {
     int32_t level;
     char category[40];
     char event[56];
     int64_t code1;
     int64_t code2;
     double value;
-};
+} NativeRTRecord;
+
 static os_unfair_lock g_vl_rt_lock = OS_UNFAIR_LOCK_INIT;
 static NativeRTRecord g_vl_rt_ring[kNativeRTRingCap];
 static size_t g_vl_rt_head = 0;
@@ -246,7 +254,7 @@ void vl_log_emit_rt_numeric(
     int64_t code2,
     double value_double
 ) {
-    if (level < g_vl_fast_min_level.load(std::memory_order_relaxed)) {
+    if (level < atomic_load_explicit(&g_vl_fast_min_level, memory_order_relaxed)) {
         return;
     }
     if (!os_unfair_lock_trylock(&g_vl_rt_lock)) {
@@ -260,15 +268,15 @@ void vl_log_emit_rt_numeric(
         writeIdx = g_vl_rt_head;
         g_vl_rt_head = (g_vl_rt_head + 1) % kNativeRTRingCap;
     }
-    NativeRTRecord &slot = g_vl_rt_ring[writeIdx];
-    slot.level = level;
-    std::strncpy(slot.category, category ? category : "performance", sizeof(slot.category) - 1);
-    slot.category[sizeof(slot.category) - 1] = '\0';
-    std::strncpy(slot.event, event ? event : "rt.event", sizeof(slot.event) - 1);
-    slot.event[sizeof(slot.event) - 1] = '\0';
-    slot.code1 = code1;
-    slot.code2 = code2;
-    slot.value = value_double;
+    NativeRTRecord *slot = &g_vl_rt_ring[writeIdx];
+    slot->level = level;
+    strncpy(slot->category, category ? category : "performance", sizeof(slot->category) - 1);
+    slot->category[sizeof(slot->category) - 1] = '\0';
+    strncpy(slot->event, event ? event : "rt.event", sizeof(slot->event) - 1);
+    slot->event[sizeof(slot->event) - 1] = '\0';
+    slot->code1 = code1;
+    slot->code2 = code2;
+    slot->value = value_double;
 
     bool shouldSchedule = false;
     if (!g_vl_rt_drain_scheduled) {
@@ -293,28 +301,28 @@ static int32_t vl_preclassify_moonlight_format(const char *fmt) {
         return VL_LOG_LEVEL_DEBUG;
     }
     // High-frequency verbose packet/jitter/FEC chatter in moonlight-common-c -> DEBUG (skip vsnprintf when OFF!)
-    if (std::strstr(fmt, "Duplicate packet") != nullptr ||
-        std::strstr(fmt, "Out of order") != nullptr ||
-        std::strstr(fmt, "Discarding") != nullptr ||
-        std::strstr(fmt, "Received OOS") != nullptr ||
-        std::strstr(fmt, "FEC ") != nullptr ||
-        std::strstr(fmt, "Packet ") != nullptr ||
-        std::strstr(fmt, "Ping ") != nullptr) {
+    if (strstr(fmt, "Duplicate packet") != NULL ||
+        strstr(fmt, "Out of order") != NULL ||
+        strstr(fmt, "Discarding") != NULL ||
+        strstr(fmt, "Received OOS") != NULL ||
+        strstr(fmt, "FEC ") != NULL ||
+        strstr(fmt, "Packet ") != NULL ||
+        strstr(fmt, "Ping ") != NULL) {
         return VL_LOG_LEVEL_DEBUG;
     }
-    if (std::strstr(fmt, "Failed") != nullptr ||
-        std::strstr(fmt, "failed") != nullptr ||
-        std::strstr(fmt, "Terminating") != nullptr ||
-        std::strstr(fmt, "error") != nullptr ||
-        std::strstr(fmt, "Error") != nullptr) {
+    if (strstr(fmt, "Failed") != NULL ||
+        strstr(fmt, "failed") != NULL ||
+        strstr(fmt, "Terminating") != NULL ||
+        strstr(fmt, "error") != NULL ||
+        strstr(fmt, "Error") != NULL) {
         return VL_LOG_LEVEL_WARN;
     }
-    if (std::strstr(fmt, "RTSP") != nullptr ||
-        std::strstr(fmt, "handshake") != nullptr ||
-        std::strstr(fmt, "Video stream") != nullptr ||
-        std::strstr(fmt, "Audio stream") != nullptr ||
-        std::strstr(fmt, "Control stream") != nullptr ||
-        std::strstr(fmt, "IDR") != nullptr) {
+    if (strstr(fmt, "RTSP") != NULL ||
+        strstr(fmt, "handshake") != NULL ||
+        strstr(fmt, "Video stream") != NULL ||
+        strstr(fmt, "Audio stream") != NULL ||
+        strstr(fmt, "Control stream") != NULL ||
+        strstr(fmt, "IDR") != NULL) {
         return VL_LOG_LEVEL_INFO;
     }
     return -1;
@@ -324,17 +332,17 @@ static int32_t vl_classify_moonlight_c_level(const char *msg) {
     if (!msg || msg[0] == '\0') {
         return VL_LOG_LEVEL_DEBUG;
     }
-    if (std::strstr(msg, "Failed") != nullptr ||
-        std::strstr(msg, "failed") != nullptr ||
-        std::strstr(msg, "Terminating") != nullptr) {
+    if (strstr(msg, "Failed") != NULL ||
+        strstr(msg, "failed") != NULL ||
+        strstr(msg, "Terminating") != NULL) {
         return VL_LOG_LEVEL_WARN;
     }
-    if (std::strstr(msg, "RTSP") != nullptr ||
-        std::strstr(msg, "handshake") != nullptr ||
-        std::strstr(msg, "IDR") != nullptr ||
-        std::strstr(msg, "Video stream") != nullptr ||
-        std::strstr(msg, "Audio stream") != nullptr ||
-        std::strstr(msg, "Control stream") != nullptr) {
+    if (strstr(msg, "RTSP") != NULL ||
+        strstr(msg, "handshake") != NULL ||
+        strstr(msg, "IDR") != NULL ||
+        strstr(msg, "Video stream") != NULL ||
+        strstr(msg, "Audio stream") != NULL ||
+        strstr(msg, "Control stream") != NULL) {
         return VL_LOG_LEVEL_INFO;
     }
     return VL_LOG_LEVEL_DEBUG;
@@ -346,7 +354,7 @@ void vl_log_moonlight_c_vprintf(const char * _Nonnull format, va_list args) {
     }
     // 1. Pre-format gate for known format strings: skip vsnprintf completely when disabled!
     int32_t preLevel = vl_preclassify_moonlight_format(format);
-    if (preLevel >= 0 && preLevel < g_vl_fast_min_level.load(std::memory_order_relaxed)) {
+    if (preLevel >= 0 && preLevel < atomic_load_explicit(&g_vl_fast_min_level, memory_order_relaxed)) {
         return;
     }
 
@@ -354,12 +362,12 @@ void vl_log_moonlight_c_vprintf(const char * _Nonnull format, va_list args) {
     char stackBuf[512];
     va_list argsCopy;
     va_copy(argsCopy, args);
-    int written = std::vsnprintf(stackBuf, sizeof(stackBuf), format, argsCopy);
+    int written = vsnprintf(stackBuf, sizeof(stackBuf), format, argsCopy);
     va_end(argsCopy);
     if (written <= 0) {
         return;
     }
-    size_t len = std::strlen(stackBuf);
+    size_t len = strlen(stackBuf);
     while (len > 0 && (stackBuf[len - 1] == '\n' || stackBuf[len - 1] == '\r')) {
         stackBuf[--len] = '\0';
     }
@@ -368,7 +376,7 @@ void vl_log_moonlight_c_vprintf(const char * _Nonnull format, va_list args) {
     }
 
     int32_t mappedLevel = (preLevel >= 0) ? preLevel : vl_classify_moonlight_c_level(stackBuf);
-    if (mappedLevel < g_vl_fast_min_level.load(std::memory_order_relaxed)) {
+    if (mappedLevel < atomic_load_explicit(&g_vl_fast_min_level, memory_order_relaxed)) {
         return;
     }
     // Rate-limit repetitive unclassified DEBUG chatter from moonlight-common-c using format pointer as key
@@ -406,7 +414,7 @@ void vl_log_objc_vformat(
     NSString *format,
     va_list args
 ) {
-    if (level < g_vl_fast_min_level.load(std::memory_order_relaxed)) {
+    if (level < atomic_load_explicit(&g_vl_fast_min_level, memory_order_relaxed)) {
         return;
     }
     NSString *resolvedCategory = (category.length > 0) ? category : @"diagnostics";
@@ -440,7 +448,7 @@ void vl_log_objc_format(
     NSString *format,
     ...
 ) {
-    if (level < g_vl_fast_min_level.load(std::memory_order_relaxed)) {
+    if (level < atomic_load_explicit(&g_vl_fast_min_level, memory_order_relaxed)) {
         return;
     }
     va_list args;

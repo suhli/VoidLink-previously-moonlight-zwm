@@ -478,6 +478,28 @@ final class VLDiagnosticsBridge: NSObject {
             res = check_xcode_project_and_resources(root)
             self.assertTrue(any(d.rule_id == "build-openssl-configure-split-arch" for d in res.diagnostics))
 
+    def test_objcpp_importing_swift_header_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write(
+                root,
+                "VoidLink/Diagnostics/Bridge/NativeLogBridge.h",
+                "typedef enum { VL_LOG_LEVEL_INFO = 2 } VLLogLevel;\nvoid vl_log_c(int x);\n",
+            )
+            bad_mm = _write(
+                root,
+                "VoidLink/Diagnostics/Bridge/BadBridge.mm",
+                '#import "VoidLink-Swift.h"\n',
+            )
+            good_m = _write(
+                root,
+                "VoidLink/Diagnostics/Bridge/GoodBridge.m",
+                '#import "VoidLink-Swift.h"\n',
+            )
+            res = check_objc_enums_and_macros(root, [bad_mm, good_m])
+            hits = [(d.file, d.rule_id) for d in res.diagnostics if d.rule_id == "objcpp-imports-swift-header"]
+            self.assertEqual(hits, [("VoidLink/Diagnostics/Bridge/BadBridge.mm", "objcpp-imports-swift-header")])
+
 
 if __name__ == "__main__":
     unittest.main()

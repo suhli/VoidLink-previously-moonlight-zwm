@@ -28,7 +28,7 @@ VoidLink/Diagnostics/
 ├── Bridge/
 │   ├── NativeLogBridge.h         # Pure C ABI (fast floor gate, pre-format rate limiter, RT numeric POD path,
 │   │                             # Moonlight C bridge, future Rust FFI entry point)
-│   ├── NativeLogBridge.mm        # Lock-free atomic fast-path min-level gate, fixed-slot native rate limiter,
+│   ├── NativeLogBridge.m        # Lock-free atomic fast-path min-level gate, fixed-slot native rate limiter,
 │   │                             # trylock 128-slot RT POD ring, pre-format Moonlight C classifier
 │   └── DiagnosticsObjCBridge.swift # @objc VLDiagnosticsBridge facade for ObjC callers & lifecycle hooks
 ├── Metrics/
@@ -48,7 +48,7 @@ VoidLink/Diagnostics/
 
 ```text
 Swift (AppLogger.shared)     ──► fast floor check ──► snapshot check ──► pre-eval rate limit ──► @autoclosure eval
-ObjC / C (VLLog / VLLogRL)   ──► atomic floor + fixed-slot rate limit (BEFORE format!) ──► NativeLogBridge.mm
+ObjC / C (VLLog / VLLogRL)   ──► atomic floor + fixed-slot rate limit (BEFORE format!) ──► NativeLogBridge.m
 RT Audio/Video/Net Callbacks ──► emitRealtimeNumericEvent / vl_log_emit_rt_numeric (trylock POD ring, 0 heap/I/O)
 Moonlight Common C           ──► ClLogMessage ──► vl_log_moonlight_c_vprintf (pre-classify before vsnprintf)
                                                                                  │

@@ -176,8 +176,8 @@ def check_objc_enums_and_macros(
                 )
 
         # 2) Check all vl_log_* function invocations against NativeLogBridge.h declarations
-        #    (skip NativeLogBridge.mm itself where internal static helpers may be defined)
-        if not rel.endswith(("NativeLogBridge.h", "NativeLogBridge.mm")):
+        #    (skip NativeLogBridge.{h,m,mm} itself where internal static helpers may be defined)
+        if not rel.endswith(("NativeLogBridge.h", "NativeLogBridge.m", "NativeLogBridge.mm")):
             for m in re.finditer(r"\b(vl_log_[a-z0-9_]+)\s*\(", clean):
                 fn = m.group(1)
                 if fn not in valid_vl_funcs:
@@ -279,6 +279,26 @@ def check_objc_enums_and_macros(
                             hint='Wrap the #ifdef __OBJC__ function declarations in `#ifdef __cplusplus extern "C" { #endif ... #ifdef __cplusplus } #endif`.',
                         )
                     )
+
+        # 6) Objective-C++ (.mm) files must NOT `#import "VoidLink-Swift.h"` when C++ modules
+        #    are disabled, because bridged Objective-C headers (e.g. VideoDecoderRenderer.h,
+        #    HapticContext.h, VoidController.h) use `@import` which fails under Objective-C++.
+        if path.suffix.lower() == ".mm":
+            m_swift = re.search(r'(?m)^[ \t]*#\s*(?:import|include)\s+"VoidLink-Swift\.h"', raw)
+            if m_swift:
+                line, col = _line_col_at(raw, m_swift.start())
+                diags.append(
+                    Diagnostic(
+                        file=rel,
+                        line=line,
+                        column=col,
+                        severity=Severity.ERROR,
+                        tool="project-analyzer",
+                        rule_id="objcpp-imports-swift-header",
+                        message="Objective-C++ (.mm) file imports 'VoidLink-Swift.h', which transitively pulls '@import' directives and fails when C++ modules (-fcxx-modules) are disabled.",
+                        hint="Convert the Swift-bridging implementation to pure Objective-C (.m) or isolate C++ code in a separate .mm file that does not import VoidLink-Swift.h.",
+                    )
+                )
 
     elapsed = time.perf_counter() - t0
     err_count = sum(1 for d in diags if d.severity == Severity.ERROR)

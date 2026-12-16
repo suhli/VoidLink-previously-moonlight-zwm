@@ -348,8 +348,8 @@
 		E1C000030000000000000003 /* AppLogger.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C000030000000000000001 /* AppLogger.swift */; };
 		E1C000040000000000000002 /* LogStorageManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C000040000000000000001 /* LogStorageManager.swift */; };
 		E1C000040000000000000003 /* LogStorageManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C000040000000000000001 /* LogStorageManager.swift */; };
-		E1C000060000000000000002 /* NativeLogBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = E1C000060000000000000001 /* NativeLogBridge.mm */; };
-		E1C000060000000000000003 /* NativeLogBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = E1C000060000000000000001 /* NativeLogBridge.mm */; };
+		E1C000060000000000000002 /* NativeLogBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = E1C000060000000000000001 /* NativeLogBridge.m */; };
+		E1C000060000000000000003 /* NativeLogBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = E1C000060000000000000001 /* NativeLogBridge.m */; };
 		E1C000070000000000000002 /* DiagnosticsObjCBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C000070000000000000001 /* DiagnosticsObjCBridge.swift */; };
 		E1C000070000000000000003 /* DiagnosticsObjCBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C000070000000000000001 /* DiagnosticsObjCBridge.swift */; };
 		E1C000080000000000000002 /* DiagnosticsMetrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C000080000000000000001 /* DiagnosticsMetrics.swift */; };
@@ -714,7 +714,7 @@
 		E1C000030000000000000001 /* AppLogger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLogger.swift; sourceTree = "<group>"; };
 		E1C000040000000000000001 /* LogStorageManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogStorageManager.swift; sourceTree = "<group>"; };
 		E1C000050000000000000001 /* NativeLogBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = NativeLogBridge.h; sourceTree = "<group>"; };
-		E1C000060000000000000001 /* NativeLogBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = NativeLogBridge.mm; sourceTree = "<group>"; };
+		E1C000060000000000000001 /* NativeLogBridge.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = NativeLogBridge.m; sourceTree = "<group>"; };
 		E1C000070000000000000001 /* DiagnosticsObjCBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsObjCBridge.swift; sourceTree = "<group>"; };
 		E1C000080000000000000001 /* DiagnosticsMetrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsMetrics.swift; sourceTree = "<group>"; };
 		E1C000090000000000000001 /* DiagnosticsExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsExporter.swift; sourceTree = "<group>"; };
@@ -1116,7 +1116,7 @@
 			isa = PBXGroup;
 			children = (
 				E1C000050000000000000001 /* NativeLogBridge.h */,
-				E1C000060000000000000001 /* NativeLogBridge.mm */,
+				E1C000060000000000000001 /* NativeLogBridge.m */,
 				E1C000070000000000000001 /* DiagnosticsObjCBridge.swift */,
 			);
 			path = Bridge;
@@ -1764,7 +1764,7 @@
 				E1C000020000000000000003 /* LogConfiguration.swift in Sources */,
 				E1C000030000000000000003 /* AppLogger.swift in Sources */,
 				E1C000040000000000000003 /* LogStorageManager.swift in Sources */,
-				E1C000060000000000000003 /* NativeLogBridge.mm in Sources */,
+				E1C000060000000000000003 /* NativeLogBridge.m in Sources */,
 				E1C000070000000000000003 /* DiagnosticsObjCBridge.swift in Sources */,
 				E1C000080000000000000003 /* DiagnosticsMetrics.swift in Sources */,
 				E1C000090000000000000003 /* DiagnosticsExporter.swift in Sources */,
@@ -1938,7 +1938,7 @@
 				E1C000020000000000000002 /* LogConfiguration.swift in Sources */,
 				E1C000030000000000000002 /* AppLogger.swift in Sources */,
 				E1C000040000000000000002 /* LogStorageManager.swift in Sources */,
-				E1C000060000000000000002 /* NativeLogBridge.mm in Sources */,
+				E1C000060000000000000002 /* NativeLogBridge.m in Sources */,
 				E1C000070000000000000002 /* DiagnosticsObjCBridge.swift in Sources */,
 				E1C000080000000000000002 /* DiagnosticsMetrics.swift in Sources */,
 				E1C000090000000000000002 /* DiagnosticsExporter.swift in Sources */,

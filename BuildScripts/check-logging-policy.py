@@ -27,7 +27,7 @@ REQUIRED_FILES = [
     "VoidLink/Diagnostics/Core/AppLogger.swift",
     "VoidLink/Diagnostics/Core/LogCoreTypes.swift",
     "VoidLink/Diagnostics/Bridge/NativeLogBridge.h",
-    "VoidLink/Diagnostics/Bridge/NativeLogBridge.mm",
+    "VoidLink/Diagnostics/Bridge/NativeLogBridge.m",
     "VoidLinkTests/DiagnosticsLoggingTests.swift",
 ]
 
@@ -41,7 +41,7 @@ STRICT_FILES: List[str] = []
 # Explicit, minimal, documented exceptions (relative POSIX paths / prefixes):
 # - VoidLink/ThirdParty/: third-party inlined source (swift-collections)
 # - VoidLink/ViewControllers/SWRevealViewController.m: third-party inlined MIT library
-# - VoidLink/Diagnostics/Bridge/NativeLogBridge.mm: logger internal bridge implementation
+# - VoidLink/Diagnostics/Bridge/NativeLogBridge.m: logger internal bridge implementation
 # - VoidLink/Diagnostics/Storage/LogStorageManager.swift: self-contained disk-error guard (must not recurse)
 ALLOWLIST_PREFIXES = (
     "VoidLink/ThirdParty/",
@@ -49,7 +49,7 @@ ALLOWLIST_PREFIXES = (
 
 ALLOWLIST_FILES = {
     "VoidLink/ViewControllers/SWRevealViewController.m",
-    "VoidLink/Diagnostics/Bridge/NativeLogBridge.mm",
+    "VoidLink/Diagnostics/Bridge/NativeLogBridge.m",
     "VoidLink/Diagnostics/Storage/LogStorageManager.swift",
 }
 
