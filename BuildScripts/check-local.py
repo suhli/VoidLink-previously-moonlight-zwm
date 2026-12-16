@@ -132,7 +132,7 @@ def _run_python_unit_tests(repo_root: pathlib.Path) -> CheckResult:
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=60,
+        timeout=120,
     )
     combined = (proc.stderr or "") + "\n" + (proc.stdout or "")
     ran_line = next((l.strip() for l in combined.splitlines() if l.strip().startswith("Ran ")), "")
@@ -304,9 +304,12 @@ def run_validation(
     }
     results.sort(key=lambda r: order.get(r.name, 999))
 
-    env_incomplete = any(r.required and r.status == CheckStatus.UNAVAILABLE for r in results)
+    env_incomplete = any(
+        r.required and r.status in (CheckStatus.UNAVAILABLE, CheckStatus.UNSUPPORTED)
+        for r in results
+    )
     has_failure = any(r.status == CheckStatus.FAIL for r in results)
-    exit_code = 1 if (has_failure or env_incomplete) else 0
+    exit_code = 1 if has_failure else (2 if env_incomplete else 0)
 
     report = ValidationReport(
         mode=mode + ("+changed" if incremental else ""),

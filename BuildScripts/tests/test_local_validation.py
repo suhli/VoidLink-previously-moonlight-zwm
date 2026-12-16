@@ -8,7 +8,9 @@ macOS CI failures, without hardcoding filenames or commit SHAs.
 from __future__ import annotations
 
 import json
+import os
 import pathlib
+import stat
 import subprocess
 import sys
 import tempfile
@@ -37,13 +39,18 @@ from local_checks.project_checker import (  # noqa: E402
 )
 from local_checks.swift_checker import run_swift_parse  # noqa: E402
 from local_checks.swift_objc_interop import (  # noqa: E402
+    AST_CACHE_SCHEMA_VERSION,
+    _build_types_from_ast,
+    _parse_swift_dump_sexp,
     run_swift_objc_interop_check,
     synthesize_swift_objc_selector,
 )
 from local_checks.tool_registry import (  # noqa: E402
+    ToolInfo,
     discover_ast_grep,
     discover_clang,
     discover_swiftc,
+    is_windows,
 )
 
 
@@ -1262,10 +1269,340 @@ import UIKit
                 [("VoidLink", [("VoidLink/CustomPanelVC.swift", "sourcecode.swift"), ("VoidLink/HostScreen.m", "sourcecode.c.objc")], {"SDKROOT": "iphoneos", "SWIFT_OBJC_INTERFACE_HEADER_NAME": '"VoidLink-Swift.h"'})],
             )
             res = run_swift_objc_interop_check(root, swiftc, project_paths=[pbx])
-            self.assertEqual(res.status, CheckStatus.PASS, msg=str([d.format_text() for d in res.diagnostics]))
+            self.assertEqual(res.status, CheckStatus.PASS, msg=res.summary + "\n" + "\n".join(res.notes) + "\n" + "\n".join(d.format_text() for d in res.diagnostics))
             self.assertEqual(res.error_count, 0)
             # Explicitly tracks the 2 inherited UIViewController calls (`modalPresentationStyle`, `loadViewIfNeeded`) as unverifiable
             self.assertIn("2 external-superclass call(s) unverifiable without Apple SDK", res.summary)
+
+
+class SwiftObjCInteropFailClosedAndCrossPlatformTests(unittest.TestCase):
+    """Fail-closed error handling, cache invalidation, and cross-version Swift AST format regression tests."""
+
+    @staticmethod
+    def _make_fake_frontend(root: pathlib.Path, name: str, py_script: str) -> ToolInfo:
+        """Creates a real executable wrapper invoking Python (cross-platform Windows .cmd / POSIX sh)."""
+        bin_dir = root / "fake-toolchain" / "usr" / "bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        py_file = bin_dir / f"{name}_impl.py"
+        py_file.write_text(py_script, encoding="utf-8")
+        if is_windows():
+            fe = bin_dir / "swift-frontend.exe"
+            # Note: _resolve_swift_frontend looks for sibling `swift-frontend.exe`; keep fake script as standalone `.cmd`
+            # in its own directory so `_resolve_swift_frontend` falls back to our `.cmd` directly.
+            cmd_dir = root / f"fake-{name}"
+            cmd_dir.mkdir(parents=True, exist_ok=True)
+            wrapper = cmd_dir / f"{name}.cmd"
+            wrapper.write_text(f'@"{sys.executable}" "{py_file}" %*\r\n', encoding="utf-8")
+            _ = fe
+            return ToolInfo(
+                name="swiftc",
+                available=True,
+                path=str(wrapper),
+                version=f"FakeSwift 6.2 ({name})",
+                runtime="native",
+                required=True,
+            )
+        cmd_dir = root / f"fake-{name}"
+        cmd_dir.mkdir(parents=True, exist_ok=True)
+        wrapper = cmd_dir / name
+        wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{py_file}" "$@"\n', encoding="utf-8")
+        wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        return ToolInfo(
+            name="swiftc",
+            available=True,
+            path=str(wrapper),
+            version=f"FakeSwift 6.2 ({name})",
+            runtime="native",
+            required=True,
+        )
+
+    @staticmethod
+    def _make_simple_project(
+        root: pathlib.Path,
+        swift_files: dict[str, str],
+        objc_files: dict[str, str] | None = None,
+    ) -> pathlib.Path:
+        sources: list[tuple[str, str]] = []
+        for rel, content in swift_files.items():
+            _write(root, rel, content)
+            sources.append((rel, "sourcecode.swift"))
+        for rel, content in (objc_files or {}).items():
+            _write(root, rel, content)
+            sources.append((rel, "sourcecode.c.objc"))
+        return SwiftObjCInteropTests._make_multi_target_pbxproj(
+            root,
+            [
+                (
+                    "VoidLink",
+                    sources,
+                    {"SDKROOT": "iphoneos", "SWIFT_OBJC_INTERFACE_HEADER_NAME": '"VoidLink-Swift.h"'},
+                )
+            ],
+        )
+
+    def test_compiler_unavailable_and_missing_binary_never_fail_open(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pbx = self._make_simple_project(root, {"VoidLink/A.swift": "@objc class A: NSObject {}\n"})
+
+            # Case 1: ToolInfo reports unavailable
+            unavail = ToolInfo(name="swiftc", available=False, required=True)
+            res1 = run_swift_objc_interop_check(root, unavail, project_paths=[pbx])
+            self.assertEqual(res1.status, CheckStatus.UNAVAILABLE)
+
+            # Case 2: ToolInfo points to nonexistent binary
+            missing = ToolInfo(
+                name="swiftc",
+                available=True,
+                path=str(root / "does-not-exist" / "swift-frontend"),
+                version="Swift 6.2",
+            )
+            res2 = run_swift_objc_interop_check(root, missing, project_paths=[pbx])
+            self.assertEqual(res2.status, CheckStatus.UNAVAILABLE)
+            self.assertTrue(any(d.rule_id == "swift-ast-compiler-not-found" for d in res2.diagnostics))
+            self.assertFalse((root / ".local-check-cache" / "swift-ast-index").exists())
+
+    def test_compiler_launch_failure_oserror_returns_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pbx = self._make_simple_project(root, {"VoidLink/A.swift": "@objc class A: NSObject {}\n"})
+            # Pointing to a directory (non-executable) triggers PermissionError/OSError on launch across Windows & POSIX
+            bad_exec = root / "not-an-executable-dir"
+            bad_exec.mkdir()
+            broken = ToolInfo(name="swiftc", available=True, path=str(bad_exec), version="Swift 6.2")
+            res = run_swift_objc_interop_check(root, broken, project_paths=[pbx])
+            self.assertEqual(res.status, CheckStatus.UNAVAILABLE)
+            self.assertTrue(
+                any(d.rule_id in {"swift-ast-compiler-launch-failed", "swift-ast-compiler-not-found"} for d in res.diagnostics),
+                msg=str([d.format_text() for d in res.diagnostics]),
+            )
+
+    def test_compiler_timeout_fails_closed_and_skips_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pbx = self._make_simple_project(root, {"VoidLink/Slow.swift": "@objc class Slow: NSObject {}\n"})
+            slow_tool = self._make_fake_frontend(root, "slow", "import time\ntime.sleep(3)\n")
+            res = run_swift_objc_interop_check(root, slow_tool, project_paths=[pbx], timeout_sec=1)
+            self.assertEqual(res.status, CheckStatus.FAIL)
+            self.assertTrue(any(d.rule_id == "swift-ast-compiler-timeout" for d in res.diagnostics))
+            cache_files = list((root / ".local-check-cache" / "swift-ast-index").glob("*.json"))
+            self.assertEqual(cache_files, [])
+
+    def test_compiler_nonzero_exit_fails_closed_and_skips_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pbx = self._make_simple_project(root, {"VoidLink/Crash.swift": "@objc class Crash: NSObject {}\n"})
+            bad_tool = self._make_fake_frontend(
+                root,
+                "nonzero",
+                "import sys\nsys.stderr.write('fatal: internal toolchain error\\n')\nsys.exit(2)\n",
+            )
+            res = run_swift_objc_interop_check(root, bad_tool, project_paths=[pbx])
+            self.assertEqual(res.status, CheckStatus.FAIL)
+            self.assertTrue(any(d.rule_id == "swift-ast-compiler-nonzero-exit" for d in res.diagnostics))
+            self.assertIn("exit=2", res.diagnostics[0].message)
+            self.assertIn("internal toolchain error", res.diagnostics[0].message)
+            cache_files = list((root / ".local-check-cache" / "swift-ast-index").glob("*.json"))
+            self.assertEqual(cache_files, [])
+
+    def test_compiler_unsupported_flag_returns_unsupported_and_skips_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pbx = self._make_simple_project(root, {"VoidLink/A.swift": "@objc class A: NSObject {}\n"})
+            unsup_tool = self._make_fake_frontend(
+                root,
+                "unsup",
+                (
+                    "import sys\n"
+                    "sys.stderr.write(\"error: experimental feature 'ParserASTGen' cannot be enabled in production compiler\\n\")\n"
+                    "sys.exit(1)\n"
+                ),
+            )
+            res = run_swift_objc_interop_check(root, unsup_tool, project_paths=[pbx])
+            self.assertEqual(res.status, CheckStatus.UNSUPPORTED)
+            self.assertTrue(any(d.rule_id == "swift-ast-compiler-unsupported-flag" for d in res.diagnostics))
+            cache_files = list((root / ".local-check-cache" / "swift-ast-index").glob("*.json"))
+            self.assertEqual(cache_files, [])
+
+    def test_compiler_empty_output_fails_closed_and_skips_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pbx = self._make_simple_project(root, {"VoidLink/EmptyOut.swift": "@objc class EmptyOut: NSObject {}\n"})
+            empty_tool = self._make_fake_frontend(root, "empty", "import sys\nsys.exit(0)\n")
+            res = run_swift_objc_interop_check(root, empty_tool, project_paths=[pbx])
+            self.assertEqual(res.status, CheckStatus.FAIL)
+            self.assertTrue(any(d.rule_id == "swift-ast-empty-compiler-output" for d in res.diagnostics))
+            cache_files = list((root / ".local-check-cache" / "swift-ast-index").glob("*.json"))
+            self.assertEqual(cache_files, [])
+
+    def test_compiler_unparseable_ast_fails_closed_and_skips_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pbx = self._make_simple_project(root, {"VoidLink/Garbled.swift": "@objc class Garbled: NSObject {}\n"})
+            garbled_tool = self._make_fake_frontend(
+                root,
+                "garbled",
+                "import sys\nsys.stdout.write('NOT A VALID SWIFT AST DUMP\\n')\nsys.exit(0)\n",
+            )
+            res = run_swift_objc_interop_check(root, garbled_tool, project_paths=[pbx])
+            self.assertEqual(res.status, CheckStatus.FAIL)
+            self.assertTrue(any(d.rule_id == "swift-ast-unparseable-ast" for d in res.diagnostics))
+            cache_files = list((root / ".local-check-cache" / "swift-ast-index").glob("*.json"))
+            self.assertEqual(cache_files, [])
+
+    def test_cross_version_swift_ast_formats_and_stderr_ast_dump(self) -> None:
+        # 1. Swift 5.9/5.10 style S-expression fixture: name before range, inline `access=`, `protocol_decl`, `api_name=`, `non_objc_attr`
+        swift5_source = (
+            "import Foundation\n"
+            "@objcMembers class LegacyBox: NSObject {\n"
+            "    @objc(initWithInMode:) init(inMode: Bool) {}\n"
+            "    private func hidden() {}\n"
+            "    @nonobjc func swiftOnly() {}\n"
+            "    func run(at idx: Int32) {}\n"
+            "}\n"
+            "@objc protocol LegacyProto {\n"
+            "    func ping()\n"
+            "}\n"
+        )
+        swift5_dump = (
+            '(source_file "/Users/runner/LegacyBox.swift"\n'
+            '  (class_decl "LegacyBox" range=[/Users/runner/LegacyBox.swift:2:14 - line:7:1] @objcMembers\n'
+            '    (constructor_decl "init(inMode:)" range=[/Users/runner/LegacyBox.swift:3:28 - line:3:48] @objc(initWithInMode:)\n'
+            '      (parameter_list range=[/Users/runner/LegacyBox.swift:3:32 - line:3:45]\n'
+            '        (parameter "inMode" api_name="inMode")))\n'
+            '    (func_decl "hidden()" range=[/Users/runner/LegacyBox.swift:4:18 - line:4:28] access=private)\n'
+            '    (func_decl "swiftOnly()" range=[/Users/runner/LegacyBox.swift:5:19 - line:5:32]\n'
+            '      (non_objc_attr range=[/Users/runner/LegacyBox.swift:5:5 - line:5:13]))\n'
+            '    (func_decl "run(at:)" range=[/Users/runner/LegacyBox.swift:6:10 - line:6:30]\n'
+            '      (parameter_list range=[/Users/runner/LegacyBox.swift:6:13 - line:6:27]\n'
+            '        (parameter "idx" api_name="at"))))\n'
+            '  (protocol_decl "LegacyProto" range=[/Users/runner/LegacyBox.swift:8:16 - line:10:1] @objc\n'
+            '    (func_decl "ping()" range=[/Users/runner/LegacyBox.swift:9:10 - line:9:16])))\n'
+        )
+        roots, has_sf = _parse_swift_dump_sexp(swift5_dump)
+        self.assertTrue(has_sf)
+        records = _build_types_from_ast(roots, swift5_source.splitlines(), "VoidLink/LegacyBox.swift")
+        by_name = {r.objc_name: r for r in records}
+        self.assertIn("LegacyBox", by_name)
+        self.assertIn("LegacyProto", by_name)
+        box_members = {m.swift_name: m for m in by_name["LegacyBox"].members}
+        self.assertEqual(box_members["init(inMode:)"].selector, "initWithInMode:")
+        self.assertEqual(box_members["run(at:)"].selector, "runAt:")
+        self.assertEqual(box_members["hidden()"].certainty.value, "certain_not_exported")
+        self.assertEqual(box_members["swiftOnly()"].certainty.value, "certain_not_exported")
+
+        # 2. Compiler emitting AST on stderr (rather than stdout) still succeeds end-to-end
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pbx = self._make_simple_project(
+                root,
+                {"VoidLink/LegacyBox.swift": swift5_source},
+                {
+                    "VoidLink/UseLegacy.m": (
+                        '#import "VoidLink-Swift.h"\n'
+                        "void u(void) {\n"
+                        "    LegacyBox *b = [[LegacyBox alloc] initWithInMode:YES];\n"
+                        "    [b runAt:1];\n"
+                        "}\n"
+                    )
+                },
+            )
+            stderr_tool = self._make_fake_frontend(
+                root,
+                "stderr_ast",
+                f"import sys\nsys.stderr.write({swift5_dump!r})\nsys.exit(0)\n",
+            )
+            res = run_swift_objc_interop_check(root, stderr_tool, project_paths=[pbx])
+            self.assertEqual(res.status, CheckStatus.PASS, msg=res.summary + "\n" + "\n".join(d.format_text() for d in res.diagnostics))
+            self.assertIn("Indexed 2 target-scoped Swift @objc type(s)", res.summary)
+
+    def test_legitimate_empty_swift_declarations_passes_with_verified_ast(self) -> None:
+        swiftc = discover_swiftc()
+        if not swiftc.available:
+            self.skipTest("swiftc not installed")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            # Valid Swift file with no @objc classes/protocols — legitimately yields 0 indexed types
+            pbx = self._make_simple_project(
+                root,
+                {"VoidLink/PureHelpers.swift": "// Pure Swift helpers\nimport Foundation\nfunc addOne(_ x: Int) -> Int { x + 1 }\n"},
+            )
+            res = run_swift_objc_interop_check(root, swiftc, project_paths=[pbx])
+            self.assertEqual(res.status, CheckStatus.PASS, msg=res.summary + "\n" + "\n".join(res.notes))
+            self.assertIn("Indexed 0 target-scoped Swift @objc type(s)", res.summary)
+            self.assertTrue(any("AST extraction: 1/1 succeeded" in n for n in res.notes))
+
+    def test_partial_ast_extraction_failure_reports_incomplete_coverage_and_fails(self) -> None:
+        swiftc = discover_swiftc()
+        if not swiftc.available:
+            self.skipTest("swiftc not installed")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pbx = self._make_simple_project(
+                root,
+                {
+                    "VoidLink/GoodType.swift": "import Foundation\n@objcMembers class GoodType: NSObject { static func ok() {} }\n",
+                    "VoidLink/BrokenSyntax.swift": "import Foundation\n@objc class Broken { func oops( {\n",
+                },
+                {
+                    "VoidLink/UseGood.m": '#import "VoidLink-Swift.h"\nvoid f(void) { [GoodType ok]; }\n',
+                },
+            )
+            res = run_swift_objc_interop_check(root, swiftc, project_paths=[pbx])
+            self.assertEqual(res.status, CheckStatus.FAIL)
+            self.assertIn("INCOMPLETE AST coverage (1/2 Swift job(s) succeeded, 1 failed)", res.summary)
+            self.assertTrue(any(d.file == "VoidLink/BrokenSyntax.swift" for d in res.diagnostics))
+
+    def test_corrupt_cache_and_compiler_version_change_invalidate_cache(self) -> None:
+        swiftc = discover_swiftc()
+        if not swiftc.available:
+            self.skipTest("swiftc not installed")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pbx = self._make_simple_project(
+                root,
+                {"VoidLink/CachedType.swift": "import Foundation\n@objcMembers class CachedType: NSObject { static func ping() {} }\n"},
+                {"VoidLink/UseCached.m": '#import "VoidLink-Swift.h"\nvoid f(void) { [CachedType ping]; }\n'},
+            )
+            # 1. Cold run populates cache
+            res1 = run_swift_objc_interop_check(root, swiftc, project_paths=[pbx])
+            self.assertEqual(res1.status, CheckStatus.PASS)
+            self.assertTrue(any("hits=0, misses=1, invalidated=0" in n for n in res1.notes), msg=str(res1.notes))
+
+            # 2. Warm run hits cache
+            res2 = run_swift_objc_interop_check(root, swiftc, project_paths=[pbx])
+            self.assertEqual(res2.status, CheckStatus.PASS)
+            self.assertTrue(any("hits=1, misses=0, invalidated=0" in n for n in res2.notes), msg=str(res2.notes))
+
+            # 3. Corrupt cache JSON on disk -> invalidated and cleanly re-extracted
+            cache_files = list((root / ".local-check-cache" / "swift-ast-index").glob("*.json"))
+            self.assertEqual(len(cache_files), 1)
+            cache_files[0].write_text("{not valid json", encoding="utf-8")
+            res3 = run_swift_objc_interop_check(root, swiftc, project_paths=[pbx])
+            self.assertEqual(res3.status, CheckStatus.PASS)
+            self.assertTrue(any("hits=0, misses=1, invalidated=1" in n for n in res3.notes), msg=str(res3.notes))
+
+            # 4. Tamper schema_version inside cache -> invalidated and cleanly re-extracted
+            data = json.loads(cache_files[0].read_text(encoding="utf-8"))
+            self.assertEqual(data["schema_version"], AST_CACHE_SCHEMA_VERSION)
+            data["schema_version"] = "v0-stale"
+            cache_files[0].write_text(json.dumps(data), encoding="utf-8")
+            res4 = run_swift_objc_interop_check(root, swiftc, project_paths=[pbx])
+            self.assertEqual(res4.status, CheckStatus.PASS)
+            self.assertTrue(any("hits=0, misses=1, invalidated=1" in n for n in res4.notes), msg=str(res4.notes))
+
+            # 5. Compiler version change -> cache miss (new cache key), never reuses old compiler's AST
+            upgraded_swiftc = ToolInfo(
+                name="swiftc",
+                available=True,
+                path=swiftc.path,
+                version=(swiftc.version or "Swift") + " [upgraded-test]",
+                runtime=swiftc.runtime,
+                required=True,
+            )
+            res5 = run_swift_objc_interop_check(root, upgraded_swiftc, project_paths=[pbx])
+            self.assertEqual(res5.status, CheckStatus.PASS)
+            self.assertTrue(any("hits=0, misses=1" in n for n in res5.notes), msg=str(res5.notes))
 
 
 if __name__ == "__main__":

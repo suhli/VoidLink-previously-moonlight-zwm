@@ -48,6 +48,10 @@ def is_windows() -> bool:
     return platform.system().lower() == "windows"
 
 
+def is_macos() -> bool:
+    return platform.system().lower() == "darwin"
+
+
 def host_description() -> str:
     return f"{platform.system()} {platform.release()} ({platform.machine()})"
 
@@ -78,6 +82,31 @@ def _run_version(cmd: List[str], timeout: int = 10) -> Tuple[bool, str]:
         return False, ""
 
 
+def _xcrun_find(tool_name: str, timeout: int = 10) -> Optional[pathlib.Path]:
+    """Resolves a developer tool via `xcrun --find` on macOS (honors DEVELOPER_DIR and TOOLCHAINS)."""
+    if not is_macos():
+        return None
+    xcrun = shutil.which("xcrun") or "/usr/bin/xcrun"
+    if not pathlib.Path(xcrun).is_file():
+        return None
+    try:
+        proc = subprocess.run(
+            [xcrun, "--find", tool_name],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+        if proc.returncode == 0:
+            found = pathlib.Path(proc.stdout.strip())
+            if found.is_file():
+                return found
+    except Exception:
+        pass
+    return None
+
+
 def _candidate_swift_bins() -> List[pathlib.Path]:
     candidates: List[pathlib.Path] = []
     if is_windows():
@@ -98,10 +127,29 @@ def _candidate_swift_bins() -> List[pathlib.Path]:
                     exe = child / "usr" / "bin" / "swiftc.exe"
                     if exe.is_file():
                         candidates.append(exe)
+    elif is_macos():
+        # Prefer the real toolchain binary inside DEVELOPER_DIR / active Xcode over the `/usr/bin/swiftc` shim
+        xcrun_swiftc = _xcrun_find("swiftc")
+        if xcrun_swiftc is not None:
+            candidates.append(xcrun_swiftc)
+        dev_dir = os.environ.get("DEVELOPER_DIR", "").strip()
+        if dev_dir:
+            dev_swiftc = pathlib.Path(dev_dir) / "Toolchains" / "XcodeDefault.xctoolchain" / "usr" / "bin" / "swiftc"
+            if dev_swiftc.is_file():
+                candidates.append(dev_swiftc)
     on_path = shutil.which("swiftc")
     if on_path:
         candidates.append(pathlib.Path(on_path))
-    return candidates
+
+    # Deduplicate while preserving priority order
+    seen: set[str] = set()
+    unique: List[pathlib.Path] = []
+    for c in candidates:
+        key = str(c).lower() if is_windows() else str(c)
+        if key not in seen:
+            seen.add(key)
+            unique.append(c)
+    return unique
 
 
 def discover_swiftc() -> ToolInfo:

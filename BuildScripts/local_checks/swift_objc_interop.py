@@ -1,12 +1,15 @@
 """Compiler-AST-backed, target- and platform-aware Swift <-> Objective-C interop analyzer.
 
-Uses the official Swift compiler (`swift-frontend -dump-parse -enable-experimental-feature ParserASTGen`)
-per platform target triple (`arm64-apple-ios14.0` / `arm64-apple-tvos16.0`) to build a structured
-cross-file Swift-to-Objective-C interface index implementing Swift's exact selector synthesis rules
+Uses the official Swift compiler frontend (`swift-frontend -frontend -dump-parse -swift-version 5`)
+per platform target triple (`arm64-apple-ios*` / `arm64-apple-tvos*`) with line-preserving Swift
+`#if` platform filtering (requiring zero experimental compiler flags so production macOS Xcode,
+Windows, Linux, and WSL Swift toolchains all work identically) to build a structured cross-file
+Swift-to-Objective-C interface index implementing Swift's exact selector synthesis rules
 (`swiftlang/swift/lib/AST/Decl.cpp` + `PartsOfSpeech.def` 30-word preposition list).
 
 Verifies Objective-C call sites against the index scoped by Xcode Target Membership and platform
-conditional compilation (`#if os(tvOS)` vs `#if TARGET_OS_TV`), while cleanly separating:
+conditional compilation (`#if os(tvOS)` vs `#if TARGET_OS_TV`), while failing closed on any
+compiler, invocation, timeout, or AST parse error and cleanly separating:
   - Definite compile errors (mismatched selectors, preposition rule errors, omitted default args,
     class vs instance confusion, private/non-ObjC-representable members, wrong target/platform)
   - Verified exported Swift interfaces (explicit & implicit selectors, extensions, inheritance, properties)
@@ -22,6 +25,7 @@ import hashlib
 import json
 import pathlib
 import re
+import shlex
 import subprocess
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
@@ -37,7 +41,10 @@ from .objcpp_checker import (
 )
 from .project_checker import strip_c_like_comments_and_strings
 from .swift_checker import _resolve_swift_frontend
-from .tool_registry import ToolInfo
+from .tool_registry import ToolInfo, host_description
+
+AST_CACHE_SCHEMA_VERSION = "v4"
+AST_DUMP_FLAGS_SIGNATURE = "-frontend -dump-parse -swift-version 5 -stdin"
 
 # Exact 30-word preposition list from `swiftlang/swift/lib/Basic/PartsOfSpeech.def`
 SWIFT_OBJC_PREPOSITIONS: frozenset[str] = frozenset({
@@ -306,11 +313,241 @@ class SExpNode:
     children: List["SExpNode"] = field(default_factory=list)
 
 
-def _parse_swift_dump_sexp(dump_text: str) -> List[SExpNode]:
+class ASTExtractionStatus(str, Enum):
+    OK = "ok"
+    FILE_READ_FAILED = "file_read_failed"
+    COMPILER_NOT_FOUND = "compiler_not_found"
+    COMPILER_LAUNCH_FAILED = "compiler_launch_failed"
+    COMPILER_TIMEOUT = "compiler_timeout"
+    COMPILER_UNSUPPORTED_FLAG = "compiler_unsupported_flag"
+    SOURCE_SYNTAX_ERROR = "source_syntax_error"
+    COMPILER_NONZERO_EXIT = "compiler_nonzero_exit"
+    EMPTY_COMPILER_OUTPUT = "empty_compiler_output"
+    UNPARSEABLE_AST = "unparseable_ast"
+
+
+@dataclass
+class SwiftASTExtractionResult:
+    file_rel: str
+    target_triple: str
+    status: ASTExtractionStatus
+    records: List[ExportedTypeRecord] = field(default_factory=list)
+    command: List[str] = field(default_factory=list)
+    exit_code: Optional[int] = None
+    stdout_excerpt: str = ""
+    stderr_excerpt: str = ""
+    error_message: str = ""
+    cache_hit: bool = False
+    cache_invalidated: bool = False
+
+
+def _parse_swift_version_tuple(version_str: Optional[str]) -> Tuple[int, int]:
+    if not version_str:
+        return (6, 0)
+    m = re.search(r"(?:Swift\s+version|swift-)(\d+)\.(\d+)", version_str, re.I)
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    m2 = re.search(r"(\d+)\.(\d+)", version_str)
+    if m2:
+        return int(m2.group(1)), int(m2.group(2))
+    return (6, 0)
+
+
+def _eval_swift_if_expr(
+    expr: str,
+    platform: str,
+    active_defines: Set[str],
+    swift_ver: Tuple[int, int],
+) -> Optional[bool]:
+    """Evaluates Swift `#if` / `#elseif` boolean expressions for iOS/tvOS targets."""
+    tokens = re.findall(
+        r"&&|\|\||!|\(|\)|(?:os|canImport|targetEnvironment|compiler|swift|arch)\s*\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*",
+        expr,
+    )
+    if not tokens:
+        return None
+    pos = 0
+
+    def eval_atom(tok: str) -> Optional[bool]:
+        t = tok.strip()
+        if t == "true":
+            return True
+        if t == "false":
+            return False
+        m_os = re.fullmatch(r"os\s*\(\s*([A-Za-z0-9_]+)\s*\)", t)
+        if m_os:
+            arg = m_os.group(1).lower()
+            if platform == "tvos":
+                return arg == "tvos"
+            if platform == "ios":
+                return arg == "ios"
+            return arg == platform.lower()
+        m_can = re.fullmatch(r"canImport\s*\(\s*([A-Za-z0-9_.]+)\s*\)", t)
+        if m_can:
+            mod = m_can.group(1)
+            if mod in {"UIKit", "Foundation", "SwiftUI", "CoreGraphics", "AVFoundation", "Metal", "GameController", "Security", "CommonCrypto", "Combine", "os"}:
+                return platform in {"ios", "tvos"}
+            if mod in {"AppKit", "Cocoa"}:
+                return platform == "macos"
+            return True
+        m_env = re.fullmatch(r"targetEnvironment\s*\(\s*([A-Za-z0-9_]+)\s*\)", t)
+        if m_env:
+            env_name = m_env.group(1).lower()
+            if env_name in {"simulator", "maccatalyst"}:
+                return False
+            return False
+        m_comp = re.fullmatch(r"(?:compiler|swift)\s*\(\s*(>=|<=|>|<|==)\s*(\d+)(?:\.(\d+))?(?:\.\d+)?\s*\)", t)
+        if m_comp:
+            op, maj, mn = m_comp.group(1), int(m_comp.group(2)), int(m_comp.group(3) or "0")
+            rhs = (maj, mn)
+            if op == ">=":
+                return swift_ver >= rhs
+            if op == "<=":
+                return swift_ver <= rhs
+            if op == ">":
+                return swift_ver > rhs
+            if op == "<":
+                return swift_ver < rhs
+            return swift_ver == rhs
+        m_arch = re.fullmatch(r"arch\s*\(\s*([A-Za-z0-9_]+)\s*\)", t)
+        if m_arch:
+            return m_arch.group(1).lower() in {"arm64", "arm64e"}
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", t):
+            return t in active_defines
+        return None
+
+    def parse_or() -> Optional[bool]:
+        nonlocal pos
+        left = parse_and()
+        while pos < len(tokens) and tokens[pos] == "||":
+            pos += 1
+            right = parse_and()
+            if left is True or right is True:
+                left = True
+            elif left is False and right is False:
+                left = False
+            else:
+                left = None
+        return left
+
+    def parse_and() -> Optional[bool]:
+        nonlocal pos
+        left = parse_not()
+        while pos < len(tokens) and tokens[pos] == "&&":
+            pos += 1
+            right = parse_not()
+            if left is False or right is False:
+                left = False
+            elif left is True and right is True:
+                left = True
+            else:
+                left = None
+        return left
+
+    def parse_not() -> Optional[bool]:
+        nonlocal pos
+        if pos < len(tokens) and tokens[pos] == "!":
+            pos += 1
+            val = parse_not()
+            return (not val) if val is not None else None
+        if pos < len(tokens) and tokens[pos] == "(":
+            pos += 1
+            val = parse_or()
+            if pos < len(tokens) and tokens[pos] == ")":
+                pos += 1
+            return val
+        if pos < len(tokens):
+            tok = tokens[pos]
+            pos += 1
+            return eval_atom(tok)
+        return None
+
+    return parse_or()
+
+
+def _filter_swift_for_platform(
+    raw_text: str,
+    platform: str,
+    active_defines: Set[str],
+    swift_ver: Tuple[int, int],
+) -> str:
+    """Evaluates Swift `#if` / `#elseif` / `#else` / `#endif` preserving exact 1-based line numbers.
+
+    Plain `swift-frontend -frontend -dump-parse` (without experimental `ParserASTGen`, which Apple's
+    production Xcode Swift compiler rejects) omits declarations inside `IfConfigDecl` blocks.
+    Evaluating conditional compilation blocks while blanking directive/inactive lines lets standard
+    `-dump-parse` parse all active declarations identically on macOS Xcode, Windows, Linux, and WSL.
+    """
+    out_lines: List[str] = []
+    # Stack items: (parent_active, branch_active, any_branch_taken)
+    stack: List[Tuple[bool, bool, bool]] = []
+    block_comment_depth = 0
+    in_multiline_string = False
+
+    for line in raw_text.splitlines():
+        parent_active = all(item[1] for item in stack)
+        s = line.strip()
+
+        if block_comment_depth == 0 and not in_multiline_string:
+            m_if = re.match(r"^#\s*if\s+(.+?)(?://.*)?$", s)
+            m_elif = re.match(r"^#\s*elseif\s+(.+?)(?://.*)?$", s)
+            m_else = re.match(r"^#\s*else\b", s)
+            m_endif = re.match(r"^#\s*endif\b", s)
+
+            if m_if:
+                cond = _eval_swift_if_expr(m_if.group(1), platform, active_defines, swift_ver)
+                eff = True if cond is None else cond
+                stack.append((parent_active, parent_active and eff, eff))
+                out_lines.append("")
+                continue
+            if m_elif and stack:
+                p_act, _, taken = stack.pop()
+                cond = _eval_swift_if_expr(m_elif.group(1), platform, active_defines, swift_ver)
+                eff = (not taken) and (True if cond is None else cond)
+                stack.append((p_act, p_act and eff, taken or eff))
+                out_lines.append("")
+                continue
+            if m_else and stack:
+                p_act, _, taken = stack.pop()
+                eff = not taken
+                stack.append((p_act, p_act and eff, True))
+                out_lines.append("")
+                continue
+            if m_endif and stack:
+                stack.pop()
+                out_lines.append("")
+                continue
+
+        # Track nested Swift block comments `/* ... */` and `"""` multiline strings
+        idx = 0
+        n = len(line)
+        while idx < n:
+            if not in_multiline_string and line[idx:idx + 2] == "/*":
+                block_comment_depth += 1
+                idx += 2
+                continue
+            if not in_multiline_string and block_comment_depth > 0 and line[idx:idx + 2] == "*/":
+                block_comment_depth -= 1
+                idx += 2
+                continue
+            if block_comment_depth == 0 and line[idx:idx + 2] == "//" and not in_multiline_string:
+                break
+            if block_comment_depth == 0 and line[idx:idx + 3] == '"""':
+                in_multiline_string = not in_multiline_string
+                idx += 3
+                continue
+            idx += 1
+
+        out_lines.append(line if parent_active else "")
+
+    return "\n".join(out_lines) + ("\n" if raw_text.endswith("\n") else "")
+
+
+def _parse_swift_dump_sexp(dump_text: str) -> Tuple[List[SExpNode], bool]:
     """Parses indentation-structured S-expressions emitted by `swift-frontend -dump-parse`.
 
-    Only retains top-level & type-member declaration subtrees (skips deep function body `brace_stmt`
-    nodes for fast O(N) parsing with minimal memory).
+    Returns `(roots, has_source_file_root)`. Only retains top-level & type-member declaration
+    subtrees (skips deep function body `brace_stmt` nodes for fast O(N) parsing).
     """
     roots: List[SExpNode] = []
     stack: List[Tuple[int, SExpNode]] = []
@@ -351,7 +588,8 @@ def _parse_swift_dump_sexp(dump_text: str) -> List[SExpNode]:
             roots.append(node)
         stack.append((indent, node))
 
-    return roots
+    has_source_file = any(r.tag == "source_file" for r in roots)
+    return roots, has_source_file
 
 
 def _extract_range_line(header: str) -> int:
@@ -370,19 +608,34 @@ def _extract_range_line(header: str) -> int:
 
 
 def _extract_decl_quoted_name(header: str) -> str:
+    # Swift 6.x format: `decl_context=... range=[...] "Name" ...`
     m = re.search(r'\]\s*"([^"]+)"', header)
     if m:
         return m.group(1)
+    # Swift 5.x format: `"Name" range=[...] ...` or standalone `"Name"`
     m2 = re.search(r'^\s*"([^"]+)"', header)
-    return m2.group(1) if m2 else ""
+    if m2:
+        return m2.group(1)
+    # Fallback: first quoted token not preceded by `=`
+    m3 = re.search(r'(?<!=)\s+"([^"]+)"', header)
+    return m3.group(1) if m3 else ""
 
 
 def _extract_attr_info(node: SExpNode) -> Tuple[str, bool, Optional[str], bool]:
-    """Returns (access_level, has_objc, explicit_objc_name, has_objc_members)."""
+    """Returns (access_level, has_objc, explicit_objc_name, has_objc_members) across Swift 5.9–6.4 AST formats."""
     access = "internal"
-    has_objc = " @objc" in node.header
+    # Support inline `access=<level>` (Swift 5.x/6.x) as well as child `access_control_attr`
+    inline_acc = re.search(r"\baccess=(open|public|package|internal|fileprivate|private)\b", node.header)
+    if inline_acc:
+        access = inline_acc.group(1)
+
+    has_objc = bool(re.search(r"(?:^|\s)@objc\b", node.header))
     explicit_objc: Optional[str] = None
-    has_objc_members = False
+    inline_objc_name = re.search(r"@objc\s*\(\s*([^)]+)\s*\)", node.header)
+    if inline_objc_name:
+        has_objc = True
+        explicit_objc = inline_objc_name.group(1).strip()
+    has_objc_members = bool(re.search(r"(?:^|\s)@objcMembers\b", node.header))
 
     for ch in node.children:
         if ch.tag == "access_control_attr":
@@ -586,7 +839,7 @@ def _build_types_from_ast(
                     type_rec.members.append(member)
             elif ch.tag == "class_decl":
                 _visit_type_decl(ch, "class")
-            elif ch.tag == "protocol":
+            elif ch.tag in {"protocol", "protocol_decl"}:
                 _visit_type_decl(ch, "protocol")
 
         types.append(type_rec)
@@ -595,7 +848,7 @@ def _build_types_from_ast(
         for n in nodes:
             if n.tag == "class_decl":
                 _visit_type_decl(n, "class")
-            elif n.tag == "protocol":
+            elif n.tag in {"protocol", "protocol_decl"}:
                 _visit_type_decl(n, "protocol")
             elif n.tag == "extension_decl":
                 _visit_type_decl(n, "extension")
@@ -644,10 +897,10 @@ def _parse_callable_member(
 
     access, has_objc, explicit_sel, _ = _extract_attr_info(node)
     is_static = " static" in node.header or " class" in node.header
-    is_override = any(c.tag == "override_attr" for c in node.children)
+    is_override = any(c.tag == "override_attr" for c in node.children) or bool(re.search(r"\boverride\b", node.header))
     is_required = any(c.tag == "required_attr" for c in node.children) or " required" in node.header
     is_convenience = " convenience" in node.header
-    has_nonobjc = any(c.tag == "nonobjc_attr" for c in node.children)
+    has_nonobjc = any(c.tag in {"non_objc_attr", "nonobjc_attr"} for c in node.children) or "@nonobjc" in node.header
 
     # Detect throws / async from header snippet (before body `{`)
     hdr_snippet = _extract_decl_header_snippet(source_lines, line)
@@ -663,7 +916,7 @@ def _parse_callable_member(
         for idx, pnode in enumerate(c for c in param_list_node.children if c.tag == "parameter"):
             iname_m = re.match(r'\s*"([^"]*)"', pnode.header)
             iname = iname_m.group(1) if iname_m else ""
-            api_m = re.search(r'apiName="([^"]*)"', pnode.header)
+            api_m = re.search(r'(?:apiName|api_name)="([^"]*)"', pnode.header)
             api_name = api_m.group(1) if api_m else "_"
             has_def = "default_arg=" in pnode.header
             tstr = param_types[idx] if idx < len(param_types) else ""
@@ -766,10 +1019,10 @@ def _parse_var_member(
     if not swift_name:
         return None
     access, has_objc, explicit_sel, _ = _extract_attr_info(node)
-    has_nonobjc = any(c.tag == "nonobjc_attr" for c in node.children)
+    has_nonobjc = any(c.tag in {"non_objc_attr", "nonobjc_attr"} for c in node.children) or "@nonobjc" in node.header
     is_static = " static" in node.header or " class" in node.header
     is_let = " let" in node.header
-    is_override = any(c.tag == "override_attr" for c in node.children)
+    is_override = any(c.tag == "override_attr" for c in node.children) or bool(re.search(r"\boverride\b", node.header))
 
     # Check if computed read-only (has `get` accessor without `set`, and not stored `var`)
     has_setter_accessor = any(c.tag == "accessor_decl" and " set" in c.header for c in node.children)
@@ -839,72 +1092,240 @@ def _parse_var_member(
     )
 
 
+def _excerpt(text: str, limit: int = 400) -> str:
+    cleaned = " ".join(line.strip() for line in text.splitlines() if line.strip())
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[:limit] + "..."
+
+
+def _classify_nonzero_compiler_error(stderr_text: str, stdout_text: str) -> ASTExtractionStatus:
+    combined = (stderr_text + "\n" + stdout_text).lower()
+    unsupported_markers = (
+        "unknown argument",
+        "unsupported option",
+        "unrecognized option",
+        "unknown option",
+        "cannot be enabled in production compiler",
+        "experimental feature",
+        "invalid value",
+        "unsupported target",
+    )
+    if any(marker in combined for marker in unsupported_markers):
+        return ASTExtractionStatus.COMPILER_UNSUPPORTED_FLAG
+    if re.search(r":\d+:\d+:\s*error:", stderr_text) or "<stdin>:" in stderr_text and "error:" in stderr_text.lower():
+        return ASTExtractionStatus.SOURCE_SYNTAX_ERROR
+    return ASTExtractionStatus.COMPILER_NONZERO_EXIT
+
+
 def _dump_and_extract_swift_file(
     repo_root: pathlib.Path,
     swift_path: pathlib.Path,
     frontend_path: str,
     target_triple: str,
+    platform: str,
+    active_defines: Sequence[str],
+    compiler_version: str,
     cache_dir: pathlib.Path,
-) -> List[ExportedTypeRecord]:
-    """Extracts Swift declarations using official `swift-frontend -dump-parse -enable-experimental-feature ParserASTGen`."""
+    timeout_sec: int = 30,
+) -> SwiftASTExtractionResult:
+    """Extracts Swift declarations via official `swift-frontend -frontend -dump-parse`, failing closed on errors."""
+    rel = _rel(repo_root, swift_path)
     try:
         st = swift_path.stat()
         raw = swift_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return []
+    except OSError as exc:
+        return SwiftASTExtractionResult(
+            file_rel=rel,
+            target_triple=target_triple,
+            status=ASTExtractionStatus.FILE_READ_FAILED,
+            error_message=f"Failed to read Swift source file '{rel}': {type(exc).__name__}: {exc}",
+        )
 
-    # Fast skip: files without any class/protocol/extension/enum cannot export @objc types
-    if not re.search(r"\b(?:class|protocol|extension|enum)\b", raw):
-        return []
-
-    rel = _rel(repo_root, swift_path)
-    cache_key = hashlib.sha256(f"{rel}|{st.st_mtime_ns}|{st.st_size}|{target_triple}|v3".encode("utf-8")).hexdigest()[:24]
-    cache_file = cache_dir / f"{cache_key}.json"
-    if cache_file.is_file():
-        try:
-            data = json.loads(cache_file.read_text(encoding="utf-8"))
-            return [_deserialize_type_record(d) for d in data]
-        except Exception:
-            pass
-
+    defines_sorted = sorted(set(active_defines))
+    defines_key = ",".join(defines_sorted)
+    swift_ver = _parse_swift_version_tuple(compiler_version)
     cmd = [
         frontend_path,
+        "-frontend",
         "-dump-parse",
         "-swift-version",
         "5",
         "-target",
         target_triple,
-        "-enable-experimental-feature",
-        "ParserASTGen",
-        str(swift_path),
+        "-",
     ]
+    key_material = (
+        f"{rel}|{st.st_mtime_ns}|{st.st_size}|{target_triple}|{platform}|{defines_key}|"
+        f"{frontend_path}|{compiler_version}|{AST_DUMP_FLAGS_SIGNATURE}|{AST_CACHE_SCHEMA_VERSION}"
+    )
+    cache_key = hashlib.sha256(key_material.encode("utf-8")).hexdigest()[:24]
+    cache_file = cache_dir / f"{cache_key}.json"
+    cache_invalidated = False
+    if cache_file.is_file():
+        try:
+            payload = json.loads(cache_file.read_text(encoding="utf-8"))
+            if (
+                isinstance(payload, dict)
+                and payload.get("schema_version") == AST_CACHE_SCHEMA_VERSION
+                and payload.get("compiler_version") == compiler_version
+                and payload.get("frontend_path") == frontend_path
+                and payload.get("target_triple") == target_triple
+                and payload.get("flags_signature") == AST_DUMP_FLAGS_SIGNATURE
+                and payload.get("defines_key") == defines_key
+                and isinstance(payload.get("records"), list)
+            ):
+                records = [_deserialize_type_record(d) for d in payload["records"]]
+                return SwiftASTExtractionResult(
+                    file_rel=rel,
+                    target_triple=target_triple,
+                    status=ASTExtractionStatus.OK,
+                    records=records,
+                    command=cmd,
+                    exit_code=0,
+                    cache_hit=True,
+                )
+            cache_invalidated = True
+        except Exception:
+            cache_invalidated = True
+
+    filtered_swift = _filter_swift_for_platform(raw, platform, set(defines_sorted), swift_ver)
     try:
         proc = subprocess.run(
             cmd,
+            input=filtered_swift,
             cwd=str(repo_root),
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=30,
+            timeout=timeout_sec,
         )
-    except Exception:
-        return []
+    except FileNotFoundError as exc:
+        return SwiftASTExtractionResult(
+            file_rel=rel,
+            target_triple=target_triple,
+            status=ASTExtractionStatus.COMPILER_NOT_FOUND,
+            command=cmd,
+            error_message=f"Swift frontend executable not found: '{frontend_path}' ({exc})",
+            cache_invalidated=cache_invalidated,
+        )
+    except subprocess.TimeoutExpired as exc:
+        stderr_out = (exc.stderr or "") if isinstance(exc.stderr, str) else ""
+        return SwiftASTExtractionResult(
+            file_rel=rel,
+            target_triple=target_triple,
+            status=ASTExtractionStatus.COMPILER_TIMEOUT,
+            command=cmd,
+            stderr_excerpt=_excerpt(stderr_out),
+            error_message=f"swift-frontend -dump-parse timed out after {timeout_sec}s on '{rel}' ({target_triple}).",
+            cache_invalidated=cache_invalidated,
+        )
+    except OSError as exc:
+        return SwiftASTExtractionResult(
+            file_rel=rel,
+            target_triple=target_triple,
+            status=ASTExtractionStatus.COMPILER_LAUNCH_FAILED,
+            command=cmd,
+            error_message=f"Failed to launch swift-frontend '{frontend_path}': {type(exc).__name__}: {exc}",
+            cache_invalidated=cache_invalidated,
+        )
 
-    dump_text = proc.stdout if proc.stdout.strip() else proc.stderr
-    roots = _parse_swift_dump_sexp(dump_text)
+    stdout_txt = proc.stdout or ""
+    stderr_txt = proc.stderr or ""
+    if proc.returncode != 0:
+        status = _classify_nonzero_compiler_error(stderr_txt, stdout_txt)
+        return SwiftASTExtractionResult(
+            file_rel=rel,
+            target_triple=target_triple,
+            status=status,
+            command=cmd,
+            exit_code=proc.returncode,
+            stdout_excerpt=_excerpt(stdout_txt),
+            stderr_excerpt=_excerpt(stderr_txt),
+            error_message=(
+                f"swift-frontend exited with code {proc.returncode} for '{rel}' ({target_triple}): "
+                f"{_excerpt(stderr_txt or stdout_txt) or '<no compiler output>'}"
+            ),
+            cache_invalidated=cache_invalidated,
+        )
+
+    # Prefer stdout if it carries the AST, falling back to stderr (some Swift builds write dumps to stderr)
+    dump_text = ""
+    if "(source_file" in stdout_txt:
+        dump_text = stdout_txt
+    elif "(source_file" in stderr_txt:
+        dump_text = stderr_txt
+    else:
+        combined_nonempty = (stdout_txt + "\n" + stderr_txt).strip()
+        if not combined_nonempty:
+            return SwiftASTExtractionResult(
+                file_rel=rel,
+                target_triple=target_triple,
+                status=ASTExtractionStatus.EMPTY_COMPILER_OUTPUT,
+                command=cmd,
+                exit_code=proc.returncode,
+                error_message=f"swift-frontend exited 0 but emitted empty AST output for '{rel}' ({target_triple}).",
+                cache_invalidated=cache_invalidated,
+            )
+        return SwiftASTExtractionResult(
+            file_rel=rel,
+            target_triple=target_triple,
+            status=ASTExtractionStatus.UNPARSEABLE_AST,
+            command=cmd,
+            exit_code=proc.returncode,
+            stdout_excerpt=_excerpt(stdout_txt),
+            stderr_excerpt=_excerpt(stderr_txt),
+            error_message=(
+                f"swift-frontend exited 0 but output did not contain a valid '(source_file ...)' AST for '{rel}' "
+                f"({target_triple}): {_excerpt(combined_nonempty)}"
+            ),
+            cache_invalidated=cache_invalidated,
+        )
+
+    roots, has_source_file = _parse_swift_dump_sexp(dump_text)
+    if not has_source_file:
+        return SwiftASTExtractionResult(
+            file_rel=rel,
+            target_triple=target_triple,
+            status=ASTExtractionStatus.UNPARSEABLE_AST,
+            command=cmd,
+            exit_code=proc.returncode,
+            stdout_excerpt=_excerpt(stdout_txt),
+            stderr_excerpt=_excerpt(stderr_txt),
+            error_message=f"Failed to parse '(source_file ...)' root node from swift-frontend AST for '{rel}'.",
+            cache_invalidated=cache_invalidated,
+        )
+
     source_lines = raw.splitlines()
     records = _build_types_from_ast(roots, source_lines, rel)
 
+    # Only persist validated, successful extractions into the disk cache
     try:
         cache_dir.mkdir(parents=True, exist_ok=True)
-        cache_file.write_text(
-            json.dumps([_serialize_type_record(r) for r in records], ensure_ascii=False),
-            encoding="utf-8",
-        )
+        cache_payload = {
+            "schema_version": AST_CACHE_SCHEMA_VERSION,
+            "compiler_version": compiler_version,
+            "frontend_path": frontend_path,
+            "target_triple": target_triple,
+            "flags_signature": AST_DUMP_FLAGS_SIGNATURE,
+            "defines_key": defines_key,
+            "records": [_serialize_type_record(r) for r in records],
+        }
+        cache_file.write_text(json.dumps(cache_payload, ensure_ascii=False), encoding="utf-8")
     except OSError:
         pass
-    return records
+
+    return SwiftASTExtractionResult(
+        file_rel=rel,
+        target_triple=target_triple,
+        status=ASTExtractionStatus.OK,
+        records=records,
+        command=cmd,
+        exit_code=0,
+        cache_hit=False,
+        cache_invalidated=cache_invalidated,
+    )
 
 
 def _serialize_type_record(rec: ExportedTypeRecord) -> Dict[str, Any]:
@@ -1881,13 +2302,35 @@ def _target_platform_triple(target: XcodeTargetInfo) -> Tuple[str, str]:
     return "ios", f"arm64-apple-ios{ios_ver}"
 
 
+def _target_active_swift_defines(target: XcodeTargetInfo) -> Tuple[str, ...]:
+    """Extracts Release (or first available) SWIFT_ACTIVE_COMPILATION_CONDITIONS for a target."""
+    release_cfg = next((c for c in target.configs if c.name.lower() == "release"), None)
+    cfg = release_cfg or (target.configs[0] if target.configs else BuildConfigSettings(name="Default"))
+    raw_conds = cfg.get_list("SWIFT_ACTIVE_COMPILATION_CONDITIONS")
+    defines: Set[str] = set()
+    for item in raw_conds:
+        for tok in item.split():
+            t = tok.strip()
+            if t and t != "$(inherited)":
+                defines.add(t)
+    return tuple(sorted(defines))
+
+
+def _format_cmd(cmd: Sequence[str]) -> str:
+    return " ".join(shlex.quote(part) for part in cmd)
+
+
 def run_swift_objc_interop_check(
     repo_root: pathlib.Path,
     swiftc_info: ToolInfo,
     project_paths: Optional[Sequence[pathlib.Path]] = None,
+    timeout_sec: int = 30,
 ) -> CheckResult:
     """Runs the structured, Swift-AST-backed, target- & platform-aware Swift <-> ObjC interop check."""
     t0 = time.perf_counter()
+    host_info = host_description()
+    swift_ver_str = swiftc_info.version or "unknown"
+
     if not swiftc_info.available or not swiftc_info.path:
         return CheckResult(
             name="swift-objc-interop",
@@ -1896,6 +2339,10 @@ def run_swift_objc_interop_check(
             duration_sec=time.perf_counter() - t0,
             summary="Official Swift toolchain unavailable; cannot extract compiler AST for Swift/ObjC interop.",
             required=True,
+            notes=[
+                f"Host: {host_info} | Swift: unavailable",
+                swiftc_info.notes or "Install official Swift toolchain or configure Xcode / DEVELOPER_DIR.",
+            ],
         )
 
     frontend = _resolve_swift_frontend(swiftc_info.path)
@@ -1912,11 +2359,12 @@ def run_swift_objc_interop_check(
     if not pbx_files:
         return CheckResult(
             name="swift-objc-interop",
-            tool="swift-frontend AST",
+            tool=f"swift-frontend AST ({swift_ver_str})",
             status=CheckStatus.SKIPPED,
             duration_sec=time.perf_counter() - t0,
             summary="No Xcode project.pbxproj found; skipped Swift/ObjC interop check.",
             required=True,
+            notes=[f"Host: {host_info} | Swift: {swift_ver_str} | frontend: {frontend}"],
         )
 
     file_index = _build_file_index(
@@ -1928,11 +2376,12 @@ def run_swift_objc_interop_check(
     for pbx in pbx_files:
         all_targets.extend(parse_xcode_targets(repo_root, pbx, file_index=file_index))
 
-    # Extract Swift AST once per unique (swift_path, target_triple) in parallel
-    parse_jobs: Set[Tuple[pathlib.Path, str]] = set()
-    target_meta: List[Tuple[XcodeTargetInfo, str, str, List[pathlib.Path], List[pathlib.Path]]] = []
+    # Extract Swift AST once per unique (swift_path, target_triple, platform, active_defines) in parallel
+    parse_jobs: Set[Tuple[pathlib.Path, str, str, Tuple[str, ...]]] = set()
+    target_meta: List[Tuple[XcodeTargetInfo, str, str, Tuple[str, ...], List[pathlib.Path], List[pathlib.Path]]] = []
     for target in all_targets:
-        platform, triple = _target_platform_triple(target)
+        platform_name, triple = _target_platform_triple(target)
+        defines = _target_active_swift_defines(target)
         swift_srcs: List[pathlib.Path] = []
         objc_srcs: List[pathlib.Path] = []
         for entry in target.source_files:
@@ -1941,155 +2390,272 @@ def run_swift_objc_interop_check(
             ext = entry.resolved_path.suffix.lower()
             if ext == ".swift":
                 swift_srcs.append(entry.resolved_path)
-                parse_jobs.add((entry.resolved_path, triple))
+                parse_jobs.add((entry.resolved_path, triple, platform_name, defines))
             elif ext in {".m", ".mm"}:
                 objc_srcs.append(entry.resolved_path)
-        target_meta.append((target, platform, triple, swift_srcs, objc_srcs))
+        target_meta.append((target, platform_name, triple, defines, swift_srcs, objc_srcs))
 
-    ast_by_file_triple: Dict[Tuple[pathlib.Path, str], List[ExportedTypeRecord]] = {}
+    extraction_by_job: Dict[Tuple[pathlib.Path, str, str, Tuple[str, ...]], SwiftASTExtractionResult] = {}
     if parse_jobs:
-        job_list = sorted(parse_jobs, key=lambda x: (x[1], str(x[0])))
+        job_list = sorted(parse_jobs, key=lambda x: (x[1], x[2], str(x[0]), x[3]))
         with ThreadPoolExecutor(max_workers=6) as pool:
             futs = [
-                (key, pool.submit(_dump_and_extract_swift_file, repo_root, key[0], frontend, key[1], cache_dir))
+                (
+                    key,
+                    pool.submit(
+                        _dump_and_extract_swift_file,
+                        repo_root,
+                        key[0],
+                        frontend,
+                        key[1],
+                        key[2],
+                        key[3],
+                        swift_ver_str,
+                        cache_dir,
+                        timeout_sec,
+                    ),
+                )
                 for key in job_list
             ]
             for key, fut in futs:
-                ast_by_file_triple[key] = fut.result()
-
-    # Build per-target interop index + global repo Swift type catalog (for detecting wrong-target / wrong-platform refs)
-    index_by_target: Dict[str, SwiftObjCInteropIndex] = {}
-    all_repo_swift_types: Dict[str, Set[str]] = {}  # objc_name -> set of "target/platform" where it IS exported
-    for target, platform, triple, swift_srcs, _ in target_meta:
-        raw_types: List[ExportedTypeRecord] = []
-        for sp in swift_srcs:
-            raw_types.extend(ast_by_file_triple.get((sp, triple), []))
-        idx = SwiftObjCInteropIndex.build(target.name, platform, raw_types)
-        index_by_target[target.name] = idx
-        for objc_name in idx.types_by_objc_name:
-            all_repo_swift_types.setdefault(objc_name, set()).add(f"{target.name}/{platform}")
+                extraction_by_job[key] = fut.result()
 
     diags: List[Diagnostic] = []
     seen_diags: Set[Tuple[str, int, str, str]] = set()
+
+    ast_attempted = len(extraction_by_job)
+    ast_succeeded = sum(1 for r in extraction_by_job.values() if r.status == ASTExtractionStatus.OK)
+    ast_failed_results = [r for r in extraction_by_job.values() if r.status != ASTExtractionStatus.OK]
+    ast_parse_failed = sum(
+        1
+        for r in ast_failed_results
+        if r.status in {ASTExtractionStatus.EMPTY_COMPILER_OUTPUT, ASTExtractionStatus.UNPARSEABLE_AST}
+    )
+    ast_extract_failed = len(ast_failed_results) - ast_parse_failed
+    cache_hits = sum(1 for r in extraction_by_job.values() if r.cache_hit)
+    cache_invalidations = sum(1 for r in extraction_by_job.values() if r.cache_invalidated)
+    cache_misses = ast_attempted - cache_hits
+    target_triples = sorted({key[1] for key in parse_jobs} | {m[2] for m in target_meta})
+    sample_cmd = next((_format_cmd(r.command) for r in extraction_by_job.values() if r.command), "")
+
+    # Record fail-closed diagnostics for every Swift AST extraction / parsing failure
+    for fail in ast_failed_results:
+        rule_id = f"swift-ast-{fail.status.value.replace('_', '-')}"
+        cmd_str = _format_cmd(fail.command) if fail.command else frontend
+        exit_part = f"exit={fail.exit_code}" if fail.exit_code is not None else "exit=N/A"
+        stderr_part = f" | stderr: {fail.stderr_excerpt}" if fail.stderr_excerpt else ""
+        stdout_part = f" | stdout: {fail.stdout_excerpt}" if (fail.stdout_excerpt and not fail.stderr_excerpt) else ""
+        dk = (fail.file_rel, 0, rule_id, fail.target_triple)
+        if dk not in seen_diags:
+            seen_diags.add(dk)
+            diags.append(
+                Diagnostic(
+                    file=fail.file_rel,
+                    line=0,
+                    column=0,
+                    severity=Severity.ERROR,
+                    tool="swift-objc-interop",
+                    rule_id=rule_id,
+                    message=(
+                        f"{fail.error_message} "
+                        f"[triple={fail.target_triple}, {exit_part}, cmd={cmd_str}{stderr_part}{stdout_part}]"
+                    ),
+                )
+            )
+
+    # Determine if toolchain itself is unavailable or unsupported before proceeding
+    all_launch_missing = bool(ast_failed_results) and len(ast_failed_results) == ast_attempted and all(
+        r.status in {ASTExtractionStatus.COMPILER_NOT_FOUND, ASTExtractionStatus.COMPILER_LAUNCH_FAILED}
+        for r in ast_failed_results
+    )
+    has_unsupported_flag = any(r.status == ASTExtractionStatus.COMPILER_UNSUPPORTED_FLAG for r in ast_failed_results)
+
+    # Build per-target interop index from successfully extracted Swift files (never silently treating failed files as empty)
+    index_by_target: Dict[str, SwiftObjCInteropIndex] = {}
+    all_repo_swift_types: Dict[str, Set[str]] = {}
+    for target, platform_name, triple, defines, swift_srcs, _ in target_meta:
+        raw_types: List[ExportedTypeRecord] = []
+        for sp in swift_srcs:
+            res = extraction_by_job.get((sp, triple, platform_name, defines))
+            if res and res.status == ASTExtractionStatus.OK:
+                raw_types.extend(res.records)
+        idx = SwiftObjCInteropIndex.build(target.name, platform_name, raw_types)
+        index_by_target[target.name] = idx
+        for objc_name in idx.types_by_objc_name:
+            all_repo_swift_types.setdefault(objc_name, set()).add(f"{target.name}/{platform_name}")
+
     verified_calls = 0
     unverifiable_external_calls = 0
     checked_objc_files: Set[pathlib.Path] = set()
     total_indexed_types = sum(len(idx.types_by_objc_name) for idx in index_by_target.values())
 
-    for target, platform, _triple, _swift_srcs, objc_srcs in target_meta:
-        if not objc_srcs:
-            continue
-        idx = index_by_target[target.name]
-        rep_cfg = target.configs[0] if target.configs else BuildConfigSettings(name="Default")
-        swift_hdr = _swift_interface_header_name(target, rep_cfg)
-        all_known_names = set(idx.types_by_objc_name.keys()) | set(all_repo_swift_types.keys())
-
-        for mf in objc_srcs:
-            checked_objc_files.add(mf)
-            rel = _rel(repo_root, mf)
-            try:
-                raw = mf.read_text(encoding="utf-8", errors="replace")
-            except OSError:
+    # Only skip ObjC verification if zero Swift ASTs could be extracted due to total compiler failure
+    if not (all_launch_missing or (has_unsupported_flag and ast_succeeded == 0)):
+        for target, platform_name, _triple, _defines, _swift_srcs, objc_srcs in target_meta:
+            if not objc_srcs:
                 continue
+            idx = index_by_target[target.name]
+            rep_cfg = target.configs[0] if target.configs else BuildConfigSettings(name="Default")
+            swift_hdr = _swift_interface_header_name(target, rep_cfg)
+            all_known_names = set(idx.types_by_objc_name.keys()) | set(all_repo_swift_types.keys())
 
-            plat_raw = _filter_objc_for_platform(raw, platform)
-            clean = strip_c_like_comments_and_strings(plat_raw, keep_strings=False)
-
-            header_clean = ""
-            paired_h = mf.with_suffix(".h")
-            if paired_h.is_file():
+            for mf in objc_srcs:
+                checked_objc_files.add(mf)
+                rel = _rel(repo_root, mf)
                 try:
-                    h_raw = paired_h.read_text(encoding="utf-8", errors="replace")
-                    header_clean = strip_c_like_comments_and_strings(_filter_objc_for_platform(h_raw, platform), keep_strings=False)
-                except OSError:
-                    pass
-
-            calls = _extract_objc_call_sites(clean, all_known_names, header_clean=header_clean)
-            if not calls:
-                continue
-
-            # Verify `#import "<Target>-Swift.h"` when referencing Swift types in this target
-            uses_target_swift = any(c.type_name in idx.types_by_objc_name for c in calls)
-            if uses_target_swift and swift_hdr and swift_hdr not in raw:
-                dk = (rel, 1, "objc-swift-missing-header", target.name)
-                if dk not in seen_diags:
-                    seen_diags.add(dk)
-                    diags.append(
-                        Diagnostic(
-                            file=rel,
-                            line=1,
-                            column=1,
-                            severity=Severity.ERROR,
-                            tool="swift-objc-interop",
-                            rule_id="objc-swift-missing-header",
-                            message=f"References Swift type(s) in target '{target.name}' without importing '{swift_hdr}'.",
-                            hint=f'Add `#import "{swift_hdr}"` to {rel}.',
-                        )
-                    )
-
-            for call in calls:
-                line, col = _line_col_at(clean, call.offset)
-                view = idx.types_by_objc_name.get(call.type_name)
-                if view is None:
-                    # Type exists in ANOTHER target or platform (e.g. iOS-only class called from tvOS without `#if !TARGET_OS_TV`)!
-                    other_where = sorted(all_repo_swift_types.get(call.type_name, set()))
-                    if other_where:
-                        dk = (rel, line, "objc-swift-symbol-not-in-target", f"{target.name}:{call.type_name}")
-                        if dk not in seen_diags:
-                            seen_diags.add(dk)
-                            diags.append(
-                                Diagnostic(
-                                    file=rel,
-                                    line=line,
-                                    column=col,
-                                    severity=Severity.ERROR,
-                                    tool="swift-objc-interop",
-                                    rule_id="objc-swift-symbol-not-in-target",
-                                    message=(
-                                        f"Swift type '{call.type_name}' is NOT available in target '{target.name}' ({platform}); "
-                                        f"it is only exported in: {', '.join(other_where)}."
-                                    ),
-                                    hint="Check Xcode Target Membership or guard the call with `#if !TARGET_OS_TV`.",
-                                )
-                            )
-                    continue
-
-                diag, is_unverifiable = _diagnose_missing_selector(
-                    call=call,
-                    view=view,
-                    file_rel=rel,
-                    line=line,
-                    col=col,
-                    target_name=target.name,
-                    platform=platform,
-                )
-                if diag is not None:
-                    dk = (diag.file, diag.line, diag.rule_id, call.selector)
+                    raw = mf.read_text(encoding="utf-8", errors="replace")
+                except OSError as exc:
+                    dk = (rel, 0, "objc-file-read-failed", target.name)
                     if dk not in seen_diags:
                         seen_diags.add(dk)
-                        diags.append(diag)
-                elif is_unverifiable:
-                    unverifiable_external_calls += 1
-                else:
-                    verified_calls += 1
+                        diags.append(
+                            Diagnostic(
+                                file=rel,
+                                line=0,
+                                column=0,
+                                severity=Severity.ERROR,
+                                tool="swift-objc-interop",
+                                rule_id="objc-file-read-failed",
+                                message=f"Failed to read Objective-C file '{rel}': {type(exc).__name__}: {exc}",
+                            )
+                        )
+                    continue
+
+                plat_raw = _filter_objc_for_platform(raw, platform_name)
+                clean = strip_c_like_comments_and_strings(plat_raw, keep_strings=False)
+
+                header_clean = ""
+                paired_h = mf.with_suffix(".h")
+                if paired_h.is_file():
+                    try:
+                        h_raw = paired_h.read_text(encoding="utf-8", errors="replace")
+                        header_clean = strip_c_like_comments_and_strings(
+                            _filter_objc_for_platform(h_raw, platform_name),
+                            keep_strings=False,
+                        )
+                    except OSError:
+                        pass
+
+                calls = _extract_objc_call_sites(clean, all_known_names, header_clean=header_clean)
+                if not calls:
+                    continue
+
+                # Verify `#import "<Target>-Swift.h"` when referencing Swift types in this target
+                uses_target_swift = any(c.type_name in idx.types_by_objc_name for c in calls)
+                if uses_target_swift and swift_hdr and swift_hdr not in raw:
+                    dk = (rel, 1, "objc-swift-missing-header", target.name)
+                    if dk not in seen_diags:
+                        seen_diags.add(dk)
+                        diags.append(
+                            Diagnostic(
+                                file=rel,
+                                line=1,
+                                column=1,
+                                severity=Severity.ERROR,
+                                tool="swift-objc-interop",
+                                rule_id="objc-swift-missing-header",
+                                message=f"References Swift type(s) in target '{target.name}' without importing '{swift_hdr}'.",
+                                hint=f'Add `#import "{swift_hdr}"` to {rel}.',
+                            )
+                        )
+
+                for call in calls:
+                    line, col = _line_col_at(clean, call.offset)
+                    view = idx.types_by_objc_name.get(call.type_name)
+                    if view is None:
+                        other_where = sorted(all_repo_swift_types.get(call.type_name, set()))
+                        if other_where:
+                            dk = (rel, line, "objc-swift-symbol-not-in-target", f"{target.name}:{call.type_name}")
+                            if dk not in seen_diags:
+                                seen_diags.add(dk)
+                                diags.append(
+                                    Diagnostic(
+                                        file=rel,
+                                        line=line,
+                                        column=col,
+                                        severity=Severity.ERROR,
+                                        tool="swift-objc-interop",
+                                        rule_id="objc-swift-symbol-not-in-target",
+                                        message=(
+                                            f"Swift type '{call.type_name}' is NOT available in target '{target.name}' ({platform_name}); "
+                                            f"it is only exported in: {', '.join(other_where)}."
+                                        ),
+                                        hint="Check Xcode Target Membership or guard the call with `#if !TARGET_OS_TV`.",
+                                    )
+                                )
+                        continue
+
+                    diag, is_unverifiable = _diagnose_missing_selector(
+                        call=call,
+                        view=view,
+                        file_rel=rel,
+                        line=line,
+                        col=col,
+                        target_name=target.name,
+                        platform=platform_name,
+                    )
+                    if diag is not None:
+                        dk = (diag.file, diag.line, diag.rule_id, call.selector)
+                        if dk not in seen_diags:
+                            seen_diags.add(dk)
+                            diags.append(diag)
+                    elif is_unverifiable:
+                        unverifiable_external_calls += 1
+                    else:
+                        verified_calls += 1
 
     elapsed = time.perf_counter() - t0
     err_count = sum(1 for d in diags if d.severity == Severity.ERROR)
+
+    if all_launch_missing:
+        final_status = CheckStatus.UNAVAILABLE
+    elif has_unsupported_flag:
+        final_status = CheckStatus.UNSUPPORTED
+    elif ast_failed_results or err_count > 0:
+        final_status = CheckStatus.FAIL
+    else:
+        final_status = CheckStatus.PASS
+
+    coverage_note = (
+        f"AST extraction: {ast_succeeded}/{ast_attempted} succeeded "
+        f"(extract_failed={ast_extract_failed}, parse_failed={ast_parse_failed}); "
+        f"cache: hits={cache_hits}, misses={cache_misses}, invalidated={cache_invalidations}."
+    )
+    env_note = (
+        f"Host: {host_info} | Swift: {swift_ver_str} | frontend: {frontend} | "
+        f"triples: {', '.join(target_triples) or '<none>'}"
+    )
+    notes = [
+        env_note,
+        coverage_note,
+        f"External Apple superclass inherited calls ({unverifiable_external_calls}) and dynamic id/performSelector calls are explicitly tracked as unverifiable without Apple SDK.",
+    ]
+    if final_status != CheckStatus.PASS and sample_cmd:
+        notes.append(f"Command: {sample_cmd}")
+        if ast_failed_results:
+            first_fail = ast_failed_results[0]
+            notes.append(
+                f"First failure ({first_fail.status.value}, exit={first_fail.exit_code}): "
+                f"{first_fail.stderr_excerpt or first_fail.error_message}"
+            )
+
+    summary_prefix = ""
+    if ast_failed_results:
+        summary_prefix = f"INCOMPLETE AST coverage ({ast_succeeded}/{ast_attempted} Swift job(s) succeeded, {len(ast_failed_results)} failed); "
+
     return CheckResult(
         name="swift-objc-interop",
-        tool=f"swift-frontend AST ({swiftc_info.version or 'Swift'})",
-        status=CheckStatus.FAIL if err_count > 0 else CheckStatus.PASS,
+        tool=f"swift-frontend AST ({swift_ver_str})",
+        status=final_status,
         duration_sec=elapsed,
         summary=(
+            f"{summary_prefix}"
             f"Indexed {total_indexed_types} target-scoped Swift @objc type(s) across {len(all_targets)} target(s); "
             f"verified {verified_calls} ObjC->Swift call(s) across {len(checked_objc_files)} ObjC file(s) "
             f"({err_count} error(s), {unverifiable_external_calls} external-superclass call(s) unverifiable without Apple SDK)."
         ),
         required=True,
-        checked_files=len(checked_objc_files) + len(parse_jobs),
+        checked_files=len(checked_objc_files) + ast_attempted,
         diagnostics=diags,
-        notes=[
-            "Uses official swift-frontend -dump-parse (ParserASTGen) per iOS/tvOS target triple and Swift Decl.cpp + PartsOfSpeech.def preposition rules.",
-            f"External Apple superclass inherited calls ({unverifiable_external_calls}) and dynamic id/performSelector calls are explicitly tracked as unverifiable without Apple SDK.",
-        ],
+        notes=notes,
     )

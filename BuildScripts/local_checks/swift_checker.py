@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import os
 import pathlib
 import re
+import shutil
 import subprocess
 import time
 from typing import List, Optional
 
 from .diagnostics import CheckResult, CheckStatus, Diagnostic, Severity
-from .tool_registry import REPO_ROOT, ToolInfo, is_windows
+from .tool_registry import REPO_ROOT, ToolInfo, _xcrun_find, is_macos, is_windows
 
 SWIFT_DIAG_RE = re.compile(
     r"^(?P<file>.+?):(?P<line>\d+):(?P<col>\d+):\s*(?P<kind>error|warning|note):\s*(?P<msg>.+)$"
@@ -26,11 +28,45 @@ PURE_FOUNDATION_TYPECHECK_GROUPS: List[List[str]] = [
 
 
 def _resolve_swift_frontend(swiftc_path: str) -> str:
+    """Resolves the real `swift-frontend` binary across Windows, Linux, WSL, and macOS/Xcode.
+
+    On macOS, `/usr/bin/swiftc` is an `xcrun` shim whose directory does not contain `swift-frontend`.
+    We therefore check:
+      1. Sibling `swift-frontend[.exe]` next to `swiftc_path` (Windows / Linux / Xcode toolchain bin).
+      2. Sibling next to symlink-resolved `swiftc_path` (Linux / Homebrew / WSL).
+      3. On macOS: `xcrun --find swift-frontend` (honors `DEVELOPER_DIR` and `TOOLCHAINS`),
+         then `$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift-frontend`.
+      4. `swift-frontend` on `PATH`.
+      5. Fallback to `swiftc_path` (callers pass `-frontend` explicitly so even `swiftc` enters frontend mode).
+    """
     p = pathlib.Path(swiftc_path)
     frontend_name = "swift-frontend.exe" if is_windows() else "swift-frontend"
     sibling = p.parent / frontend_name
     if sibling.is_file():
         return str(sibling)
+
+    try:
+        resolved_parent = p.resolve().parent
+        resolved_sibling = resolved_parent / frontend_name
+        if resolved_sibling.is_file():
+            return str(resolved_sibling)
+    except OSError:
+        pass
+
+    if is_macos():
+        xcrun_fe = _xcrun_find("swift-frontend")
+        if xcrun_fe is not None:
+            return str(xcrun_fe)
+        dev_dir = os.environ.get("DEVELOPER_DIR", "").strip()
+        if dev_dir:
+            dev_fe = pathlib.Path(dev_dir) / "Toolchains" / "XcodeDefault.xctoolchain" / "usr" / "bin" / "swift-frontend"
+            if dev_fe.is_file():
+                return str(dev_fe)
+
+    on_path = shutil.which(frontend_name)
+    if on_path:
+        return on_path
+
     return swiftc_path
 
 
@@ -101,7 +137,7 @@ def run_swift_parse(
     rsp_lines = ['"' + str(p.resolve()).replace("\\", "/") + '"' for p in swift_files]
     rsp_file.write_text("\n".join(rsp_lines) + "\n", encoding="utf-8")
 
-    cmd = [frontend, "-parse", "-swift-version", "5", f"@{rsp_file}"]
+    cmd = [frontend, "-frontend", "-parse", "-swift-version", "5", f"@{rsp_file}"]
     try:
         proc = subprocess.run(
             cmd,
