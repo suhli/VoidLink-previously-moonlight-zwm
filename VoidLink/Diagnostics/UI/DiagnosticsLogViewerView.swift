@@ -158,8 +158,8 @@ struct DiagnosticsLogViewerView: View {
     @StateObject private var viewModel: DiagnosticsLogViewerViewModel
     let title: String
 
-    @State private var selectedEvent: LogEvent?
-    @State private var copiedFiltered = false
+    @SwiftUI.State private var selectedEvent: LogEvent?
+    @SwiftUI.State private var copiedFiltered = false
 
     init(title: String? = nil, fixedEvents: [LogEvent]? = nil) {
         self.title = title ?? DiagnosticsStrings.localized("diagnostics.viewer.title", fallback: "Live Log Viewer")
@@ -486,10 +486,10 @@ struct DiagnosticsLogDetailView: View {
 struct DiagnosticsHistoryView: View {
     let onShareArchive: (URL) -> Void
 
-    @State private var files: [StoredLogFileInfo] = []
-    @State private var loadedEvents: [LogEvent]?
-    @State private var selectedFileName: String = ""
-    @State private var showViewer = false
+    @SwiftUI.State private var files: [StoredLogFileInfo] = []
+    @SwiftUI.State private var loadedEvents: [LogEvent]?
+    @SwiftUI.State private var selectedFileName: String = ""
+    @SwiftUI.State private var showViewer = false
 
     init(onShareArchive: @escaping (URL) -> Void) {
         self.onShareArchive = onShareArchive
@@ -578,8 +578,8 @@ struct DiagnosticsHistoryView: View {
 @available(iOS 14.0, tvOS 14.0, *)
 struct DiagnosticsMarkersView: View {
     @ObservedObject var viewModel: DiagnosticsSettingsViewModel
-    @State private var customNote: String = ""
-    @State private var markers: [DiagnosticMarker] = []
+    @SwiftUI.State private var customNote: String = ""
+    @SwiftUI.State private var markers: [DiagnosticMarker] = []
 
     init(viewModel: DiagnosticsSettingsViewModel) {
         self._viewModel = ObservedObject(wrappedValue: viewModel)

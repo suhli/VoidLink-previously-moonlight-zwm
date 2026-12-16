@@ -230,8 +230,8 @@ struct DiagnosticsSettingsView: View {
     let onDismiss: () -> Void
     let onShareArchive: (URL) -> Void
 
-    @State private var showClearConfirmation = false
-    @State private var showExportSheet = false
+    @SwiftUI.State private var showClearConfirmation = false
+    @SwiftUI.State private var showExportSheet = false
 
     init(
         viewModel: DiagnosticsSettingsViewModel,
@@ -739,10 +739,10 @@ struct DiagnosticsExportSheetView: View {
         }
     }
 
-    @State private var selectedOption: ExportOption = .allRetained
-    @State private var includePreContext: Bool = false
-    @State private var isWorking = false
-    @State private var errorMessage: String?
+    @SwiftUI.State private var selectedOption: ExportOption = .allRetained
+    @SwiftUI.State private var includePreContext: Bool = false
+    @SwiftUI.State private var isWorking = false
+    @SwiftUI.State private var errorMessage: String?
 
     init(
         viewModel: DiagnosticsSettingsViewModel,

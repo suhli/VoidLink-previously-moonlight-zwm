@@ -154,7 +154,7 @@ struct CopyableInfoRow: View {
     let value: String
     let monospaced: Bool
 
-    @State private var copied = false
+    @SwiftUI.State private var copied = false
 
     init(label: String, value: String, monospaced: Bool = false) {
         self.label = label
@@ -249,7 +249,7 @@ struct MonospaceTextDetailView: View {
     let headerLinkTitle: String?
     let headerLinkURL: URL?
 
-    @State private var copiedAll = false
+    @SwiftUI.State private var copiedAll = false
 
     init(
         title: String,

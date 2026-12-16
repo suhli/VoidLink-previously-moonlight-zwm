@@ -339,7 +339,7 @@ struct AboutDependencyDetailView: View {
 @available(iOS 14.0, tvOS 14.0, *)
 struct AboutBuildInfoView: View {
     let snapshot: AppMetadataSnapshot
-    @State private var copiedDiagnostics = false
+    @SwiftUI.State private var copiedDiagnostics = false
 
     init(snapshot: AppMetadataSnapshot) {
         self.snapshot = snapshot
