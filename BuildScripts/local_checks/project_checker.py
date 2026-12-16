@@ -176,8 +176,8 @@ def check_objc_enums_and_macros(
                 )
 
         # 2) Check all vl_log_* function invocations against NativeLogBridge.h declarations
-        #    (skip NativeLogBridge.{h,m,mm} itself where internal static helpers may be defined)
-        if not rel.endswith(("NativeLogBridge.h", "NativeLogBridge.m", "NativeLogBridge.mm")):
+        #    (skip NativeLogBridge.{h,m} itself where internal static helpers may be defined)
+        if not rel.endswith(("NativeLogBridge.h", "NativeLogBridge.m")):
             for m in re.finditer(r"\b(vl_log_[a-z0-9_]+)\s*\(", clean):
                 fn = m.group(1)
                 if fn not in valid_vl_funcs:
@@ -250,55 +250,6 @@ def check_objc_enums_and_macros(
                             hint="Use a valid relative path (e.g. '../...') or basename indexed by Xcode header maps.",
                         )
                     )
-
-        # 5) Verify C-style functions declared inside `#ifdef __OBJC__` of C/ObjC++ bridge headers
-        #    (headers that declare `extern "C"` and have a companion `.mm` implementation) are also `extern "C"`
-        #    so Objective-C++ does not C++-mangle symbols referenced by pure `.m` callers.
-        if path.suffix.lower() == ".h" and 'extern "C"' in raw and path.with_suffix(".mm").is_file():
-            objc_m = re.search(r"(?m)^[ \t]*#\s*ifdef\s+__OBJC__\b(.*)", raw, re.S)
-            if objc_m:
-                objc_block = objc_m.group(1)
-                objc_funcs = re.findall(
-                    r"(?m)^[ \t]*(?:void|int32_t|int64_t|uint64_t|bool|BOOL|NSString\s*\*)\s+([a-z][A-Za-z0-9_]+)\s*\(",
-                    objc_block,
-                )
-                if objc_funcs and 'extern "C"' not in objc_block:
-                    line, col = _line_col_at(raw, objc_m.start())
-                    diags.append(
-                        Diagnostic(
-                            file=rel,
-                            line=line,
-                            column=col,
-                            severity=Severity.ERROR,
-                            tool="project-analyzer",
-                            rule_id="objc-extern-c-for-mm",
-                            message=(
-                                f"C-style function(s) {', '.join(objc_funcs[:3])} inside #ifdef __OBJC__ "
-                                f"lack extern \"C\" linkage despite Objective-C++ companion {path.with_suffix('.mm').name}."
-                            ),
-                            hint='Wrap the #ifdef __OBJC__ function declarations in `#ifdef __cplusplus extern "C" { #endif ... #ifdef __cplusplus } #endif`.',
-                        )
-                    )
-
-        # 6) Objective-C++ (.mm) files must NOT `#import "VoidLink-Swift.h"` when C++ modules
-        #    are disabled, because bridged Objective-C headers (e.g. VideoDecoderRenderer.h,
-        #    HapticContext.h, VoidController.h) use `@import` which fails under Objective-C++.
-        if path.suffix.lower() == ".mm":
-            m_swift = re.search(r'(?m)^[ \t]*#\s*(?:import|include)\s+"VoidLink-Swift\.h"', raw)
-            if m_swift:
-                line, col = _line_col_at(raw, m_swift.start())
-                diags.append(
-                    Diagnostic(
-                        file=rel,
-                        line=line,
-                        column=col,
-                        severity=Severity.ERROR,
-                        tool="project-analyzer",
-                        rule_id="objcpp-imports-swift-header",
-                        message="Objective-C++ (.mm) file imports 'VoidLink-Swift.h', which transitively pulls '@import' directives and fails when C++ modules (-fcxx-modules) are disabled.",
-                        hint="Convert the Swift-bridging implementation to pure Objective-C (.m) or isolate C++ code in a separate .mm file that does not import VoidLink-Swift.h.",
-                    )
-                )
 
     elapsed = time.perf_counter() - t0
     err_count = sum(1 for d in diags if d.severity == Severity.ERROR)

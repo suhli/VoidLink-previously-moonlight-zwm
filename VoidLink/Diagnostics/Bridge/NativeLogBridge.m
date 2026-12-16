@@ -403,6 +403,8 @@ void vl_log_moonlight_c_vprintf(const char * _Nonnull format, va_list args) {
     }
 }
 
+NS_ASSUME_NONNULL_BEGIN
+
 void vl_log_objc_vformat(
     int32_t level,
     NSString *category,
@@ -456,3 +458,5 @@ void vl_log_objc_format(
     vl_log_objc_vformat(level, category, event, rateLimitKey, minIntervalSeconds, sourceFile, sourceLine, format, args);
     va_end(args);
 }
+
+NS_ASSUME_NONNULL_END
