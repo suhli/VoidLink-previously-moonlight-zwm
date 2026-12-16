@@ -5,6 +5,7 @@
 //  UI-independent unit tests for GridSnapCalculator & GridSnapConfiguration.
 //
 
+import CoreGraphics
 import XCTest
 @testable import VoidLink
 

@@ -362,6 +362,122 @@ final class VLDiagnosticsBridge: NSObject {
         self.assertEqual(parsed["status_counts"]["UNAVAILABLE"], 1)
         self.assertEqual(parsed["status_counts"]["UNSUPPORTED"], 1)
 
+    def test_swift_non_escaping_closure_captured_by_optional_or_async_closure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            # Negative case: exact LogStorageManager.swift bug pattern (Optional closure parameter is @escaping)
+            bad = _write(
+                root,
+                "VoidLink/BadStorage.swift",
+                (
+                    "import Foundation\n"
+                    "final class BadStorage {\n"
+                    "    func streamEvents(filter: (Int) -> Bool, onEvent: (Int) throws -> Void) throws {\n"
+                    "        _ = parseLocked(limit: nil) { ev in\n"
+                    "            guard filter(ev) else { return false }\n"
+                    "            try? onEvent(ev)\n"
+                    "            return false\n"
+                    "        }\n"
+                    "    }\n"
+                    "    private func parseLocked(limit: Int?, filter: ((Int) -> Bool)?) -> Int { 0 }\n"
+                    "}\n"
+                ),
+            )
+            # Positive case: fixed synchronous non-escaping helper
+            good = _write(
+                root,
+                "VoidLink/GoodStorage.swift",
+                (
+                    "import Foundation\n"
+                    "final class GoodStorage {\n"
+                    "    func streamEvents(filter: (Int) -> Bool, onEvent: (Int) throws -> Void) throws {\n"
+                    "        try forEachLocked { ev in\n"
+                    "            guard filter(ev) else { return }\n"
+                    "            try onEvent(ev)\n"
+                    "        }\n"
+                    "    }\n"
+                    "    private func forEachLocked(body: (Int) throws -> Void) throws {}\n"
+                    "}\n"
+                ),
+            )
+            res = check_swiftui_and_imports(root, [bad, good])
+            errs = [(d.file, d.rule_id, d.message) for d in res.diagnostics if d.rule_id == "swift-non-escaping-closure-capture"]
+            self.assertEqual(len(errs), 2)
+            self.assertTrue(all(f == "VoidLink/BadStorage.swift" for f, _, _ in errs))
+            self.assertTrue(any("'filter'" in msg for _, _, msg in errs))
+            self.assertTrue(any("'onEvent'" in msg for _, _, msg in errs))
+
+    def test_ast_grep_os_unfair_lock_address_rule(self) -> None:
+        ag = discover_ast_grep()
+        if not ag.available:
+            self.skipTest("ast-grep not installed")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bad = _write(
+                root,
+                "VoidLink/BadLock.swift",
+                "import os\nclass C { var lock = os_unfair_lock_s(); func f() { os_unfair_lock_lock(&lock); os_unfair_lock_unlock(&lock) } }\n",
+            )
+            good = _write(
+                root,
+                "VoidLink/GoodLock.swift",
+                "import os\nclass C { let storage = UnsafeMutablePointer<os_unfair_lock_s>.allocate(capacity: 1); func f() { os_unfair_lock_lock(storage); os_unfair_lock_unlock(storage) } }\n",
+            )
+            res = run_ast_grep(REPO_ROOT, [bad, good], ag)
+            hits = [(d.file, d.rule_id) for d in res.diagnostics if d.rule_id == "swift-os-unfair-lock-address"]
+            self.assertEqual(len(hits), 2)
+            self.assertTrue(all(f.endswith("BadLock.swift") for f, _ in hits))
+
+    def test_objc_header_subpath_and_extern_c_for_mm_checks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bridge_h = _write(
+                root,
+                "VoidLink/Diagnostics/Bridge/NativeLogBridge.h",
+                (
+                    "#ifndef BRIDGE_H\n#define BRIDGE_H\n"
+                    "#ifdef __cplusplus\nextern \"C\" {\n#endif\n"
+                    "typedef enum { VL_LOG_LEVEL_INFO = 2 } VLLogLevel;\n"
+                    "void vl_log_c(int x);\n"
+                    "#ifdef __cplusplus\n}\n#endif\n"
+                    "#ifdef __OBJC__\n"
+                    "void vl_log_objc_format(int level, NSString *fmt);\n"
+                    "#endif\n#endif\n"
+                ),
+            )
+            _write(root, "VoidLink/Diagnostics/Bridge/NativeLogBridge.mm", "// ObjC++ impl\n")
+            bad_logger_h = _write(
+                root,
+                "VoidLink/Utility/Logger.h",
+                '#import "Diagnostics/Bridge/NativeLogBridge.h"\n',
+            )
+            res = check_objc_enums_and_macros(root, [bridge_h, bad_logger_h])
+            rules = {(d.file, d.rule_id) for d in res.diagnostics}
+            self.assertIn(("VoidLink/Utility/Logger.h", "objc-header-subpath-not-found"), rules)
+            self.assertIn(("VoidLink/Diagnostics/Bridge/NativeLogBridge.h", "objc-extern-c-for-mm"), rules)
+
+    def test_swift_missing_uikit_and_coregraphics_imports_in_tests(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bad_ui = _write(root, "VoidLinkTests/BadUI.swift", "import XCTest\nlet e = UIEdgeInsets.zero\n")
+            bad_cg = _write(root, "VoidLinkTests/BadCG.swift", "import XCTest\nlet r = CGRect.zero\n")
+            good = _write(root, "VoidLinkTests/Good.swift", "import UIKit\nimport XCTest\nlet e = UIEdgeInsets.zero\nlet r = CGRect.zero\n")
+            res = check_swiftui_and_imports(root, [bad_ui, bad_cg, good])
+            hits = {d.file for d in res.diagnostics if d.rule_id == "swift-missing-framework-import"}
+            self.assertEqual(hits, {"VoidLinkTests/BadUI.swift", "VoidLinkTests/BadCG.swift"})
+
+    def test_build_ios_deps_openssl_split_arch_detector(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write(root, "VoidLink.xcodeproj/project.pbxproj", "{ }\n")
+            _write(
+                root,
+                "BuildScripts/build-ios-deps.sh",
+                './Configure iossimulator-xcrun \\\n  no-asm \\\n  -arch "${TARGET_ARCH}" \\\n  --prefix=/tmp\nmake\n',
+            )
+            res = check_xcode_project_and_resources(root)
+            self.assertTrue(any(d.rule_id == "build-openssl-configure-split-arch" for d in res.diagnostics))
+
 
 if __name__ == "__main__":
     unittest.main()

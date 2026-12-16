@@ -91,15 +91,47 @@ struct LogConfigurationSnapshot: Codable, Equatable {
 
 // MARK: - Serialized, Generation-Guarded Runtime Configuration Store
 
+/// Heap-allocated wrapper around `os_unfair_lock_s` compatible with iOS 14.0+.
+/// Avoids passing `&self.<lock>` on a Swift stored property, which violates
+/// `os_unfair_lock`'s pinned-address contract and Swift exclusivity checks in Debug builds.
+final class DiagnosticsUnfairLock {
+    private let storage: UnsafeMutablePointer<os_unfair_lock_s>
+
+    init() {
+        storage = UnsafeMutablePointer<os_unfair_lock_s>.allocate(capacity: 1)
+        storage.initialize(to: os_unfair_lock_s())
+    }
+
+    deinit {
+        storage.deinitialize(count: 1)
+        storage.deallocate()
+    }
+
+    @inline(__always)
+    func lock() {
+        os_unfair_lock_lock(storage)
+    }
+
+    @inline(__always)
+    func tryLock() -> Bool {
+        os_unfair_lock_trylock(storage)
+    }
+
+    @inline(__always)
+    func unlock() {
+        os_unfair_lock_unlock(storage)
+    }
+}
+
 /// Manages live logging configuration with:
-/// - O(1) snapshot reads (`os_unfair_lock`) + fast atomic minimum level floor
+/// - O(1) snapshot reads (`DiagnosticsUnfairLock`) + fast atomic minimum level floor
 /// - Serialized timer lifecycle guarded by a monotonic `generation` counter
 /// - Callbacks and notifications dispatched OUTSIDE any lock on a dedicated serial notification queue
 ///   (preventing deadlocks, out-of-order notifications, and stale timer races)
 final class LogConfigurationStore {
     static let configurationDidChangeNotification = Notification.Name("VLLogConfigurationDidChangeNotification")
 
-    private var lock = os_unfair_lock_s()
+    private let lock = DiagnosticsUnfairLock()
     private var snapshotValue: LogConfigurationSnapshot = .default
     private var generationValue: UInt64 = 1
     private var activeTimerGeneration: UInt64 = 0
@@ -116,38 +148,38 @@ final class LogConfigurationStore {
     var onAutoExpired: ((UInt64) -> Void)?
 
     deinit {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         expirationTimer?.cancel()
         expirationTimer = nil
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
     }
 
     var snapshot: LogConfigurationSnapshot {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let current = snapshotValue
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
         return current
     }
 
     var generation: UInt64 {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let gen = generationValue
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
         return gen
     }
 
     @inline(__always)
     func isEnabled(level: DiagnosticsLogLevel, category: String) -> Bool {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let current = snapshotValue
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
         return current.isEnabled(level: level, category: category)
     }
 
     @discardableResult
     func update(_ mutate: (inout LogConfigurationSnapshot) -> Void) -> (snapshot: LogConfigurationSnapshot, generation: UInt64) {
         let now = nowProvider()
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         var next = snapshotValue
         mutate(&next)
         if next.metricsSampleIntervalSeconds < 0.25 {
@@ -194,7 +226,7 @@ final class LogConfigurationStore {
         }
         let minCb = onMinimumLevelChanged
         let cfgCb = onConfigurationChanged
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         minCb?(newMin)
         notifyQueue.async {
@@ -270,15 +302,15 @@ final class LogConfigurationStore {
     @discardableResult
     func handleTemporaryExpirationIfNeeded(now: Date? = nil, expectedGeneration: UInt64? = nil) -> Bool {
         let checkTime = now ?? nowProvider()
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         if let expectedGeneration, expectedGeneration != generationValue {
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
             return false
         }
         guard snapshotValue.detailedDiagnosticsEnabled,
               let expiresAt = snapshotValue.temporaryDiagnosticsExpiresAt,
               checkTime >= expiresAt else {
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
             return false
         }
 
@@ -300,7 +332,7 @@ final class LogConfigurationStore {
         let minCb = onMinimumLevelChanged
         let cfgCb = onConfigurationChanged
         let expCb = onAutoExpired
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         minCb?(newMin)
         notifyQueue.async {

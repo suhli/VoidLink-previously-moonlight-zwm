@@ -109,7 +109,7 @@ final class LogStorageManager {
     private let decoder = JSONDecoder()
 
     // Bounded producer->consumer queue (protected by queueLock; held for O(1)/bounded memory ops ONLY)
-    private var queueLock = os_unfair_lock_s()
+    private let queueLock = DiagnosticsUnfairLock()
     private let capacityConfig: LogPipelineCapacityConfig
     private var pendingEvents: [LogEvent] = []
     private var pendingBytes: Int = 0
@@ -189,10 +189,10 @@ final class LogStorageManager {
         let evBytes = event.estimatedMemoryBytes
         var shouldSchedule = false
 
-        os_unfair_lock_lock(&queueLock)
+        queueLock.lock()
         if !makeRoomLocked(for: event, incomingBytes: evBytes) {
             droppedByLevel[event.level, default: 0] &+= 1
-            os_unfair_lock_unlock(&queueLock)
+            queueLock.unlock()
             return false
         }
 
@@ -212,7 +212,7 @@ final class LogStorageManager {
             isConsumerScheduled = true
             shouldSchedule = true
         }
-        os_unfair_lock_unlock(&queueLock)
+        queueLock.unlock()
 
         if shouldSchedule {
             ioQueue.async { [weak self] in
@@ -282,11 +282,11 @@ final class LogStorageManager {
     private func drainConsumerLoop() {
         while true {
             var batch: [LogEvent] = []
-            os_unfair_lock_lock(&queueLock)
+            queueLock.lock()
             if pendingEvents.isEmpty {
                 isConsumerScheduled = false
                 let waitersToFire = popSatisfiedWaitersLocked()
-                os_unfair_lock_unlock(&queueLock)
+                queueLock.unlock()
                 for w in waitersToFire { w() }
                 return
             }
@@ -296,7 +296,7 @@ final class LogStorageManager {
             var removedBytes = 0
             for ev in batch { removedBytes += ev.estimatedMemoryBytes }
             pendingBytes = max(0, pendingBytes - removedBytes)
-            os_unfair_lock_unlock(&queueLock)
+            queueLock.unlock()
 
             // Perform all encoding & physical disk I/O OUTSIDE queueLock
             var bytesWritten = 0
@@ -312,7 +312,7 @@ final class LogStorageManager {
             }
 
             let highestBatchId = batch.last?.id ?? 0
-            os_unfair_lock_lock(&queueLock)
+            queueLock.lock()
             if didError {
                 writeErrorCount &+= 1
             } else {
@@ -323,7 +323,7 @@ final class LogStorageManager {
                 lastWrittenEventId = highestBatchId
             }
             let waitersToFire = popSatisfiedWaitersLocked()
-            os_unfair_lock_unlock(&queueLock)
+            queueLock.unlock()
             for w in waitersToFire { w() }
         }
     }
@@ -348,12 +348,12 @@ final class LogStorageManager {
     /// Non-blocking hint to ensure the single background consumer is awake. Safe on any thread including RT/main.
     func requestFlush() {
         var shouldSchedule = false
-        os_unfair_lock_lock(&queueLock)
+        queueLock.lock()
         if !pendingEvents.isEmpty && !isConsumerScheduled {
             isConsumerScheduled = true
             shouldSchedule = true
         }
-        os_unfair_lock_unlock(&queueLock)
+        queueLock.unlock()
 
         if shouldSchedule {
             ioQueue.async { [weak self] in
@@ -367,7 +367,7 @@ final class LogStorageManager {
     func flushAsync(completion: @escaping () -> Void) {
         var alreadySatisfied = false
         var shouldSchedule = false
-        os_unfair_lock_lock(&queueLock)
+        queueLock.lock()
         let watermark = lastEnqueuedEventId
         if pendingEvents.isEmpty && !isConsumerScheduled && lastWrittenEventId >= watermark {
             alreadySatisfied = true
@@ -378,7 +378,7 @@ final class LogStorageManager {
                 shouldSchedule = true
             }
         }
-        os_unfair_lock_unlock(&queueLock)
+        queueLock.unlock()
 
         if alreadySatisfied {
             ioQueue.async { [weak self] in
@@ -415,7 +415,7 @@ final class LogStorageManager {
     }
 
     func pipelineStats() -> PipelineRuntimeStats {
-        os_unfair_lock_lock(&queueLock)
+        queueLock.lock()
         let stats = PipelineRuntimeStats(
             currentQueueEventCount: pendingEvents.count,
             currentQueueBytes: pendingBytes,
@@ -432,7 +432,7 @@ final class LogStorageManager {
             activeScheduledConsumers: isConsumerScheduled ? 1 : 0,
             consumerBacklogCount: pendingEvents.count
         )
-        os_unfair_lock_unlock(&queueLock)
+        queueLock.unlock()
         return stats
     }
 
@@ -487,9 +487,9 @@ final class LogStorageManager {
             applyFileSecurityAttributes(to: url)
             pruneRunMetadataLocked()
         } catch {
-            os_unfair_lock_lock(&queueLock)
+            queueLock.lock()
             writeErrorCount &+= 1
-            os_unfair_lock_unlock(&queueLock)
+            queueLock.unlock()
         }
     }
 
@@ -543,9 +543,9 @@ final class LogStorageManager {
         let runBytes = directorySizeLocked(runsDirectory)
         let metricsBytes = directorySizeLocked(metricsDirectory)
         let exportBytes = directorySizeLocked(exportsDirectory)
-        os_unfair_lock_lock(&queueLock)
+        queueLock.lock()
         let errs = writeErrorCount
-        os_unfair_lock_unlock(&queueLock)
+        queueLock.unlock()
         return LogStorageStats(
             totalBytes: logBytes + runBytes + metricsBytes + exportBytes,
             logBytes: logBytes,
@@ -562,11 +562,19 @@ final class LogStorageManager {
     /// skipping partial/corrupted trailing lines cleanly.
     func readEvents(from fileURL: URL, limit: Int? = nil) -> (events: [LogEvent], skippedCorruptedLines: Int) {
         ioQueue.sync {
-            parseJSONLFileLocked(fileURL, limit: limit, filter: nil)
+            var events: [LogEvent] = []
+            let skipped = (try? forEachEventInJSONLFileLocked(fileURL) { event in
+                events.append(event)
+            }) ?? 0
+            if let limit, events.count > limit {
+                events = Array(events.suffix(limit))
+            }
+            return (events, skipped)
         }
     }
 
     /// Streams events from multiple files applying `filter` line-by-line to minimize peak memory during export.
+    /// Both `filter` and `onEvent` remain strictly non-escaping and execute synchronously on `ioQueue`.
     func streamEvents(
         files: [URL],
         filter: (LogEvent) -> Bool,
@@ -574,25 +582,17 @@ final class LogStorageManager {
     ) throws -> (matchedCount: Int, skippedCorruptedLines: Int) {
         var matched = 0
         var totalSkipped = 0
-        var caughtError: Error?
 
-        ioQueue.sync {
+        try ioQueue.sync {
             for url in files {
-                let res = parseJSONLFileLocked(url, limit: nil) { ev in
-                    guard filter(ev) else { return false }
-                    do {
-                        try onEvent(ev)
-                        matched += 1
-                    } catch {
-                        caughtError = error
-                    }
-                    return false // streaming mode: don't accumulate in array
+                let skipped = try forEachEventInJSONLFileLocked(url) { ev in
+                    guard filter(ev) else { return }
+                    try onEvent(ev)
+                    matched += 1
                 }
-                totalSkipped += res.skippedCorruptedLines
-                if caughtError != nil { break }
+                totalSkipped += skipped
             }
         }
-        if let caughtError { throw caughtError }
         return (matched, totalSkipped)
     }
 
@@ -610,10 +610,10 @@ final class LogStorageManager {
     }
 
     func clearAllLogs(completion: (() -> Void)? = nil) {
-        os_unfair_lock_lock(&queueLock)
+        queueLock.lock()
         pendingEvents.removeAll(keepingCapacity: true)
         pendingBytes = 0
-        os_unfair_lock_unlock(&queueLock)
+        queueLock.unlock()
 
         ioQueue.async { [weak self] in
             guard let self else { return }
@@ -838,29 +838,29 @@ final class LogStorageManager {
         }
     }
 
-    private func parseJSONLFileLocked(
+    /// Synchronously streams decoded JSONL events from a single file without allocating an
+    /// intermediate `[LogEvent]` array. Stops immediately and propagates if `body` throws.
+    private func forEachEventInJSONLFileLocked(
         _ fileURL: URL,
-        limit: Int?,
-        filter: ((LogEvent) -> Bool)?
-    ) -> (events: [LogEvent], skippedCorruptedLines: Int) {
+        body: (LogEvent) throws -> Void
+    ) throws -> Int {
         guard let data = try? Data(contentsOf: fileURL, options: [.mappedIfSafe]), !data.isEmpty else {
-            return ([], 0)
+            return 0
         }
-        var events: [LogEvent] = []
         var skipped = 0
+        defer {
+            if skipped > 0 {
+                corruptedLineCount &+= UInt64(skipped)
+            }
+        }
+
         var lineStart = data.startIndex
         let newline: UInt8 = 0x0A
 
-        func processSlice(_ slice: Data) {
+        func processSlice(_ slice: Data) throws {
             guard !slice.isEmpty else { return }
             if let event = try? decoder.decode(LogEvent.self, from: slice) {
-                if let filter {
-                    if filter(event) {
-                        events.append(event)
-                    }
-                } else {
-                    events.append(event)
-                }
+                try body(event)
             } else {
                 skipped += 1
             }
@@ -868,21 +868,15 @@ final class LogStorageManager {
 
         while lineStart < data.endIndex {
             if let nlIndex = data[lineStart..<data.endIndex].firstIndex(of: newline) {
-                processSlice(data[lineStart..<nlIndex])
+                try processSlice(data[lineStart..<nlIndex])
                 lineStart = data.index(after: nlIndex)
             } else {
-                processSlice(data[lineStart..<data.endIndex])
+                try processSlice(data[lineStart..<data.endIndex])
                 break
             }
         }
 
-        if skipped > 0 {
-            corruptedLineCount &+= UInt64(skipped)
-        }
-        if let limit, events.count > limit {
-            events = Array(events.suffix(limit))
-        }
-        return (events, skipped)
+        return skipped
     }
 
     private func directorySizeLocked(_ dir: URL) -> Int64 {

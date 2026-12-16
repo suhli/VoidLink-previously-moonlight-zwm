@@ -30,6 +30,10 @@ class NativeDepsAndXCTestWiringTests(unittest.TestCase):
         self.assertIn("vtool -show-build", text)
         # Installing one platform must not wipe the sibling platform's OpenSSL directory
         self.assertNotIn('rm -rf "${REPO_ROOT}/libs/OpenSSL"\n', text)
+        # OpenSSL 3.3.2 Simulator target must use iossimulator-arm64-xcrun and NEVER split `-arch "${TARGET_ARCH}"`
+        self.assertIn('OPENSSL_TARGET="iossimulator-arm64-xcrun"', text)
+        self.assertIn('OPENSSL_TARGET="ios64-xcrun"', text)
+        self.assertNotRegex(text, r'\./Configure[\s\S]{0,400}(?<!")-arch\s+"?\$\{?TARGET_ARCH\}?"?')
 
     def test_xcode_project_balanced_and_has_formal_test_target_and_sim_isolation(self) -> None:
         pbx_path = REPO_ROOT / "VoidLink.xcodeproj" / "project.pbxproj"

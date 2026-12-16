@@ -5,6 +5,7 @@
 //  UI-independent unit tests for FloatingJoystickMath and TouchOwnershipArbitrator.
 //
 
+import CoreGraphics
 import XCTest
 @testable import VoidLink
 

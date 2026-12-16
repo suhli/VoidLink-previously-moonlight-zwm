@@ -16,7 +16,7 @@
 
 #import <dispatch/dispatch.h>
 #import <stdarg.h>
-#import "Diagnostics/Bridge/NativeLogBridge.h"
+#import "../Diagnostics/Bridge/NativeLogBridge.h"
 
 #ifdef __cplusplus
 extern "C" {

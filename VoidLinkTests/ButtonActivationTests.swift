@@ -6,6 +6,7 @@
 //  ButtonActivationTargetLayout, and ButtonActivationController.
 //
 
+import UIKit
 import XCTest
 @testable import VoidLink
 

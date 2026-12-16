@@ -96,7 +96,7 @@ case "${DEPS_PLATFORM}" in
     EXPECTED_MACHO_PLATFORM_ID="7"
     MIN_VERSION_FLAG="-mios-simulator-version-min=${MIN_IOS_VERSION}"
     CLANG_TARGET_TRIPLE="arm64-apple-ios${MIN_IOS_VERSION}-simulator"
-    OPENSSL_TARGET="iossimulator-xcrun"
+    OPENSSL_TARGET="iossimulator-arm64-xcrun"
     ;;
   *)
     echo "ERROR: Unsupported platform '${DEPS_PLATFORM}'. Supported: iphoneos, iphonesimulator" >&2
@@ -479,6 +479,10 @@ OPENSSL_PREFIX="${STAGE_DIR}/openssl"
 (
   cd "${OPENSSL_SRC}"
   if [[ "${TARGET_SDK_NAME}" == "iphonesimulator" ]]; then
+    # OpenSSL 3.3.2's iossimulator-arm64-xcrun target sets -arch arm64, -fno-common,
+    # and SIXTY_FOUR_BIT_LONG directly in Configurations/15-ios.conf. Do NOT pass
+    # `-arch arm64` as two separate arguments to ./Configure (Configure parses bare
+    # `arm64` as a second target and fails with `target already defined`).
     ./Configure "${OPENSSL_TARGET}" \
       no-shared \
       no-dso \
@@ -486,7 +490,6 @@ OPENSSL_PREFIX="${STAGE_DIR}/openssl"
       no-tests \
       no-apps \
       no-asm \
-      -arch "${TARGET_ARCH}" \
       "${MIN_VERSION_FLAG}" \
       --prefix="${OPENSSL_PREFIX}" \
       --openssldir="${OPENSSL_PREFIX}/ssl"

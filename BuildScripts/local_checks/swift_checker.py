@@ -216,7 +216,18 @@ def run_swift_foundation_typecheck(
         if not paths:
             continue
         checked += len(paths)
-        cmd = [swiftc_info.path, "-typecheck", "-swift-version", "5", "-module-cache-path", str(cache_dir)]
+        cmd = [
+            swiftc_info.path,
+            "-emit-sil",
+            "-whole-module-optimization",
+            "-parse-as-library",
+            "-o",
+            "NUL" if is_windows() else "/dev/null",
+            "-swift-version",
+            "5",
+            "-module-cache-path",
+            str(cache_dir),
+        ]
         if sdk_path is not None:
             cmd.extend(["-sdk", str(sdk_path)])
         cmd.extend(str(p) for p in paths)
@@ -264,15 +275,15 @@ def run_swift_foundation_typecheck(
     status = CheckStatus.FAIL if any(d.severity == Severity.ERROR for d in diags) else CheckStatus.PASS
     return CheckResult(
         name="swift-foundation-typecheck",
-        tool="swiftc -typecheck",
+        tool="swiftc -emit-sil",
         status=status,
         duration_sec=elapsed,
-        summary=f"Real Swift typecheck passed on {checked} pure-Foundation file(s) ({len(diags)} diagnostic(s)).",
+        summary=f"Real Swift typecheck + SIL diagnostics passed on {checked} pure-Foundation file(s) ({len(diags)} diagnostic(s)).",
         required=False,
         checked_files=checked,
         diagnostics=diags,
         notes=[
-            "Covers standalone pure-Foundation modules only (AppMetadataModels/AppMetadataLoader); "
+            "Covers standalone pure-Foundation modules only (AppMetadataModels/AppMetadataLoader) with full SIL mandatory diagnostics (escaping closures, exclusivity, definitive init); "
             "UIKit/SwiftUI/CoreData/ObjC-bridged Swift files still require macOS Xcode or a Darwin SDK."
         ],
     )

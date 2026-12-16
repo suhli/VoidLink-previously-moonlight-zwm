@@ -61,7 +61,7 @@ final class AppLogger {
     private let instanceBuildMetadata: InstanceBuildMetadataSnapshot
 
     // Fast-path floor level mirrored from configurationStore (lock-free read via unfair lock or atomic-width Int32)
-    private var fastFloorLock = os_unfair_lock_s()
+    private let fastFloorLock = DiagnosticsUnfairLock()
     private var fastMinimumLevelRaw: Int32 = DiagnosticsLogLevel.info.rawValue
 
     // O(1) CircularBuffer for Live Log Viewer
@@ -127,12 +127,12 @@ final class AppLogger {
     private var stateSnapshotProvider: (() -> [String: String])?
 
     // Main state lock (held ONLY for fast O(1) memory ops; NEVER held during disk I/O or notifications)
-    private var lock = os_unfair_lock_s()
+    private let lock = DiagnosticsUnfairLock()
     private var uiNotifyScheduled = false
     private let recursionThreadKey = "com.voidlink.diagnostics.inLogger"
 
     // Dedicated formatter queue/lock (ISO8601DateFormatter is NOT thread-safe without locking)
-    private var dateFormatterLock = os_unfair_lock_s()
+    private let dateFormatterLock = DiagnosticsUnfairLock()
     private let isoFormatter: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -150,7 +150,7 @@ final class AppLogger {
         let code2: Int64
         let valueDouble: Double
     }
-    private var rtLock = os_unfair_lock_s()
+    private let rtLock = DiagnosticsUnfairLock()
     private var rtRing = CircularBuffer<RealtimeRawRecord>(capacity: 256)
     private var rtDrainScheduled = false
     private var rtDroppedCount: UInt64 = 0
@@ -186,9 +186,9 @@ final class AppLogger {
 
         self.configurationStore.onMinimumLevelChanged = { [weak self] newMin in
             guard let self else { return }
-            os_unfair_lock_lock(&self.fastFloorLock)
+            self.fastFloorLock.lock()
             self.fastMinimumLevelRaw = newMin.rawValue
-            os_unfair_lock_unlock(&self.fastFloorLock)
+            self.fastFloorLock.unlock()
             if self.syncNativeFastLevel {
                 vl_log_set_fast_min_level(newMin.rawValue)
             }
@@ -207,19 +207,19 @@ final class AppLogger {
     }
 
     deinit {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         duplicateFlushTimer?.cancel()
         duplicateFlushTimer = nil
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
     }
 
     // MARK: - Fast-Path Enabled Check
 
     @inline(__always)
     func isFastRejected(level: DiagnosticsLogLevel) -> Bool {
-        os_unfair_lock_lock(&fastFloorLock)
+        fastFloorLock.lock()
         let floor = fastMinimumLevelRaw
-        os_unfair_lock_unlock(&fastFloorLock)
+        fastFloorLock.unlock()
         return level.rawValue < floor
     }
 
@@ -338,7 +338,7 @@ final class AppLogger {
         guard !isFastRejected(level: level) else { return }
         guard configurationStore.isEnabled(level: level, category: category.rawValue) else { return }
 
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let scopeTag: String
         switch scope {
         case .appInstance: scopeTag = "app:\(appInstanceId)"
@@ -348,7 +348,7 @@ final class AppLogger {
         }
         let compositeKey = "\(scopeTag)|\(category.rawValue)|\(event)|\(onceKey)"
         if onceKeys[compositeKey] != nil {
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
             return
         }
         if onceKeys.count >= maxOnceKeys {
@@ -357,7 +357,7 @@ final class AppLogger {
             for k in removable { onceKeys.removeValue(forKey: k) }
         }
         onceKeys[compositeKey] = scopeTag
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         log(level, category, event: event, message(), fields: fields(), operationId: operationId, file: file, line: line)
     }
@@ -444,7 +444,7 @@ final class AppLogger {
         let wallUnix = Date().timeIntervalSince1970
 
         // Never block a real-time thread: use trylock and drop cleanly on contention
-        guard os_unfair_lock_trylock(&rtLock) else {
+        guard rtLock.tryLock() else {
             return
         }
         let rec = RealtimeRawRecord(
@@ -465,7 +465,7 @@ final class AppLogger {
             rtDrainScheduled = true
             shouldSchedule = true
         }
-        os_unfair_lock_unlock(&rtLock)
+        rtLock.unlock()
 
         if shouldSchedule {
             maintenanceQueue.async { [weak self] in
@@ -476,15 +476,15 @@ final class AppLogger {
 
     private func drainRealtimeRecords() {
         while true {
-            os_unfair_lock_lock(&rtLock)
+            rtLock.lock()
             let batch = rtRing.toArray(limit: 64)
             for _ in 0..<batch.count { _ = rtRing.popFirst() }
             if batch.isEmpty {
                 rtDrainScheduled = false
-                os_unfair_lock_unlock(&rtLock)
+                rtLock.unlock()
                 return
             }
-            os_unfair_lock_unlock(&rtLock)
+            rtLock.unlock()
 
             let config = configurationStore.snapshot
             for rec in batch {
@@ -569,9 +569,9 @@ final class AppLogger {
     // MARK: - Connection Attempt, Stream Session & Diagnostic Session Lifecycle
 
     func registerStateSnapshotProvider(_ provider: @escaping () -> [String: String]) {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         stateSnapshotProvider = provider
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
     }
 
     @discardableResult
@@ -584,7 +584,7 @@ final class AppLogger {
         let hostToken = hostIdentifier.flatMap { $0.isEmpty ? nil : anonymizeHost($0) }
         let safeApp = appName.map { PrivacyRedactor.redactMessage($0, key: privacyKey) }
 
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         connectionAttemptCounter &+= 1
         let attemptId = String(format: "attempt-%02llu-%@", connectionAttemptCounter, String(appInstanceId.prefix(4)))
         activeConnectionAttemptId = attemptId
@@ -605,7 +605,7 @@ final class AppLogger {
             diag.connectionAttemptIds.append(attemptId)
             activeDiagnosticSession = diag
         }
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         var fields: [String: LogFieldValue] = [
             "attempt_id": .string(attemptId),
@@ -620,15 +620,15 @@ final class AppLogger {
 
     func endConnectionAttempt(_ attemptId: String? = nil, outcome: String, reason: String? = nil) {
         let nowStr = formatISO8601(Date())
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let targetId = attemptId ?? activeConnectionAttemptId
         guard let targetId else {
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
             return
         }
         // Ignore stale attempt termination if a newer attempt is already active
         if let attemptId, let current = activeConnectionAttemptId, current != attemptId {
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
             return
         }
         updateAttemptRecordLocked(attemptId: targetId) { rec in
@@ -636,7 +636,7 @@ final class AppLogger {
             rec.outcome = outcome
             rec.failureReason = reason
         }
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         var fields: [String: LogFieldValue] = [
             "attempt_id": .string(targetId),
@@ -646,12 +646,12 @@ final class AppLogger {
         let lvl: DiagnosticsLogLevel = (outcome == "connected") ? .info : (outcome == "cancelled" ? .info : .warn)
         log(lvl, .streamConnection, event: "stream.attempt.ended", "Connection attempt ended", fields: fields, operationId: targetId)
 
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         if activeConnectionAttemptId == targetId && outcome != "connected" {
             activeConnectionAttemptId = nil
         }
         pruneOnceKeysForScopeLocked("attempt:\(targetId)")
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         flushPendingDuplicateAsync()
         storage.requestFlush()
@@ -664,7 +664,7 @@ final class AppLogger {
         appName: String? = nil,
         attemptId: String? = nil
     ) -> String {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         streamSessionCounter &+= 1
         let sid = String(format: "stream-%02llu-%@", streamSessionCounter, String(appInstanceId.prefix(4)))
         let linkedAttempt = attemptId ?? activeConnectionAttemptId
@@ -679,7 +679,7 @@ final class AppLogger {
             diag.streamSessionIds.append(sid)
             activeDiagnosticSession = diag
         }
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         var fields: [String: LogFieldValue] = ["session_id": .string(sid)]
         if let linkedAttempt { fields["attempt_id"] = .string(linkedAttempt) }
@@ -695,18 +695,18 @@ final class AppLogger {
     /// - Ignores stale/duplicate callbacks whose `sessionId` does not match the active session.
     /// - Uses non-blocking `requestFlush()` instead of `flushSync()`.
     func endStreamSession(_ sessionId: String? = nil, reason: String) {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         guard let currentSid = activeStreamSessionId else {
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
             return
         }
         if let sessionId, !sessionId.isEmpty, sessionId != currentSid {
             // Stale callback from an older session: do NOT corrupt the new session
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
             return
         }
         let linkedAttempt = activeConnectionAttemptId
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         // Log termination WHILE currentSid is still active so event.sessionId == currentSid
         info(.streamSession, event: "stream.session.ended", "Stream session ended", fields: [
@@ -717,7 +717,7 @@ final class AppLogger {
         // Flush any pending duplicate summary tied to this session BEFORE clearing session ID
         flushPendingDuplicateSyncLockedWrapper()
 
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         if activeStreamSessionId == currentSid {
             activeStreamSessionId = nil
         }
@@ -725,7 +725,7 @@ final class AppLogger {
             activeConnectionAttemptId = nil
         }
         pruneOnceKeysForScopeLocked("stream:\(currentSid)")
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         // Non-blocking background flush — stream teardown NEVER waits on disk I/O
         storage.requestFlush()
@@ -733,16 +733,16 @@ final class AppLogger {
     }
 
     var currentConnectionAttemptId: String? {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let id = activeConnectionAttemptId
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
         return id
     }
 
     var currentStreamSessionId: String? {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let sid = activeStreamSessionId
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
         return sid
     }
 
@@ -753,10 +753,8 @@ final class AppLogger {
         categoryOverrides: [String: DiagnosticsLogLevel]? = nil,
         enableMetrics: Bool = true
     ) -> String {
-        // Close any previous open diagnostic session cleanly first
-        if activeDiagnosticSession != nil {
-            stopDiagnosticSession(reason: "replaced_by_new_session")
-        }
+        // Close any previous open diagnostic session cleanly first (stopDiagnosticSession checks under lock).
+        stopDiagnosticSession(reason: "replaced_by_new_session")
 
         configurationStore.enableTemporaryDiagnostics(
             durationMinutes: durationMinutes,
@@ -770,7 +768,7 @@ final class AppLogger {
         let diagId = "diag-\(String(UUID().uuidString.prefix(8)).lowercased())"
         let currentCfg = configurationStore.snapshot
 
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let startEvtId = nextEventId
         var attempts: [String] = []
         if let att = activeConnectionAttemptId { attempts.append(att) }
@@ -793,7 +791,7 @@ final class AppLogger {
             buildMetadata: instanceBuildMetadata
         )
         activeDiagnosticSession = record
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         info(.diagnostics, event: "diagnostics.session.started", "Diagnostic recording started", fields: [
             "diagnostic_session_id": .string(diagId),
@@ -808,13 +806,13 @@ final class AppLogger {
     func stopDiagnosticSession(reason: String = "user_stopped") {
         flushPendingDuplicateSyncLockedWrapper()
 
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         guard let session = activeDiagnosticSession else {
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
             return
         }
         let endedId = session.diagnosticSessionId
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         info(.diagnostics, event: "diagnostics.session.stopped", "Diagnostic recording stopped", fields: [
             "diagnostic_session_id": .string(endedId),
@@ -823,7 +821,7 @@ final class AppLogger {
 
         let endedAt = formatISO8601(Date())
         let finalCfg = configurationStore.snapshot
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         if var current = activeDiagnosticSession, current.diagnosticSessionId == endedId {
             current.endedAtUTC = endedAt
             current.endEventId = max(current.startEventId, nextEventId - 1)
@@ -832,7 +830,7 @@ final class AppLogger {
             diagnosticSessionHistory.append(current)
             activeDiagnosticSession = nil
         }
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         storage.requestFlush()
         persistRunMetadataSnapshot()
@@ -847,7 +845,7 @@ final class AppLogger {
 
     private func recordDiagnosticSessionConfigChange(_ cfg: LogConfigurationSnapshot, reason: String) {
         let nowStr = formatISO8601(Date())
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         if var session = activeDiagnosticSession {
             if session.configChanges.count < 64 {
                 session.configChanges.append(DiagnosticConfigChangeRecord(
@@ -861,7 +859,7 @@ final class AppLogger {
                 activeDiagnosticSession = session
             }
         }
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
     }
 
     @discardableResult
@@ -873,7 +871,7 @@ final class AppLogger {
         let safeLabel = PrivacyRedactor.redactMessage(label, key: privacyKey)
         let summary = captureStateSnapshot()
 
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let sid = activeStreamSessionId
         let attId = activeConnectionAttemptId
         let diagId = activeDiagnosticSession?.diagnosticSessionId
@@ -893,7 +891,7 @@ final class AppLogger {
             summary: summary
         )
         markers.append(marker)
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         info(.diagnostics, event: "diagnostics.marker.added", "Diagnostic marker added: \(safeLabel)", fields: [
             "marker_id": .string(marker.id),
@@ -904,19 +902,19 @@ final class AppLogger {
     }
 
     func allMarkers() -> [DiagnosticMarker] {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let copy = markers.toArray()
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
         return copy
     }
 
     func allDiagnosticSessions() -> [DiagnosticSessionRecord] {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         var list = diagnosticSessionHistory.toArray()
         if let active = activeDiagnosticSession {
             list.append(active)
         }
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
         return list
     }
 
@@ -925,21 +923,21 @@ final class AppLogger {
     }
 
     func latestDiagnosticSession() -> DiagnosticSessionRecord? {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let result = activeDiagnosticSession ?? diagnosticSessionHistory.toArray().last
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
         return result
     }
 
     func allConnectionAttempts() -> [ConnectionAttemptRecord] {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let list = connectionAttemptHistory.toArray()
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
         return list
     }
 
     func currentSessionInfo() -> DiagnosticSessionInfo {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let info = DiagnosticSessionInfo(
             appInstanceId: appInstanceId,
             activeConnectionAttemptId: activeConnectionAttemptId,
@@ -948,7 +946,7 @@ final class AppLogger {
             diagnosticSessionStartedAt: activeDiagnosticSession?.startedAtUTC,
             initialStateSnapshot: activeDiagnosticSession?.initialStateSnapshot ?? [:]
         )
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
         return info
     }
 
@@ -957,11 +955,11 @@ final class AppLogger {
     }
 
     func captureStateSnapshot() -> [String: String] {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let provider = stateSnapshotProvider
         let sid = activeStreamSessionId
         let attId = activeConnectionAttemptId
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         let config = configurationStore.snapshot
         var result: [String: String] = [
@@ -984,29 +982,29 @@ final class AppLogger {
     // MARK: - Viewer Queries, Incremental Fetch & Flush API
 
     func recentEvents(limit: Int? = nil) -> [LogEvent] {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let snapshot = ringBuffer.toArray(limit: limit)
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
         return snapshot
     }
 
     /// Incremental O(k) query for the Live Log Viewer to append only new events after `lastEventId`.
     func events(afterId lastEventId: UInt64) -> [LogEvent] {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let delta = ringBuffer.filter { $0.id > lastEventId }
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
         return delta
     }
 
     func runtimeStats() -> LogRuntimeDiagnosticsStats {
         let pipe = storage.pipelineStats()
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let accepted = totalAcceptedCount
         let rl = rateLimitedCount
         let agg = aggregatedDuplicatesCount
         let bufCount = ringBuffer.count
         let bufCap = ringBuffer.capacity
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         let droppedLow = pipe.droppedTraceCount &+ pipe.droppedDebugCount &+ pipe.droppedInfoCount
         let droppedHigh = pipe.droppedWarnCount &+ pipe.droppedErrorCount
@@ -1037,12 +1035,12 @@ final class AppLogger {
     }
 
     func clearInMemoryBuffer() {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         ringBuffer.removeAll(keepingCapacity: true)
         activeDuplicate = nil
         duplicateFlushTimer?.cancel()
         duplicateFlushTimer = nil
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
         NotificationCenter.default.post(name: Self.eventsDidUpdateNotification, object: self)
     }
 
@@ -1079,19 +1077,19 @@ final class AppLogger {
         minInterval: TimeInterval,
         nowUptime: TimeInterval
     ) -> Bool {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let scopeId = activeStreamSessionId ?? activeConnectionAttemptId ?? "global"
         let fullKey = "\(category)|\(event)|\(scopeId)|\(customKey)"
         if let entry = rateLimitCache[fullKey], (nowUptime - entry.lastUptime) < minInterval {
             rateLimitedCount &+= 1
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
             return false
         }
         if rateLimitCache.count >= maxRateLimitEntries {
             evictRateLimitEntriesLocked(nowUptime: nowUptime)
         }
         rateLimitCache[fullKey] = RateLimitEntry(lastUptime: nowUptime, minInterval: minInterval)
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
         return true
     }
 
@@ -1132,7 +1130,7 @@ final class AppLogger {
         var emittedEvents: [LogEvent] = []
         var shouldScheduleUINotify = false
 
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let attemptId = activeConnectionAttemptId
         let sid = activeStreamSessionId
         let diagId = activeDiagnosticSession?.diagnosticSessionId
@@ -1160,7 +1158,7 @@ final class AppLogger {
             activeDuplicate = dup
             aggregatedDuplicatesCount &+= 1
             scheduleDuplicateFlushTimerLocked()
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
             return
         }
 
@@ -1210,7 +1208,7 @@ final class AppLogger {
             uiNotifyScheduled = true
             shouldScheduleUINotify = true
         }
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         // Hand off to bounded single-consumer storage pipeline (O(1) non-blocking)
         for ev in emittedEvents {
@@ -1220,9 +1218,9 @@ final class AppLogger {
         if shouldScheduleUINotify {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
                 guard let self else { return }
-                os_unfair_lock_lock(&self.lock)
+                self.lock.lock()
                 self.uiNotifyScheduled = false
-                os_unfair_lock_unlock(&self.lock)
+                self.lock.unlock()
                 NotificationCenter.default.post(name: Self.eventsDidUpdateNotification, object: self)
             }
         }
@@ -1277,12 +1275,12 @@ final class AppLogger {
     }
 
     private func flushPendingDuplicateSyncLockedWrapper() {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let summary = popActiveDuplicateSummaryLocked()
         if let summary {
             ringBuffer.append(summary)
         }
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
         if let summary {
             storage.enqueue(summary)
             DispatchQueue.main.async { [weak self] in
@@ -1315,20 +1313,20 @@ final class AppLogger {
     }
 
     private func formatISO8601(_ date: Date) -> String {
-        os_unfair_lock_lock(&dateFormatterLock)
+        dateFormatterLock.lock()
         let str = isoFormatter.string(from: date)
-        os_unfair_lock_unlock(&dateFormatterLock)
+        dateFormatterLock.unlock()
         return str
     }
 
     private func persistRunMetadataSnapshot() {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         var sessions = diagnosticSessionHistory.toArray()
         if let active = activeDiagnosticSession {
             sessions.append(active)
         }
         let attempts = connectionAttemptHistory.toArray()
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         let meta = PersistedRunMetadata(
             schemaVersion: DiagnosticsSchema.exportSchemaVersion,

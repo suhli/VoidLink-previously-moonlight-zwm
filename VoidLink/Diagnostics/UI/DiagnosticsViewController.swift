@@ -16,7 +16,11 @@ final class DiagnosticsViewController: UIViewController {
     @objc init(inStreamMode: Bool = false) {
         self.inStreamMode = inStreamMode
         super.init(nibName: nil, bundle: nil)
+#if os(tvOS)
+        modalPresentationStyle = .fullScreen
+#else
         modalPresentationStyle = .pageSheet
+#endif
     }
 
     required init?(coder: NSCoder) {

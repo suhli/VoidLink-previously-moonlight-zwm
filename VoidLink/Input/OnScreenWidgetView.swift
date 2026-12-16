@@ -20,7 +20,7 @@ import ObjectiveC.runtime
     private var isTransitioning = false
 
     @objc(canvasFrameInBounds:orientation:)
-    static func canvasFrame(in bounds: CGRect, orientation: OSCLayoutOrientation) -> CGRect {
+    nonisolated static func canvasFrame(in bounds: CGRect, orientation: OSCLayoutOrientation) -> CGRect {
         guard bounds.width > 0, bounds.height > 0 else { return bounds }
         let landscape = bounds.width >= bounds.height
         guard landscape != (orientation == .landscape) else { return bounds }
@@ -33,12 +33,12 @@ import ObjectiveC.runtime
     }
 
     @objc(portraitAspectRatioOverrideForProfileName:isIPhone:isFoldable:)
-    static func portraitAspectRatioOverride(forProfileName profileName: String?, isIPhone: Bool, isFoldable: Bool) -> CGFloat {
+    nonisolated static func portraitAspectRatioOverride(forProfileName profileName: String?, isIPhone: Bool, isFoldable: Bool) -> CGFloat {
         guard profileName == "Default", isIPhone, !isFoldable else { return 0 }
         return 4.0 / 7.0
     }
 
-    static func resolvedFrame(
+    nonisolated static func resolvedFrame(
         in hostBounds: CGRect,
         orientation: OSCLayoutOrientation,
         portraitAspectRatioOverride: CGFloat

@@ -6,6 +6,7 @@
 //  and LayoutUndoManager.
 //
 
+import UIKit
 import XCTest
 @testable import VoidLink
 

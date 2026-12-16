@@ -210,14 +210,14 @@ final class DiagnosticsLoggingTests: XCTestCase {
         logger.debug(
             .inputTouch,
             event: "test.lazy.debug",
-            { messageEvaluations += 1; return "Should not evaluate" }(),
-            fields: { fieldsEvaluations += 1; return ["x": .int(1)] }()
+            { () -> String in messageEvaluations += 1; return "Should not evaluate" }(),
+            fields: { () -> [String: LogFieldValue] in fieldsEvaluations += 1; return ["x": .int(1)] }()
         )
         logger.trace(
             .layoutSnap,
             event: "test.lazy.trace",
-            { messageEvaluations += 1; return "Should not evaluate trace" }(),
-            fields: { fieldsEvaluations += 1; return ["y": .int(2)] }()
+            { () -> String in messageEvaluations += 1; return "Should not evaluate trace" }(),
+            fields: { () -> [String: LogFieldValue] in fieldsEvaluations += 1; return ["y": .int(2)] }()
         )
         XCTAssertEqual(messageEvaluations, 0)
         XCTAssertEqual(fieldsEvaluations, 0)
@@ -231,8 +231,8 @@ final class DiagnosticsLoggingTests: XCTestCase {
             logger.trace(
                 .layoutSnap,
                 event: "test.lazy.ratelimit",
-                { messageEvaluations += 1; return "Eval \(i)" }(),
-                fields: { fieldsEvaluations += 1; return ["i": .int(Int64(i))] }(),
+                { () -> String in messageEvaluations += 1; return "Eval \(i)" }(),
+                fields: { () -> [String: LogFieldValue] in fieldsEvaluations += 1; return ["i": .int(Int64(i))] }(),
                 rateLimitKey: "lazy.rl.key",
                 minInterval: 30.0
             )

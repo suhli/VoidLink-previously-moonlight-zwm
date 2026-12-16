@@ -1,0 +1,10 @@
+id: swift-os-unfair-lock-address
+language: swift
+severity: error
+message: "Do not pass '&' address of a Swift stored os_unfair_lock_s property; use a heap-allocated UnsafeMutablePointer wrapper (DiagnosticsUnfairLock) instead."
+note: "Taking the inout address of a Swift class var property for os_unfair_lock violates its pinned-address contract and triggers Swift simultaneous-access exclusivity traps in Debug builds."
+rule:
+  any:
+    - pattern: os_unfair_lock_lock(&$LOCK)
+    - pattern: os_unfair_lock_trylock(&$LOCK)
+    - pattern: os_unfair_lock_unlock(&$LOCK)

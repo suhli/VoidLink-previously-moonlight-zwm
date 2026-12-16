@@ -23,9 +23,9 @@ protocol WidgetQuickActionBarDelegate: AnyObject {
 /// Compact floating quick action bar triggered by long-pressing a component in the layout editor.
 /// Provides Undo, Delete, Open Detail Config, and Background Opacity slider without occluding the component.
 final class WidgetQuickActionBar: UIView {
-    static let preferredBarSize = CGSize(width: 244, height: 84)
-    static let componentMargin: CGFloat = 10
-    static let edgePadding: CGFloat = 8
+    nonisolated static let preferredBarSize = CGSize(width: 244, height: 84)
+    nonisolated static let componentMargin: CGFloat = 10
+    nonisolated static let edgePadding: CGFloat = 8
 
     weak var delegate: WidgetQuickActionBarDelegate?
 
@@ -281,7 +281,7 @@ final class WidgetQuickActionBar: UIView {
     }
 
     /// Pure placement algorithm that keeps the bar inside safe bounds and avoids occluding `targetFrame`.
-    static func computeFrame(
+    nonisolated static func computeFrame(
         targetFrame: CGRect,
         barSize: CGSize = preferredBarSize,
         containerBounds: CGRect,

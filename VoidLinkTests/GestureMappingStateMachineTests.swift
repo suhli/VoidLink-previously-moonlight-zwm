@@ -5,6 +5,7 @@
 //  UI-independent unit tests for MultiFingerGestureStateMachine conflict resolution.
 //
 
+import CoreGraphics
 import XCTest
 @testable import VoidLink
 

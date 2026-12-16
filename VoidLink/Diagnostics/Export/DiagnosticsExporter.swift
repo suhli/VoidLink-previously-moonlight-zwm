@@ -120,6 +120,7 @@ final class StreamingFileZipWriter {
 
     private let outputURL: URL
     private let handle: FileHandle
+    private var isClosed: Bool = false
     private let maxArchiveBytes: Int64
     private var bytesWritten: Int64 = 0
     private var records: [CentralRecord] = []
@@ -138,7 +139,17 @@ final class StreamingFileZipWriter {
     }
 
     deinit {
-        try? handle.close()
+        if !isClosed {
+            try? handle.close()
+            isClosed = true
+        }
+    }
+
+    func abort() {
+        if !isClosed {
+            try? handle.close()
+            isClosed = true
+        }
     }
 
     func addDataEntry(path: String, data: Data) throws {
@@ -207,7 +218,10 @@ final class StreamingFileZipWriter {
         Self.appendUInt32(&eocd, centralDirOffset)
         Self.appendUInt16(&eocd, 0)
         try writeChunk(eocd)
-        try handle.close()
+        if !isClosed {
+            try handle.close()
+            isClosed = true
+        }
     }
 
     private func writeEntryHeader(path: String, crc: UInt32, size: UInt32) throws {
@@ -277,8 +291,9 @@ final class DiagnosticsExporter {
         scope: DiagnosticsExportScope,
         completion: @escaping (Result<URL, Error>) -> Void
     ) {
-        exportQueue.async { [weak self] in
-            guard let self else { return }
+        // Retain self for the duration of this one-shot async export operation so callers
+        // creating a transient DiagnosticsExporter instance still receive completion callbacks.
+        exportQueue.async {
             do {
                 let archiveURL = try self.exportArchiveSync(scope: scope)
                 DispatchQueue.main.async {
@@ -394,7 +409,11 @@ final class DiagnosticsExporter {
         FileManager.default.createFile(atPath: jsonlTempURL.path, contents: nil)
         FileManager.default.createFile(atPath: readableTempURL.path, contents: nil)
         let jsonlHandle = try FileHandle(forWritingTo: jsonlTempURL)
+        var jsonlClosed = false
+        defer { if !jsonlClosed { try? jsonlHandle.close() } }
         let readableHandle = try FileHandle(forWritingTo: readableTempURL)
+        var readableClosed = false
+        defer { if !readableClosed { try? readableHandle.close() } }
 
         let compactEncoder = JSONEncoder()
         var seenKeys = Set<String>()
@@ -445,7 +464,9 @@ final class DiagnosticsExporter {
         }
 
         try jsonlHandle.close()
+        jsonlClosed = true
         try readableHandle.close()
+        readableClosed = true
 
         // Determine accurate historical vs current build metadata (NEVER stamp current build info onto old runs!)
         let targetInstanceId: String? = {
@@ -675,7 +696,8 @@ final class DiagnosticsExporter {
             try writer.addDataEntry(path: "diagnostics/manifest.json", data: try prettyEncoder.encode(manifest))
             try writer.finish()
         } catch {
-            // Clean up partial archive immediately on error/space exhaustion
+            // Close file handle before removing partial archive on error/space exhaustion
+            writer.abort()
             try? FileManager.default.removeItem(at: destination)
             throw error
         }

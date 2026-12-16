@@ -15,17 +15,25 @@ import UIKit
 
 @available(iOS 13.0, *)
 struct AboutView: View {
-    let aboutVC: UIViewController?
+    let onDismiss: () -> Void
     let snapshot: AppMetadataSnapshot
 
     init(aboutVC: UIViewController?, snapshot: AppMetadataSnapshot = AppMetadataLoader.shared.load()) {
-        self.aboutVC = aboutVC
+        // Capture weakly to break AboutViewController -> UIHostingController -> AboutView retain cycle.
+        self.onDismiss = { [weak aboutVC] in
+            aboutVC?.dismiss(animated: true)
+        }
+        self.snapshot = snapshot
+    }
+
+    init(onDismiss: @escaping () -> Void = {}, snapshot: AppMetadataSnapshot = AppMetadataLoader.shared.load()) {
+        self.onDismiss = onDismiss
         self.snapshot = snapshot
     }
 
     var body: some View {
         if #available(iOS 14.0, tvOS 14.0, *) {
-            AboutHomeContentView(aboutVC: aboutVC, snapshot: snapshot)
+            AboutHomeContentView(onDismiss: onDismiss, snapshot: snapshot)
         } else {
             legacyFallbackBody
         }
@@ -48,7 +56,7 @@ struct AboutView: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal)
             Button(LocalizationHelper.localizedString(forKey: "OK")) {
-                aboutVC?.dismiss(animated: true)
+                onDismiss()
             }
             .padding(.top, 8)
         }
@@ -58,7 +66,7 @@ struct AboutView: View {
 
 @available(iOS 14.0, tvOS 14.0, *)
 private struct AboutHomeContentView: View {
-    let aboutVC: UIViewController?
+    let onDismiss: () -> Void
     let snapshot: AppMetadataSnapshot
 
     private var iconSize: CGFloat {
@@ -128,15 +136,15 @@ private struct AboutHomeContentView: View {
             }
             .aboutListStyle()
             .aboutInlineNavigationTitle(AboutStrings.localized("about.title", fallback: "About"))
-            .toolbar {
 #if !os(tvOS)
+            .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(AboutStrings.localized("about.done", fallback: "Done")) {
-                        aboutVC?.dismiss(animated: true)
+                        onDismiss()
                     }
                 }
-#endif
             }
+#endif
         }
         .accentColor(Color(ThemeManager.appPrimaryColor))
     }

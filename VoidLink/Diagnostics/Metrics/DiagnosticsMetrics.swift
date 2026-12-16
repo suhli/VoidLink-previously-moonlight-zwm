@@ -85,7 +85,7 @@ final class DiagnosticsMetricsCollector {
     static let shared = DiagnosticsMetricsCollector(logger: .shared)
 
     private weak var logger: AppLogger?
-    private var lock = os_unfair_lock_s()
+    private let lock = DiagnosticsUnfairLock()
     private let maxSamplesPerSeries: Int
 
     private var networkSamples: CircularBuffer<NetworkMetricSample>
@@ -114,27 +114,27 @@ final class DiagnosticsMetricsCollector {
     }
 
     func beginSession(sessionId: String) {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         activeSessionId = sessionId
         lastStreamSampleUptime = 0
         lastAudioSampleUptime = 0
         lastInputSampleUptime = 0
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
     }
 
     func endSession() {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         activeSessionId = "none"
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
     }
 
     func clearAll() {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         networkSamples.removeAll(keepingCapacity: true)
         videoSamples.removeAll(keepingCapacity: true)
         audioSamples.removeAll(keepingCapacity: true)
         inputSamples.removeAll(keepingCapacity: true)
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
     }
 
     func recordStreamStatsSample(
@@ -160,9 +160,9 @@ final class DiagnosticsMetricsCollector {
         let nowDate = Date()
         let sessionInfo = logInstance.currentSessionInfo()
 
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         if !force && (nowUptime - lastStreamSampleUptime) < minPeriod {
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
             return
         }
         lastStreamSampleUptime = nowUptime
@@ -202,7 +202,7 @@ final class DiagnosticsMetricsCollector {
             thermalState: thermal,
             memoryFootprintMB: memMB
         ))
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
     }
 
     func recordAudioSample(queueFrames: Int, underrunCount: Int, errorCount: Int, force: Bool = false) {
@@ -214,9 +214,9 @@ final class DiagnosticsMetricsCollector {
         let nowDate = Date()
         let sessionInfo = logInstance.currentSessionInfo()
 
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         if !force && (nowUptime - lastAudioSampleUptime) < config.metricsSampleIntervalSeconds {
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
             return
         }
         lastAudioSampleUptime = nowUptime
@@ -232,7 +232,7 @@ final class DiagnosticsMetricsCollector {
             errorCount: errorCount
         )
         audioSamples.append(sample)
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
     }
 
     func recordInputSample(touchEventsPerSec: Int, joystickUpdatesPerSec: Int, processingAvgMs: Double, force: Bool = false) {
@@ -244,9 +244,9 @@ final class DiagnosticsMetricsCollector {
         let nowDate = Date()
         let sessionInfo = logInstance.currentSessionInfo()
 
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         if !force && (nowUptime - lastInputSampleUptime) < config.metricsSampleIntervalSeconds {
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
             return
         }
         lastInputSampleUptime = nowUptime
@@ -262,19 +262,19 @@ final class DiagnosticsMetricsCollector {
             processingAvgMs: processingAvgMs
         )
         inputSamples.append(sample)
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
     }
 
     /// Exports metrics summary & CSV files strictly filtered by the provided scope predicate.
     func exportScopedMetrics(
         matches: (String, String?, String, String?, Date) -> Bool
     ) -> (summary: DiagnosticsMetricsSummary, csvFiles: [String: String]) {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let net = networkSamples.filter { matches($0.appInstanceId, $0.connectionAttemptId, $0.sessionId, $0.diagnosticSessionId, $0.date) }
         let vid = videoSamples.filter { matches($0.appInstanceId, $0.connectionAttemptId, $0.sessionId, $0.diagnosticSessionId, $0.date) }
         let aud = audioSamples.filter { matches($0.appInstanceId, $0.connectionAttemptId, $0.sessionId, $0.diagnosticSessionId, $0.date) }
         let inp = inputSamples.filter { matches($0.appInstanceId, $0.connectionAttemptId, $0.sessionId, $0.diagnosticSessionId, $0.date) }
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         let summary = DiagnosticsMetricsSummary(
             networkSampleCount: net.count,

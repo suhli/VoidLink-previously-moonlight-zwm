@@ -87,6 +87,10 @@ void vl_log_moonlight_c_vprintf(const char * _Nonnull format, va_list args);
 #ifdef __OBJC__
 #import <Foundation/Foundation.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 NS_ASSUME_NONNULL_BEGIN
 
 void vl_log_objc_format(
@@ -114,6 +118,10 @@ void vl_log_objc_vformat(
 );
 
 NS_ASSUME_NONNULL_END
+
+#ifdef __cplusplus
+}
+#endif
 #endif
 
 #endif /* VoidLink_NativeLogBridge_h */

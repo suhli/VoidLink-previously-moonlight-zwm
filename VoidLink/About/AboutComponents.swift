@@ -87,11 +87,15 @@ extension View {
 
     @ViewBuilder
     func aboutTextSelectable() -> some View {
-        if #available(iOS 15.0, tvOS 15.0, *) {
+#if !os(tvOS)
+        if #available(iOS 15.0, *) {
             self.textSelection(.enabled)
         } else {
             self
         }
+#else
+        self
+#endif
     }
 }
 

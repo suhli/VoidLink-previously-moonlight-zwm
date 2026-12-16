@@ -197,7 +197,7 @@ final class TouchOwnershipArbitrator {
             event: "touch.owner.assigned",
             "Touch ownership assigned",
             fields: [
-                "touch_id": .int(Int64(touchId)),
+                "touch_id": .int(Int64(truncatingIfNeeded: touchId)),
                 "owner": .string(String(describing: assignedOwnership)),
                 "side": .string(initialSide == .left ? "left" : "right"),
                 "is_system_ui": .bool(isSystemOrUI),
@@ -250,7 +250,7 @@ final class TouchOwnershipArbitrator {
                 event: "touch.owner.promoted",
                 "Pending gesture touch promoted to fallback owner on displacement",
                 fields: [
-                    "touch_id": .int(Int64(touchId)),
+                    "touch_id": .int(Int64(truncatingIfNeeded: touchId)),
                     "new_owner": .string(String(describing: record.ownership)),
                     "displacement": .double(Double(record.displacementFromStart)),
                 ],
@@ -322,7 +322,7 @@ final class TouchOwnershipArbitrator {
             event: "touch.owner.ended",
             "Touch ended or cancelled and ownership released",
             fields: [
-                "touch_id": .int(Int64(touchId)),
+                "touch_id": .int(Int64(truncatingIfNeeded: touchId)),
                 "prev_owner": .string(String(describing: removed.ownership)),
                 "remaining_active": .int(Int64(tracked.count)),
             ],
@@ -345,7 +345,7 @@ final class TouchOwnershipArbitrator {
                 "Reset all tracked touch ownership state",
                 fields: [
                     "cleared_count": .int(Int64(clearedCount)),
-                    "generation": .int(Int64(sessionGeneration)),
+                    "generation": .int(Int64(truncatingIfNeeded: sessionGeneration)),
                 ]
             )
         }

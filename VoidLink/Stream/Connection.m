@@ -1078,9 +1078,9 @@ void ClDs5HapticsIrV2(const LI_DS5_HAPTICS_IR_FRAME_V2* frame)
     _clCallbacks.clipboardData = ClClipboardData;
 #endif
     _clCallbacks.connectionTerminated = ClConnectionTerminated;
-#ifdef DEBUG
+    // Always wire Moonlight Common C log callback so runtime diagnostics work in Release builds
+    // (vl_log_moonlight_c_vprintf performs pre-format level gating on the hot path).
     _clCallbacks.logMessage = ClLogMessage;
-#endif
     _clCallbacks.rumble = ClRumble;
     _clCallbacks.connectionStatusUpdate = ClConnectionStatusUpdate;
     _clCallbacks.setHdrMode = ClSetHdrMode;

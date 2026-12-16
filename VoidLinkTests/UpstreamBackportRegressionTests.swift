@@ -10,6 +10,7 @@
 //  - OSCProfileSelectionResolver (stable profile name selection across template updates & edge cases)
 //
 
+import CoreGraphics
 import XCTest
 @testable import VoidLink
 
@@ -150,7 +151,7 @@ final class UpstreamBackportRegressionTests: XCTestCase {
             orientation: .landscape,
             portraitAspectRatioOverride: 4.0 / 7.0
         )
-        let expectedHeight = 390.0 / (4.0 / 7.0)
+        let expectedHeight: CGFloat = 390.0 / (4.0 / 7.0)
         XCTAssertEqual(defaultPortrait.width, 390, accuracy: 0.01)
         XCTAssertEqual(defaultPortrait.height, expectedHeight, accuracy: 0.01)
         XCTAssertEqual(defaultPortrait.maxY, 844, accuracy: 0.01)

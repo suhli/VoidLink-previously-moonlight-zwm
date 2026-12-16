@@ -229,6 +229,57 @@ def check_objc_enums_and_macros(
                             )
                         )
 
+        # 4) Verify quoted subpath `#import "dir/file.h"` / `#include "dir/file.h"` in first-party headers
+        #    resolves relative to that header's directory (Xcode hmaps index basenames, not arbitrary subpaths).
+        if path.suffix.lower() in {".h", ".hpp"} and not rel.endswith("VoidLink-Bridging-Header.h"):
+            for m in re.finditer(r'(?m)^[ \t]*#\s*(?:import|include)\s+"([^"/]+/[^"]+)"', raw):
+                inc_rel = m.group(1)
+                if inc_rel.startswith(("openssl/", "OpenSSL/", "libav", "SDL", "opus/", "moonlight_haptics/")):
+                    continue
+                if not (path.parent / inc_rel).is_file():
+                    line, col = _line_col_at(raw, m.start())
+                    diags.append(
+                        Diagnostic(
+                            file=rel,
+                            line=line,
+                            column=col,
+                            severity=Severity.ERROR,
+                            tool="project-analyzer",
+                            rule_id="objc-header-subpath-not-found",
+                            message=f"Header subpath '#import \"{inc_rel}\"' does not exist relative to {path.parent.relative_to(repo_root).as_posix()}/.",
+                            hint="Use a valid relative path (e.g. '../...') or basename indexed by Xcode header maps.",
+                        )
+                    )
+
+        # 5) Verify C-style functions declared inside `#ifdef __OBJC__` of C/ObjC++ bridge headers
+        #    (headers that declare `extern "C"` and have a companion `.mm` implementation) are also `extern "C"`
+        #    so Objective-C++ does not C++-mangle symbols referenced by pure `.m` callers.
+        if path.suffix.lower() == ".h" and 'extern "C"' in raw and path.with_suffix(".mm").is_file():
+            objc_m = re.search(r"(?m)^[ \t]*#\s*ifdef\s+__OBJC__\b(.*)", raw, re.S)
+            if objc_m:
+                objc_block = objc_m.group(1)
+                objc_funcs = re.findall(
+                    r"(?m)^[ \t]*(?:void|int32_t|int64_t|uint64_t|bool|BOOL|NSString\s*\*)\s+([a-z][A-Za-z0-9_]+)\s*\(",
+                    objc_block,
+                )
+                if objc_funcs and 'extern "C"' not in objc_block:
+                    line, col = _line_col_at(raw, objc_m.start())
+                    diags.append(
+                        Diagnostic(
+                            file=rel,
+                            line=line,
+                            column=col,
+                            severity=Severity.ERROR,
+                            tool="project-analyzer",
+                            rule_id="objc-extern-c-for-mm",
+                            message=(
+                                f"C-style function(s) {', '.join(objc_funcs[:3])} inside #ifdef __OBJC__ "
+                                f"lack extern \"C\" linkage despite Objective-C++ companion {path.with_suffix('.mm').name}."
+                            ),
+                            hint='Wrap the #ifdef __OBJC__ function declarations in `#ifdef __cplusplus extern "C" { #endif ... #ifdef __cplusplus } #endif`.',
+                        )
+                    )
+
     elapsed = time.perf_counter() - t0
     err_count = sum(1 for d in diags if d.severity == Severity.ERROR)
     return CheckResult(
@@ -807,6 +858,207 @@ def check_swiftui_and_imports(
                     )
                     break
 
+        # Also check UIKit / CoreGraphics explicit imports in VoidLinkTests/*.swift
+        # (VoidLink app target inherits UIKit/CoreGraphics via VoidLink-Bridging-Header.h,
+        # whereas VoidLinkTests has no bridging header and XCTest only guarantees Foundation).
+        if rel.startswith("VoidLinkTests/"):
+            if not (imports & {"UIKit", "SwiftUI"}):
+                for sym in ("UIEdgeInsets", "UIViewController", "UIView", "UIColor", "UIImage"):
+                    m = re.search(rf"(?<![A-Za-z0-9_.]){sym}\b", clean)
+                    if m:
+                        line, col = _line_col_at(clean, m.start())
+                        diags.append(
+                            Diagnostic(
+                                file=rel,
+                                line=line,
+                                column=col,
+                                severity=Severity.ERROR,
+                                tool="project-analyzer",
+                                rule_id="swift-missing-framework-import",
+                                message=f"Uses '{sym}' without 'import UIKit' in {rel}.",
+                                hint="Add `import UIKit` at the top of the file.",
+                            )
+                        )
+                        break
+            if not (imports & {"CoreGraphics", "UIKit", "SwiftUI", "QuartzCore", "AVFoundation", "SpriteKit"}):
+                for sym in ("CGRect", "CGPoint", "CGSize", "CGFloat", "CGAffineTransform"):
+                    m = re.search(rf"(?<![A-Za-z0-9_.]){sym}\b", clean)
+                    if m:
+                        line, col = _line_col_at(clean, m.start())
+                        diags.append(
+                            Diagnostic(
+                                file=rel,
+                                line=line,
+                                column=col,
+                                severity=Severity.ERROR,
+                                tool="project-analyzer",
+                                rule_id="swift-missing-framework-import",
+                                message=f"Uses '{sym}' without 'import CoreGraphics' (or UIKit/SwiftUI) in {rel}.",
+                                hint="Add `import CoreGraphics` (or `import UIKit`) at the top of the file.",
+                            )
+                        )
+                        break
+
+    # B2) Non-escaping closure parameter captured by an escaping closure
+    #     (e.g., passing a closure capturing a non-escaping parameter to an Optional `((...) -> ...)?`
+    #     or `@escaping` closure parameter of a helper function, or to `DispatchQueue.*.async`).
+    def _extract_balanced_parens(text: str, open_idx: int) -> Optional[int]:
+        if open_idx >= len(text) or text[open_idx] != "(":
+            return None
+        depth = 0
+        for i in range(open_idx, len(text)):
+            c = text[i]
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+                if depth == 0:
+                    return i
+        return None
+
+    func_head_re = re.compile(
+        r"(?m)^[ \t]*(?:(?:@\w+(?:\([^)]*\))?\s+)*)"
+        r"(?:(?:public|internal|private|fileprivate|open|final|override|static|class|nonisolated)\s+)*"
+        r"func\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]+>)?\s*\("
+    )
+    for sf in swift_files:
+        clean = stripped_map.get(sf)
+        if not clean:
+            continue
+        rel = _rel(repo_root, sf)
+
+        # Collect same-file functions whose LAST parameter is an Optional or @escaping closure
+        # (so trailing-closure calls to those functions are escaping contexts).
+        escaping_callees: Set[str] = set()
+        func_spans: List[Tuple[str, str, int, int]] = []
+        for fm in func_head_re.finditer(clean):
+            fname = fm.group(1)
+            open_p = fm.end() - 1
+            close_p = _extract_balanced_parens(clean, open_p)
+            if close_p is None:
+                continue
+            params_str = clean[open_p + 1:close_p]
+            # Find opening `{` of function body after parameter list (skip return type / throws / where)
+            brace_idx = clean.find("{", close_p + 1)
+            if brace_idx == -1:
+                continue
+            # Ensure no `;` or new declaration before `{` (e.g., protocol requirement)
+            between = clean[close_p + 1:brace_idx]
+            if "\n\n" in between or re.search(r"\b(?:func|var|let|struct|class|enum|protocol)\b", between):
+                continue
+            body_end = _extract_brace_block(clean, brace_idx)
+            if body_end is None:
+                continue
+            func_spans.append((fname, params_str, brace_idx + 1, body_end))
+
+            # Split params at top-level commas to inspect last parameter
+            parts: List[str] = []
+            depth = 0
+            cur: List[str] = []
+            for ch in params_str:
+                if ch in "([<":
+                    depth += 1
+                elif ch in ")]>":
+                    depth = max(0, depth - 1)
+                if ch == "," and depth == 0:
+                    parts.append("".join(cur).strip())
+                    cur = []
+                else:
+                    cur.append(ch)
+            if cur:
+                parts.append("".join(cur).strip())
+            if parts:
+                last_p = parts[-1]
+                if "->" in last_p and (
+                    "@escaping" in last_p
+                    or re.search(r"\)\s*\?(?:\s*=\s*nil)?\s*$", last_p)
+                ):
+                    escaping_callees.add(fname)
+
+        for fname, params_str, body_start, body_end in func_spans:
+            if "->" not in params_str:
+                continue
+            # Extract non-escaping closure parameter internal names
+            parts = []
+            depth = 0
+            cur = []
+            for ch in params_str:
+                if ch in "([<":
+                    depth += 1
+                elif ch in ")]>":
+                    depth = max(0, depth - 1)
+                if ch == "," and depth == 0:
+                    parts.append("".join(cur).strip())
+                    cur = []
+                else:
+                    cur.append(ch)
+            if cur:
+                parts.append("".join(cur).strip())
+
+            non_escaping_params: List[str] = []
+            for p in parts:
+                if ":" not in p or "->" not in p:
+                    continue
+                lhs, rhs = p.split(":", 1)
+                rhs_s = rhs.strip()
+                # Skip @escaping, @autoclosure, and Optional closures ((...) -> ...)? which are implicitly escaping
+                if "@escaping" in rhs_s or "@autoclosure" in rhs_s:
+                    continue
+                if re.search(r"\)\s*\?(?:\s*=\s*nil)?\s*$", rhs_s):
+                    continue
+                lhs_tokens = lhs.strip().split()
+                if not lhs_tokens:
+                    continue
+                param_name = lhs_tokens[-1]
+                if param_name != "_":
+                    non_escaping_params.append(param_name)
+
+            if not non_escaping_params:
+                continue
+
+            body = clean[body_start:body_end]
+            # Check escaping calls inside body: same-file escaping callees or `.async {`
+            esc_patterns: List[Tuple[str, re.Pattern[str]]] = [
+                ("DispatchQueue.async", re.compile(r"\.async(?:After)?\s*(?:\([^)]*\))?\s*\{")),
+            ]
+            for callee in escaping_callees:
+                esc_patterns.append(
+                    (callee, re.compile(rf"(?<![A-Za-z0-9_.]){re.escape(callee)}\s*\([^)]*\)\s*\{{"))
+                )
+
+            reported_pairs: Set[Tuple[int, str]] = set()
+            for callee_label, pat in esc_patterns:
+                for cm in pat.finditer(body):
+                    c_end = _extract_brace_block(body, cm.end() - 1)
+                    if c_end is None:
+                        continue
+                    closure_body = body[cm.end():c_end]
+                    for p_name in non_escaping_params:
+                        if re.search(rf"(?<![A-Za-z0-9_.]){re.escape(p_name)}\s*\(", closure_body):
+                            abs_pos = body_start + cm.start()
+                            line, col = _line_col_at(clean, abs_pos)
+                            if (line, p_name) in reported_pairs:
+                                continue
+                            reported_pairs.add((line, p_name))
+                            diags.append(
+                                Diagnostic(
+                                    file=rel,
+                                    line=line,
+                                    column=col,
+                                    severity=Severity.ERROR,
+                                    tool="project-analyzer",
+                                    rule_id="swift-non-escaping-closure-capture",
+                                    message=(
+                                        f"Escaping closure passed to '{callee_label}' captures non-escaping parameter "
+                                        f"'{p_name}' of '{fname}'."
+                                    ),
+                                    hint=(
+                                        f"If '{callee_label}' executes synchronously, replace its Optional/@escaping closure "
+                                        f"parameter with a non-escaping closure parameter; otherwise mark '{p_name}' @escaping."
+                                    ),
+                                )
+                            )
+
     # C) Advisory API availability vs deployment target (iOS 14.0)
     dep_major, _ = _deployment_target_ios(repo_root)
     if dep_major < 16:
@@ -1146,6 +1398,29 @@ def check_xcode_project_and_resources(repo_root: pathlib.Path) -> CheckResult:
                             message=f"Forbidden upstream publisher/ICP string '{token}' reappeared in runtime app resource.",
                         )
                     )
+
+    # 7) Native dependency build script OpenSSL Configure argument safety
+    deps_script = repo_root / "BuildScripts" / "build-ios-deps.sh"
+    if deps_script.is_file():
+        script_text = deps_script.read_text(encoding="utf-8", errors="replace")
+        # OpenSSL Configure does NOT shift the next argument after `-arch`; passing `-arch "${TARGET_ARCH}"`
+        # as two separate tokens causes `target already defined (offending arg: arm64)`.
+        for m in re.finditer(r"\./Configure\b.*?(?=\n\s*(?:make|fi|else|\)))", script_text, re.S):
+            block = m.group(0)
+            if re.search(r"(?<!\")-arch\s+\"?\$\{?TARGET_ARCH\}?\"?", block):
+                line, col = _line_col_at(script_text, m.start())
+                diags.append(
+                    Diagnostic(
+                        file="BuildScripts/build-ios-deps.sh",
+                        line=line,
+                        column=col,
+                        severity=Severity.ERROR,
+                        tool="project-analyzer",
+                        rule_id="build-openssl-configure-split-arch",
+                        message="OpenSSL ./Configure receives '-arch' and architecture as two separate arguments (triggers 'target already defined').",
+                        hint="Use OpenSSL 3.3.2's dedicated 'iossimulator-arm64-xcrun' target or pass '\"-arch arm64\"' as a single quoted argument.",
+                    )
+                )
 
     elapsed = time.perf_counter() - t0
     err_count = sum(1 for d in diags if d.severity == Severity.ERROR)
