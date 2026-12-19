@@ -50,6 +50,24 @@ static _Atomic uint64_t sNextControllerSupportInstanceId = 1;
 @end
 
 
+@interface VLGamepadLaunchConfiguration ()
+@property (nonatomic, assign, readwrite) int gamepadMask;
+@property (nonatomic, assign, readwrite) uint16_t physicalGamepadMask;
+@property (nonatomic, assign, readwrite) BOOL virtualGamepadEnabled;
+@property (nonatomic, assign, readwrite) int virtualPlayerIndex;
+@property (nonatomic, assign, readwrite) int physicalGamepadCount;
+@property (nonatomic, assign, readwrite) BOOL multiController;
+@property (nonatomic, assign, readwrite) NSInteger oscLevel;
+@property (nonatomic, assign, readwrite) int effectiveTouchMode;
+@property (nonatomic, assign, readwrite) BOOL hasKeyboardOrMouse;
+@property (nonatomic, copy, readwrite) NSString *profileName;
+@property (nonatomic, copy, readwrite) NSString *deviceIdiom;
+@property (nonatomic, copy, readwrite) NSString *virtualEnableReasons;
+@end
+
+@implementation VLGamepadLaunchConfiguration
+@end
+
 @implementation ControllerSupport {
     id _controllerConnectObserver;
     id _controllerDisconnectObserver;
@@ -88,6 +106,8 @@ static _Atomic uint64_t sNextControllerSupportInstanceId = 1;
 #define EMULATING_SPECIAL    0x2
     
     bool _oscEnabled;
+    BOOL _connectionEstablished;
+    VLGamepadLaunchConfiguration *_lastResolvedLaunchConfig;
     char _controllerNumbers;
     bool _multiController;
     bool _swapABXYButtons;
@@ -894,6 +914,16 @@ static _Atomic uint64_t sNextControllerSupportInstanceId = 1;
     return _oscEnabled ? YES : NO;
 }
 
+-(BOOL) connectionEstablishedFlag
+{
+    return _connectionEstablished;
+}
+
+-(VLGamepadLaunchConfiguration *) lastResolvedLaunchConfig
+{
+    return _lastResolvedLaunchConfig;
+}
+
 -(uint16_t) getActiveGamepadMask
 {
     return (_multiController ? _controllerNumbers : 1) | (_oscEnabled ? 1 : 0);
@@ -1351,7 +1381,7 @@ static _Atomic uint64_t sNextControllerSupportInstanceId = 1;
         _oscEnabled = true;
     }
 
-    uint8_t playerIndex = (uint8_t)(controller ? controller.playerIndex : voidController.playerIndex);
+    uint8_t playerIndex = (uint8_t)(_multiController ? (controller ? controller.playerIndex : voidController.playerIndex) : 0);
     uint16_t activeMask = [self getActiveGamepadMask];
 
     // Report the new controller to the host
@@ -2008,35 +2038,199 @@ double rc_expo(double x, double expo) {
     return count;
 }
 
-+(int) getConnectedGamepadMask:(StreamConfiguration*)streamConfig {
-    int mask = 0;
-    
-    if (streamConfig.multiController) {
-        int i = 0;
-        for (GCController* controller in [GCController controllers]) {
-            if ([ControllerSupport isSupportedGamepad:controller]) {
-                mask |= 1 << i++;
++ (NSString *)currentDeviceIdiomName {
+#if TARGET_OS_TV
+    return @"tvOS";
+#else
+    switch ([UIDevice currentDevice].userInterfaceIdiom) {
+        case UIUserInterfaceIdiomPad: return @"iPad";
+        case UIUserInterfaceIdiomPhone: return @"iPhone";
+        case UIUserInterfaceIdiomMac: return @"Mac";
+        default: return @"unknown";
+    }
+#endif
+}
+
++ (void)inspectProfile:(nullable OSCProfile *)profile
+    effectiveTouchMode:(int)effectiveTouchMode
+    hasCustomGamepadWidgets:(BOOL *)outCustomGamepad
+       hasLegacyInCustom:(BOOL *)outLegacyInCustom {
+    if (!profile || profile.buttonStatesEncoded.count == 0) {
+        return;
+    }
+    OSCProfilesManager *manager = [OSCProfilesManager sharedManager:CGRectZero];
+    BOOL legacyAllowed = (effectiveTouchMode == TouchModeRelative || effectiveTouchMode == TouchModeNative);
+    for (NSData *encoded in profile.buttonStatesEncoded) {
+        OnScreenButtonState *state = [manager unarchiveButtonStateEncoded:encoded];
+        if (!state) continue;
+        if (state.widgetType == CustomOnScreenWidget) {
+            if ([CommandManager commandStringTargetsVirtualGamepad:state.name]) {
+                if (outCustomGamepad) *outCustomGamepad = YES;
+            }
+        } else if (state.widgetType == LegacyOnScreenControls) {
+            if (legacyAllowed && !state.isHidden) {
+                if (outLegacyInCustom) *outLegacyInCustom = YES;
+            }
+        }
+        if ((outCustomGamepad && *outCustomGamepad) && (outLegacyInCustom && *outLegacyInCustom)) {
+            break;
+        }
+    }
+}
+
++ (VLGamepadLaunchConfiguration *)resolveGamepadConfigurationWithMultiController:(BOOL)multiController
+                                                          emulatedControllerType:(int)emulatedControllerType
+                                                                        gyroMode:(int)gyroMode
+                                                                        oscLevel:(NSInteger)oscLevel
+                                                               settingsTouchMode:(int)settingsTouchMode
+                                                                         profile:(nullable OSCProfile *)profile
+                                                                  defaultProfile:(nullable OSCProfile *)defaultProfile
+                                                            physicalGamepadCount:(int)physicalGamepadCount
+                                                              hasKeyboardOrMouse:(BOOL)hasKeyboardOrMouse
+                                                                          isTVOS:(BOOL)isTVOS
+                                                                     deviceIdiom:(NSString *)deviceIdiom {
+    OnScreenControlsLevel level = (OnScreenControlsLevel)oscLevel;
+    int effectiveTouchMode = profile ? profile.touchMode : settingsTouchMode;
+    int clampedPhysicalCount = MAX(0, physicalGamepadCount);
+
+    NSMutableArray<NSString *> *reasons = [NSMutableArray array];
+
+    BOOL hasFloatingJoystick = (!isTVOS && profile != nil && profile.floatingJoystickEnabled &&
+                                (profile.floatingLeftJoystickEnabled || profile.floatingRightJoystickEnabled));
+    if (hasFloatingJoystick) {
+        [reasons addObject:@"floating_joystick"];
+    }
+
+    BOOL hasGestureGamepad = (!isTVOS && [GestureMappingController profileHasVirtualGamepadGestureBinding:profile]);
+    if (hasGestureGamepad) {
+        [reasons addObject:@"gesture_gamepad"];
+    }
+
+    BOOL touchModeSupportsLegacyOSC = (effectiveTouchMode == TouchModeRelative || effectiveTouchMode == TouchModeNative);
+    BOOL hasBuiltInOSC = (!isTVOS &&
+                          (level == OnScreenControlsLevelSimple ||
+                           level == OnScreenControlsLevelFull ||
+                           level == OnScreenControlsLevelAuto) &&
+                          touchModeSupportsLegacyOSC);
+    if (hasBuiltInOSC) {
+        [reasons addObject:@"builtin_osc"];
+    }
+
+    BOOL hasCustomGamepadWidgets = NO;
+    BOOL hasLegacyInCustom = NO;
+    if (!isTVOS && level == OnScreenControlsLevelCustom) {
+        [self inspectProfile:profile
+          effectiveTouchMode:effectiveTouchMode
+     hasCustomGamepadWidgets:&hasCustomGamepadWidgets
+           hasLegacyInCustom:&hasLegacyInCustom];
+        if (!hasCustomGamepadWidgets && !hasLegacyInCustom && profile.embedWithDefaultLayout) {
+            [self inspectProfile:defaultProfile
+              effectiveTouchMode:effectiveTouchMode
+         hasCustomGamepadWidgets:&hasCustomGamepadWidgets
+               hasLegacyInCustom:&hasLegacyInCustom];
+        }
+        if (hasCustomGamepadWidgets) {
+            [reasons addObject:@"custom_widgets"];
+        }
+        if (hasLegacyInCustom) {
+            [reasons addObject:@"legacy_in_custom"];
+        }
+    }
+
+    BOOL hasControllerGyro = (gyroMode != GyroModeOff) ||
+                             (profile != nil && profile.useBuiltinGyro && profile.mapGyroTo == mapGyroToControllerStick);
+    if (hasControllerGyro) {
+        [reasons addObject:@"gyro"];
+    }
+
+    BOOL virtualGamepadEnabled = (hasFloatingJoystick || hasGestureGamepad || hasBuiltInOSC ||
+                                  hasCustomGamepadWidgets || hasLegacyInCustom || hasControllerGyro);
+
+    uint16_t physicalMask = 0;
+    if (multiController) {
+        // Matches assignController: — when emulatedControllerType == LI_CTYPE_UNKNOWN ("Both"),
+        // slot 0 is reserved for virtual controller and physical controllers start at playerIndex 1.
+        int startIndex = (emulatedControllerType == LI_CTYPE_UNKNOWN) ? 1 : 0;
+        int assigned = 0;
+        for (int i = startIndex; i < 4 && assigned < clampedPhysicalCount; i++) {
+            physicalMask |= (uint16_t)(1 << i);
+            assigned++;
+        }
+    } else {
+        // Non-multi-controller persistence mode reports player 0 consistently (gcpersist=1).
+        physicalMask = 0x1;
+    }
+
+    int finalMask = (int)physicalMask | (virtualGamepadEnabled ? 0x1 : 0x0);
+
+    VLGamepadLaunchConfiguration *cfg = [[VLGamepadLaunchConfiguration alloc] init];
+    cfg.gamepadMask = finalMask;
+    cfg.physicalGamepadMask = physicalMask;
+    cfg.virtualGamepadEnabled = virtualGamepadEnabled;
+    cfg.virtualPlayerIndex = 0;
+    cfg.physicalGamepadCount = clampedPhysicalCount;
+    cfg.multiController = multiController;
+    cfg.oscLevel = oscLevel;
+    cfg.effectiveTouchMode = effectiveTouchMode;
+    cfg.hasKeyboardOrMouse = hasKeyboardOrMouse;
+    cfg.profileName = profile.name ?: @"none";
+    cfg.deviceIdiom = deviceIdiom ?: [self currentDeviceIdiomName];
+    cfg.virtualEnableReasons = reasons.count > 0 ? [reasons componentsJoinedByString:@","] : @"none";
+    return cfg;
+}
+
++ (VLGamepadLaunchConfiguration *)resolveCurrentGamepadConfigurationForStreamConfig:(StreamConfiguration *)streamConfig {
+    DataManager *dataMan = [[DataManager alloc] init];
+    TemporarySettings *settings = [dataMan getSettings];
+    OSCProfilesManager *profilesManager = [OSCProfilesManager sharedManager:CGRectZero];
+    OSCProfile *selectedProfile = [profilesManager getSelectedProfile];
+    OSCProfile *defaultProfile = nil;
+    if (selectedProfile.embedWithDefaultLayout) {
+        for (OSCProfile *candidate in [profilesManager getAllProfiles]) {
+            if ([candidate.name isEqualToString:@"Default"]) {
+                defaultProfile = candidate;
+                break;
             }
         }
     }
-    else {
-        // Some games don't deal with having controller reconnected
-        // properly so always report controller 1 if not in MC mode
-        mask = 0x1;
-    }
-    
-    DataManager* dataMan = [[DataManager alloc] init];
-    TemporarySettings* settings = [dataMan getSettings];
-    OnScreenControlsLevel level = (OnScreenControlsLevel)[settings.onscreenControls integerValue];
-    
-    // Even if no gamepads are present, we will always count one if OSC is enabled,
-    // or it's set to auto and no keyboard or mouse is present. Absolute touch mode
-    // disables the OSC.
-    if (level != OnScreenControlsLevelOff && (![ControllerSupport hasKeyboardOrMouse] || level != OnScreenControlsLevelAuto) && (settings.touchMode.intValue == TouchModeRelative)) {
-        mask |= 0x1;
-    }
-    
-    return mask;
+
+#if TARGET_OS_TV
+    BOOL isTVOS = YES;
+#else
+    BOOL isTVOS = NO;
+#endif
+    int physicalCount = [self getGamepadCount];
+    BOOL hasKbMouse = [self hasKeyboardOrMouse];
+
+    return [self resolveGamepadConfigurationWithMultiController:streamConfig.multiController
+                                         emulatedControllerType:streamConfig.emulatedControllerType
+                                                       gyroMode:streamConfig.gyroMode
+                                                       oscLevel:[settings.onscreenControls integerValue]
+                                              settingsTouchMode:settings.touchMode.intValue
+                                                        profile:selectedProfile
+                                                 defaultProfile:defaultProfile
+                                           physicalGamepadCount:physicalCount
+                                             hasKeyboardOrMouse:hasKbMouse
+                                                         isTVOS:isTVOS
+                                                    deviceIdiom:[self currentDeviceIdiomName]];
+}
+
++(int) getConnectedGamepadMask:(StreamConfiguration*)streamConfig {
+    VLGamepadLaunchConfiguration *cfg = [self resolveCurrentGamepadConfigurationForStreamConfig:streamConfig];
+    VLLog(LOG_I, "input.gamepad", @"gamepad.mask.resolved",
+          @"Resolved launch gamepadMask=0x%x: device=%@ profile=%@ touchMode=%d multi=%d oscLevel=%ld oscEnabled=%d reasons=%@ physicalCount=%d physicalMask=0x%x hasKbMouse=%d",
+          cfg.gamepadMask,
+          cfg.deviceIdiom,
+          cfg.profileName,
+          cfg.effectiveTouchMode,
+          cfg.multiController ? 1 : 0,
+          (long)cfg.oscLevel,
+          cfg.virtualGamepadEnabled ? 1 : 0,
+          cfg.virtualEnableReasons,
+          cfg.physicalGamepadCount,
+          (unsigned int)cfg.physicalGamepadMask,
+          cfg.hasKeyboardOrMouse ? 1 : 0);
+    return cfg.gamepadMask;
 }
 
 -(NSUInteger) getConnectedGamepadCount
@@ -2073,7 +2267,30 @@ double rc_expo(double x, double expo) {
     DataManager* dataMan = [[DataManager alloc] init];
     tempSettings = [dataMan getSettings];
 
-    _oscEnabled = _oscEnabled || (OnScreenControlsLevel)[tempSettings.onscreenControls integerValue] != OnScreenControlsLevelOff || streamConfig.gyroMode != GyroModeOff;
+    VLGamepadLaunchConfiguration *resolved = [ControllerSupport resolveCurrentGamepadConfigurationForStreamConfig:streamConfig];
+    _lastResolvedLaunchConfig = resolved;
+    _oscEnabled = resolved.virtualGamepadEnabled ? true : false;
+    VLLog(LOG_I, "input.gamepad", @"gamepad.config.resolved",
+          @"ControllerSupport unified config: cs=%llu device=%@ profile=%@ touchMode=%d multi=%d oscLevel=%ld oscEnabled=%d reasons=%@ physicalCount=%d activeMask=0x%x launchMask=0x%x connected=%d",
+          (unsigned long long)_instanceId,
+          resolved.deviceIdiom,
+          resolved.profileName,
+          resolved.effectiveTouchMode,
+          _multiController ? 1 : 0,
+          (long)resolved.oscLevel,
+          _oscEnabled ? 1 : 0,
+          resolved.virtualEnableReasons,
+          resolved.physicalGamepadCount,
+          (unsigned int)[self getActiveGamepadMask],
+          streamConfig.gamepadMask,
+          _connectionEstablished ? 1 : 0);
+    if (_connectionEstablished && _oscEnabled && !_oscController.reportedArrival) {
+        [_controllerStreamLock lock];
+        @synchronized(_oscController) {
+            [self reportControllerArrival:_oscController];
+        }
+        [_controllerStreamLock unlock];
+    }
     _gyroSensitivity = tempSettings.gyroSensitivity.floatValue;
     
     if (@available(iOS 13.0, *)) {
@@ -2352,18 +2569,51 @@ double rc_expo(double x, double expo) {
 }
 
 -(void)connectionEstablished {
+    _connectionEstablished = YES;
+
+    BOOL oscArrivalAttempted = NO;
+    BOOL oscArrivalSucceeded = NO;
+    int physicalReported = 0;
+
+    [_controllerStreamLock lock];
+    // Proactively register all connected physical controllers (including playerIndex 0)
+    // using neutral LiSendControllerArrivalEvent without faking any button presses.
     for (VoidController* voidController in _voidControllers.allValues) {
-        if(voidController.playerIndex != 0) [self updateFinished:voidController];
+        @synchronized(voidController) {
+            if ([self reportControllerArrival:voidController]) {
+                physicalReported++;
+            }
+        }
     }
-    
-    //if (_oscEnabled
-    //  || (tempSettings.emulatedControllerType.intValue == LI_CTYPE_PS && tempSettings.gyroMode != GyroModeOff)) {
-    if ([self psGyroEnabledInSetting]) {
-        [self setButtonFlag:self->_oscController flags:A_FLAG];
-        [self updateFinished:self->_oscController];
-        [self clearButtonFlag:self->_oscController flags:A_FLAG];
-        [self updateFinished:self->_oscController];
+
+    // Proactively register virtual gamepad 0 at stream startup whenever the unified
+    // launch/runtime configuration indicates virtual gamepad input is enabled.
+    // LiSendControllerArrivalEvent sends Sunshine arrival + a neutral zero-input MC packet,
+    // so no synthetic A-button press is needed.
+    if (_oscEnabled) {
+        oscArrivalAttempted = YES;
+        @synchronized(_oscController) {
+            oscArrivalSucceeded = [self reportControllerArrival:_oscController];
+        }
     }
+    [_controllerStreamLock unlock];
+
+    VLLog(LOG_I, "input.gamepad", @"gamepad.startup.arrival_complete",
+          @"Startup controller arrival complete: cs=%llu device=%@ profile=%@ touchMode=%d multi=%d oscEnabled=%d reasons=%@ oscAttempted=%d oscReported=%d oscResult=%d physicalCount=%lu physicalReported=%d activeMask=0x%x launchMask=0x%x",
+          (unsigned long long)_instanceId,
+          _lastResolvedLaunchConfig.deviceIdiom ?: [ControllerSupport currentDeviceIdiomName],
+          _lastResolvedLaunchConfig.profileName ?: @"unknown",
+          _lastResolvedLaunchConfig ? _lastResolvedLaunchConfig.effectiveTouchMode : -1,
+          _multiController ? 1 : 0,
+          _oscEnabled ? 1 : 0,
+          _lastResolvedLaunchConfig.virtualEnableReasons ?: @"unknown",
+          oscArrivalAttempted ? 1 : 0,
+          oscArrivalSucceeded ? 1 : 0,
+          _lastArrivalResult,
+          (unsigned long)_voidControllers.count,
+          physicalReported,
+          (unsigned int)[self getActiveGamepadMask],
+          _streamConfig.gamepadMask);
     
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
@@ -2469,6 +2719,7 @@ double rc_expo(double x, double expo) {
     
     _controllerNumbers = 0;
     _oscEnabled = false;
+    _connectionEstablished = NO;
     _oscController.reportedArrival = NO;
     VLLog(LOG_D, "input.gamepad", @"gamepad.support.cleanup",
           @"Cleaned up ControllerSupport (cs=%llu oscVc=%llu)",

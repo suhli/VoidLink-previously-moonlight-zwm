@@ -22,6 +22,7 @@
 #import "TemporaryApp.h"
 
 #import "StreamView.h"
+#import "ControllerSupport.h"
 #import "ServerInfoResponse.h"
 #import "HttpResponse.h"
 #import "HttpRequest.h"
@@ -184,6 +185,16 @@
 
 - (NSURLRequest *)launchRequest:(NSString *)verb manager:(HttpManager *)manager {
     if (self.cancelled) return nil;
+    // Refresh gamepadMask on the main thread right before launch/resume so cold start,
+    // resume, and reconnect always reflect the active OSCProfile, touch mode, and controllers.
+    dispatch_block_t refreshMask = ^{
+        self->_config.gamepadMask = [ControllerSupport getConnectedGamepadMask:self->_config];
+    };
+    if ([NSThread isMainThread]) {
+        refreshMask();
+    } else {
+        dispatch_sync(dispatch_get_main_queue(), refreshMask);
+    }
     NSURLRequest *request = [manager newLaunchOrResumeRequest:verb config:_config];
 #if !TARGET_OS_TV
     if (_config.directUSBVideoChannel) {

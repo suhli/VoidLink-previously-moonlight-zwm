@@ -352,9 +352,13 @@
         urlString = [urlString stringByAppendingFormat:@"&%@", encoded];
     }
     if (vl_log_is_enabled(VL_LOG_LEVEL_INFO, "network.http")) {
-        VLLog(LOG_I, "network.http", @"http.stream.launch_request", @"Prepared %@ request: mode=%dx%dx%d hdr=%d url=%@",
+        VLLog(LOG_I, "network.http", @"http.stream.launch_request",
+              @"Prepared %@ request: mode=%dx%dx%d hdr=%d remoteControllersBitmap=%d gcmap=%d gcpersist=%d multiController=%d url=%@",
               verb, config.width, config.height, fps,
               (config.supportedVideoFormats & VIDEO_FORMAT_MASK_10BIT) ? 1 : 0,
+              config.gamepadMask, config.gamepadMask,
+              !config.multiController ? 1 : 0,
+              config.multiController ? 1 : 0,
               [VLDiagnosticsBridge sanitizeURL:urlString]);
     }
     // This blocks while the app is launching

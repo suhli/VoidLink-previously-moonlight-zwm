@@ -10,6 +10,27 @@
 #import "VoidController.h"
 
 @class OnScreenControls;
+@class OSCProfile;
+
+NS_ASSUME_NONNULL_BEGIN
+
+/// Unified launch & runtime virtual/physical gamepad eligibility and mask snapshot.
+@interface VLGamepadLaunchConfiguration : NSObject
+@property (nonatomic, assign, readonly) int gamepadMask;
+@property (nonatomic, assign, readonly) uint16_t physicalGamepadMask;
+@property (nonatomic, assign, readonly) BOOL virtualGamepadEnabled;
+@property (nonatomic, assign, readonly) int virtualPlayerIndex;
+@property (nonatomic, assign, readonly) int physicalGamepadCount;
+@property (nonatomic, assign, readonly) BOOL multiController;
+@property (nonatomic, assign, readonly) NSInteger oscLevel;
+@property (nonatomic, assign, readonly) int effectiveTouchMode;
+@property (nonatomic, assign, readonly) BOOL hasKeyboardOrMouse;
+@property (nonatomic, copy, readonly) NSString *profileName;
+@property (nonatomic, copy, readonly) NSString *deviceIdiom;
+@property (nonatomic, copy, readonly) NSString *virtualEnableReasons;
+@end
+
+NS_ASSUME_NONNULL_END
 
 @protocol ControllerSupportDelegate <NSObject>
 
@@ -27,6 +48,8 @@
 @property (readonly) bool shallDisableGyroHotSwitch;
 @property (nonatomic, assign, readonly) uint64_t instanceId;
 @property (nonatomic, assign, readonly) BOOL oscEnabled;
+@property (nonatomic, assign, readonly) BOOL connectionEstablishedFlag;
+@property (nonatomic, strong, readonly, nullable) VLGamepadLaunchConfiguration *lastResolvedLaunchConfig;
 @property (nonatomic, assign, readonly) int lastArrivalResult;
 @property (nonatomic, assign, readonly) int lastSendResult;
 @property (nonatomic, assign, readonly) uint16_t lastSentActiveGamepadMask;
@@ -84,6 +107,19 @@
 
 -(uint16_t) getActiveGamepadMask;
 
++(nonnull VLGamepadLaunchConfiguration *)resolveGamepadConfigurationWithMultiController:(BOOL)multiController
+                                                                  emulatedControllerType:(int)emulatedControllerType
+                                                                                gyroMode:(int)gyroMode
+                                                                                oscLevel:(NSInteger)oscLevel
+                                                                       settingsTouchMode:(int)settingsTouchMode
+                                                                                 profile:(nullable OSCProfile *)profile
+                                                                          defaultProfile:(nullable OSCProfile *)defaultProfile
+                                                                    physicalGamepadCount:(int)physicalGamepadCount
+                                                                      hasKeyboardOrMouse:(BOOL)hasKeyboardOrMouse
+                                                                                  isTVOS:(BOOL)isTVOS
+                                                                             deviceIdiom:(nonnull NSString *)deviceIdiom;
+
++(nonnull VLGamepadLaunchConfiguration *)resolveCurrentGamepadConfigurationForStreamConfig:(nonnull StreamConfiguration *)streamConfig;
 +(int) getConnectedGamepadMask:(StreamConfiguration*)streamConfig;
 
 -(NSUInteger) getConnectedGamepadCount;

@@ -394,4 +394,267 @@ final class ButtonActivationTests: XCTestCase {
         XCTAssertFalse(newChild.isHidden)
         XCTAssertTrue(VirtualInputStateManager.shared.isPressed(keyA))
     }
+
+    // MARK: - End-to-End Gamepad Mask, Launch/Resume URL & Startup Arrival Matrix Tests
+
+    private func encodeButtonState(name: String, widgetType: OnScreenWidgetType, isHidden: Bool = false) throws -> Data {
+        let state = OnScreenButtonState()
+        state.name = name
+        state.alias = name
+        state.widgetType = UInt8(widgetType.rawValue)
+        state.isHidden = isHidden
+        return try NSKeyedArchiver.archivedData(withRootObject: state, requiringSecureCoding: true)
+    }
+
+    func testUnifiedGamepadMaskMatrixCoversIPadCustomFloatingGesturePureTouchAndMultiController() throws {
+        // 1. Custom profile with virtual gamepad stick + button (iPad default TouchModeNative + multiController=YES + Magic Keyboard attached)
+        let gamepadStates = NSMutableArray(array: [
+            try encodeButtonState(name: "LSPAD", widgetType: .CustomOnScreenWidget),
+            try encodeButtonState(name: "OSCA", widgetType: .CustomOnScreenWidget),
+        ])
+        let ipadGamepadProfile = OSCProfile(name: "iPadGamepad", buttonStates: gamepadStates, isSelected: true)
+        ipadGamepadProfile.touchMode = Int32(TouchMode.native.rawValue)
+
+        let ipadRes = ControllerSupport.resolveGamepadConfiguration(
+            withMultiController: true,
+            emulatedControllerType: Int32(LI_CTYPE_PS),
+            gyroMode: Int32(GyroMode.off.rawValue),
+            oscLevel: OnScreenControlsLevel.custom.rawValue,
+            settingsTouchMode: Int32(TouchMode.native.rawValue),
+            profile: ipadGamepadProfile,
+            defaultProfile: nil,
+            physicalGamepadCount: 0,
+            hasKeyboardOrMouse: true,
+            isTVOS: false,
+            deviceIdiom: "iPad"
+        )
+        XCTAssertTrue(ipadRes.virtualGamepadEnabled)
+        XCTAssertEqual(ipadRes.gamepadMask, 0x1)
+        XCTAssertEqual(ipadRes.virtualPlayerIndex, 0)
+        XCTAssertTrue(ipadRes.virtualEnableReasons.contains("custom_widgets"))
+
+        // iPhone with identical profile/settings produces identical mask (device parity)
+        let iphoneRes = ControllerSupport.resolveGamepadConfiguration(
+            withMultiController: true,
+            emulatedControllerType: Int32(LI_CTYPE_PS),
+            gyroMode: Int32(GyroMode.off.rawValue),
+            oscLevel: OnScreenControlsLevel.custom.rawValue,
+            settingsTouchMode: Int32(TouchMode.native.rawValue),
+            profile: ipadGamepadProfile,
+            defaultProfile: nil,
+            physicalGamepadCount: 0,
+            hasKeyboardOrMouse: false,
+            isTVOS: false,
+            deviceIdiom: "iPhone"
+        )
+        XCTAssertEqual(iphoneRes.gamepadMask, ipadRes.gamepadMask)
+        XCTAssertEqual(iphoneRes.virtualGamepadEnabled, ipadRes.virtualGamepadEnabled)
+
+        // 2. Floating Joystick enabled even when OSC level is Off and TouchMode is Absolute
+        let floatingProfile = makeTestProfile(name: "FloatingOnly")
+        floatingProfile.touchMode = Int32(TouchMode.absolute.rawValue)
+        floatingProfile.floatingJoystickEnabled = true
+        floatingProfile.floatingLeftJoystickEnabled = true
+        floatingProfile.floatingRightJoystickEnabled = false
+        let floatingRes = ControllerSupport.resolveGamepadConfiguration(
+            withMultiController: true,
+            emulatedControllerType: Int32(LI_CTYPE_XBOX),
+            gyroMode: Int32(GyroMode.off.rawValue),
+            oscLevel: OnScreenControlsLevel.off.rawValue,
+            settingsTouchMode: Int32(TouchMode.absolute.rawValue),
+            profile: floatingProfile,
+            defaultProfile: nil,
+            physicalGamepadCount: 0,
+            hasKeyboardOrMouse: true,
+            isTVOS: false,
+            deviceIdiom: "iPad"
+        )
+        XCTAssertTrue(floatingRes.virtualGamepadEnabled)
+        XCTAssertEqual(floatingRes.gamepadMask, 0x1)
+        XCTAssertTrue(floatingRes.virtualEnableReasons.contains("floating_joystick"))
+
+        // 3. Gesture Mapping bound to gamepad button with OSC Off
+        let gestureProfile = makeTestProfile(name: "GestureGamepad")
+        var gestureConfig = GestureMappingConfiguration()
+        gestureConfig.bindings[.twoFingerPress] = GestureBinding(commandString: "OSCA", outputMode: .pulse)
+        gestureConfig.apply(to: gestureProfile)
+        let gestureRes = ControllerSupport.resolveGamepadConfiguration(
+            withMultiController: true,
+            emulatedControllerType: Int32(LI_CTYPE_XBOX),
+            gyroMode: Int32(GyroMode.off.rawValue),
+            oscLevel: OnScreenControlsLevel.off.rawValue,
+            settingsTouchMode: Int32(TouchMode.native.rawValue),
+            profile: gestureProfile,
+            defaultProfile: nil,
+            physicalGamepadCount: 0,
+            hasKeyboardOrMouse: false,
+            isTVOS: false,
+            deviceIdiom: "iPad"
+        )
+        XCTAssertTrue(gestureRes.virtualGamepadEnabled)
+        XCTAssertEqual(gestureRes.gamepadMask, 0x1)
+        XCTAssertTrue(gestureRes.virtualEnableReasons.contains("gesture_gamepad"))
+
+        // 4. Pure Touch / Keyboard+Mouse profile MUST keep gamepadMask == 0 (never blindly forced to 1)
+        let kbMouseStates = NSMutableArray(array: [
+            try encodeButtonState(name: "MOUSEPAD", widgetType: .CustomOnScreenWidget),
+            try encodeButtonState(name: "SPACE", widgetType: .CustomOnScreenWidget),
+            try encodeButtonState(name: "SETTINGS", widgetType: .CustomOnScreenWidget),
+        ])
+        let pureTouchProfile = OSCProfile(name: "PureTouchKBM", buttonStates: kbMouseStates, isSelected: true)
+        pureTouchProfile.touchMode = Int32(TouchMode.native.rawValue)
+        let pureTouchRes = ControllerSupport.resolveGamepadConfiguration(
+            withMultiController: true,
+            emulatedControllerType: Int32(LI_CTYPE_XBOX),
+            gyroMode: Int32(GyroMode.off.rawValue),
+            oscLevel: OnScreenControlsLevel.custom.rawValue,
+            settingsTouchMode: Int32(TouchMode.native.rawValue),
+            profile: pureTouchProfile,
+            defaultProfile: nil,
+            physicalGamepadCount: 0,
+            hasKeyboardOrMouse: true,
+            isTVOS: false,
+            deviceIdiom: "iPad"
+        )
+        XCTAssertFalse(pureTouchRes.virtualGamepadEnabled)
+        XCTAssertEqual(pureTouchRes.gamepadMask, 0x0)
+        XCTAssertEqual(pureTouchRes.virtualEnableReasons, "none")
+
+        // 5. Embedded Default layout inherits virtual gamepad controls from Default profile
+        let childProfile = makeTestProfile(name: "ChildEmbedded")
+        childProfile.embedWithDefaultLayout = true
+        let embeddedRes = ControllerSupport.resolveGamepadConfiguration(
+            withMultiController: true,
+            emulatedControllerType: Int32(LI_CTYPE_XBOX),
+            gyroMode: Int32(GyroMode.off.rawValue),
+            oscLevel: OnScreenControlsLevel.custom.rawValue,
+            settingsTouchMode: Int32(TouchMode.native.rawValue),
+            profile: childProfile,
+            defaultProfile: ipadGamepadProfile,
+            physicalGamepadCount: 0,
+            hasKeyboardOrMouse: false,
+            isTVOS: false,
+            deviceIdiom: "iPad"
+        )
+        XCTAssertTrue(embeddedRes.virtualGamepadEnabled)
+        XCTAssertEqual(embeddedRes.gamepadMask, 0x1)
+
+        // 6. Multi-controller with physical controller + "Both" emulation (LI_CTYPE_UNKNOWN -> physical starts at index 1)
+        let bothModeRes = ControllerSupport.resolveGamepadConfiguration(
+            withMultiController: true,
+            emulatedControllerType: Int32(LI_CTYPE_UNKNOWN),
+            gyroMode: Int32(GyroMode.off.rawValue),
+            oscLevel: OnScreenControlsLevel.custom.rawValue,
+            settingsTouchMode: Int32(TouchMode.native.rawValue),
+            profile: ipadGamepadProfile,
+            defaultProfile: nil,
+            physicalGamepadCount: 1,
+            hasKeyboardOrMouse: false,
+            isTVOS: false,
+            deviceIdiom: "iPad"
+        )
+        XCTAssertTrue(bothModeRes.virtualGamepadEnabled)
+        XCTAssertEqual(bothModeRes.physicalGamepadMask, 0x2)
+        XCTAssertEqual(bothModeRes.gamepadMask, 0x3)
+
+        // 7. Physical controller only (pure touch) -> mask reflects only physical controller 0
+        let physicalOnlyRes = ControllerSupport.resolveGamepadConfiguration(
+            withMultiController: true,
+            emulatedControllerType: Int32(LI_CTYPE_XBOX),
+            gyroMode: Int32(GyroMode.off.rawValue),
+            oscLevel: OnScreenControlsLevel.off.rawValue,
+            settingsTouchMode: Int32(TouchMode.native.rawValue),
+            profile: pureTouchProfile,
+            defaultProfile: nil,
+            physicalGamepadCount: 1,
+            hasKeyboardOrMouse: false,
+            isTVOS: false,
+            deviceIdiom: "iPad"
+        )
+        XCTAssertFalse(physicalOnlyRes.virtualGamepadEnabled)
+        XCTAssertEqual(physicalOnlyRes.physicalGamepadMask, 0x1)
+        XCTAssertEqual(physicalOnlyRes.gamepadMask, 0x1)
+
+        // 8. Non-multi-controller persistence mode reports mask 0x1 even in pure touch
+        let singleCtrlRes = ControllerSupport.resolveGamepadConfiguration(
+            withMultiController: false,
+            emulatedControllerType: Int32(LI_CTYPE_XBOX),
+            gyroMode: Int32(GyroMode.off.rawValue),
+            oscLevel: OnScreenControlsLevel.off.rawValue,
+            settingsTouchMode: Int32(TouchMode.native.rawValue),
+            profile: pureTouchProfile,
+            defaultProfile: nil,
+            physicalGamepadCount: 0,
+            hasKeyboardOrMouse: false,
+            isTVOS: false,
+            deviceIdiom: "iPad"
+        )
+        XCTAssertFalse(singleCtrlRes.virtualGamepadEnabled)
+        XCTAssertEqual(singleCtrlRes.gamepadMask, 0x1)
+    }
+
+    func testProactiveStartupArrivalDoesNotSimulateAButtonAndResetsOnReconnect() throws {
+        let delegate = MockControllerSupportDelegate()
+        let config = makeTestStreamConfig(multiController: true)
+        let cs = try XCTUnwrap(ControllerSupport(config: config, delegate: delegate))
+        defer { cs.cleanup() }
+
+        let oscController = try XCTUnwrap(cs.getOscController())
+        XCTAssertFalse(cs.connectionEstablishedFlag)
+        XCTAssertEqual(oscController.lastButtonFlags, 0)
+
+        // Ensure virtual gamepad is enabled for startup test (e.g. default profile)
+        if !cs.oscEnabled {
+            cs.setButtonFlag(oscController, flags: 0)
+            cs.updateFinished(oscController)
+        }
+        XCTAssertTrue(cs.oscEnabled)
+
+        // Startup arrival must invoke LiSendControllerArrivalEvent proactively without pressing A_FLAG
+        cs.connectionEstablished()
+        XCTAssertTrue(cs.connectionEstablishedFlag)
+        XCTAssertLessThan(cs.lastArrivalResult, 0) // -2 offline, proves LiSendControllerArrivalEvent was called
+        XCTAssertEqual(oscController.lastButtonFlags, 0) // Zero synthetic A-button press!
+
+        // Disconnect / cleanup must reset connectionEstablishedFlag, oscEnabled, and reportedArrival for clean reconnect
+        oscController.reportedArrival = true
+        cs.cleanup()
+        XCTAssertFalse(cs.connectionEstablishedFlag)
+        XCTAssertFalse(cs.oscEnabled)
+        XCTAssertFalse(oscController.reportedArrival)
+    }
+
+    func testHttpManagerLaunchAndResumeRequestsEncodeGamepadMaskConsistently() throws {
+        let hMan = try XCTUnwrap(HttpManager(address: "192.168.1.10", httpsPort: 47984, serverCert: Data()))
+        let config = makeTestStreamConfig(multiController: true)
+        config.appID = "12345"
+        config.width = 1920
+        config.height = 1080
+        config.frameRate = 60
+        config.riKey = Data(repeating: 0xAB, count: 16)
+        config.riKeyId = 42
+        config.appVersion = "7.1.431.-1"
+
+        // Cold launch with virtual gamepad mask = 1
+        config.gamepadMask = 1
+        let launchReq = try XCTUnwrap(hMan.newLaunchOrResumeRequest("launch", config: config))
+        let launchQuery = try XCTUnwrap(launchReq.url?.query)
+        XCTAssertTrue(launchQuery.contains("remoteControllersBitmap=1"))
+        XCTAssertTrue(launchQuery.contains("gcmap=1"))
+        XCTAssertTrue(launchQuery.contains("gcpersist=0"))
+
+        // Resume with virtual + physical mask = 3
+        config.gamepadMask = 3
+        let resumeReq = try XCTUnwrap(hMan.newLaunchOrResumeRequest("resume", config: config))
+        let resumeQuery = try XCTUnwrap(resumeReq.url?.query)
+        XCTAssertTrue(resumeQuery.contains("remoteControllersBitmap=3"))
+        XCTAssertTrue(resumeQuery.contains("gcmap=3"))
+
+        // Pure touch launch with mask = 0
+        config.gamepadMask = 0
+        let pureTouchReq = try XCTUnwrap(hMan.newLaunchOrResumeRequest("launch", config: config))
+        let pureTouchQuery = try XCTUnwrap(pureTouchReq.url?.query)
+        XCTAssertTrue(pureTouchQuery.contains("remoteControllersBitmap=0"))
+        XCTAssertTrue(pureTouchQuery.contains("gcmap=0"))
+    }
 }

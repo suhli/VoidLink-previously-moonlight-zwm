@@ -146,6 +146,32 @@ import UIKit
     ]
     
     @objc public static let touchPadCmds: [String] = ["LSVPAD", "RSVPAD", "LSPAD", "RSPAD", "LSWHEEL", "RSWHEEL", "LTPAD", "RTPAD", "DS4TOUCH", "MOUSEPAD", "ABSMOUSEPAD", "ABSMOUSE", "MOUSEWHEEL", "WHEEL", "DISCRETEWHEEL", "DSWHEEL", "DPAD", "TRACKBALL", "WASDPAD", "ARROWPAD", "MAGNIFIER", "DUMMYPAD"]
+    @objc public static let virtualGamepadTouchPadCmds: Set<String> = [
+        "LSVPAD", "RSVPAD", "LSPAD", "RSPAD", "LSWHEEL", "RSWHEEL",
+        "LTPAD", "RTPAD", "DPAD", "DS4TOUCH"
+    ]
+
+    @objc(commandStringTargetsVirtualGamepad:)
+    public static func commandStringTargetsVirtualGamepad(_ cmdString: String?) -> Bool {
+        guard let raw = cmdString, !raw.isEmpty else { return false }
+        let segments = raw.components(separatedBy: CharacterSet(charactersIn: "|+-"))
+        for segment in segments {
+            let trimmed = segment.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            if trimmed.isEmpty { continue }
+            if oscButtonMappings[trimmed] != nil || virtualGamepadTouchPadCmds.contains(trimmed) {
+                return true
+            }
+            if let extracted = CommandManager.shared.extractCmdStrings(from: trimmed) {
+                for token in extracted {
+                    let upper = token.uppercased()
+                    if oscButtonMappings[upper] != nil || virtualGamepadTouchPadCmds.contains(upper) {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
     @objc public static let mousePadWithButtonActions: [String] = ["MOUSEPAD", "ABSMOUSE", "ABSMOUSEPAD"]
     @objc public static let mousePads: [String] = ["MOUSEPAD", "ABSMOUSE", "TRACKBALL", "ABSMOUSEPAD"]
     @objc public static let directionPads: [String] = ["DPAD", "WASDPAD", "ARROWPAD"]

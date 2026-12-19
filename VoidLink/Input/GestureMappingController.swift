@@ -638,6 +638,15 @@ final class GestureMappingController: NSObject {
         stateMachine.config.hasAnyBinding
     }
 
+    @objc(profileHasVirtualGamepadGestureBinding:)
+    static func profileHasVirtualGamepadGestureBinding(_ profile: OSCProfile?) -> Bool {
+        guard let profile, profile.gestureMappingConfigData != nil else { return false }
+        let config = GestureMappingConfiguration.from(profile: profile)
+        return config.bindings.values.contains { binding in
+            binding.isBound && CommandManager.commandStringTargetsVirtualGamepad(binding.commandString)
+        }
+    }
+
     var maxCoarrivalWindow: TimeInterval {
         stateMachine.config.parameters.maxCoarrivalSeconds
     }
