@@ -154,14 +154,11 @@
                             <view contentMode="scaleToFill" misplaced="YES" translatesAutoresizingMaskIntoConstraints="NO" id="Jnu-63-bcf" customClass="ToolBarContainerView">
                                 <rect key="frame" x="515" y="190" width="410" height="45"/>
                                 <subviews>
-                                    <stackView opaque="NO" contentMode="scaleAspectFill" distribution="fillEqually" alignment="center" spacing="10" translatesAutoresizingMaskIntoConstraints="NO" id="4he-pe-kYB">
-                                        <rect key="frame" x="0.0" y="-2.5" width="1300" height="50"/>
+                                    <stackView opaque="NO" contentMode="scaleToFill" distribution="fill" alignment="center" spacing="10" translatesAutoresizingMaskIntoConstraints="NO" id="4he-pe-kYB">
+                                        <rect key="frame" x="0.0" y="0.0" width="436" height="45"/>
                                         <subviews>
-                                            <button opaque="NO" tag="40" contentMode="scaleToFill" contentHorizontalAlignment="center" contentVerticalAlignment="fill" lineBreakMode="middleTruncation" translatesAutoresizingMaskIntoConstraints="NO" id="nHH-6h-4D1" userLabel="Exit">
-                                                <rect key="frame" x="0.0" y="9.5" width="154" height="31"/>
-                                                <constraints>
-                                                    <constraint firstAttribute="width" constant="50" id="sBF-hd-nF8"/>
-                                                </constraints>
+                                            <button opaque="NO" tag="40" contentMode="scaleToFill" contentHorizontalAlignment="center" contentVerticalAlignment="center" lineBreakMode="middleTruncation" translatesAutoresizingMaskIntoConstraints="NO" id="nHH-6h-4D1" userLabel="Exit">
+                                                <rect key="frame" x="0.0" y="0.5" width="44" height="44"/>
                                                 <fontDescription key="fontDescription" type="boldSystem" pointSize="18"/>
                                                 <color key="tintColor" systemColor="systemTealColor"/>
                                                 <inset key="imageEdgeInsets" minX="0.0" minY="0.0" maxX="2.2250738585072014e-308" maxY="0.0"/>
@@ -174,11 +171,7 @@
                                                 </connections>
                                             </button>
                                             <button opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="center" contentVerticalAlignment="center" lineBreakMode="middleTruncation" translatesAutoresizingMaskIntoConstraints="NO" id="Pdg-l4-BvF" userLabel="Undo">
-                                                <rect key="frame" x="164" y="0.0" width="153.5" height="50"/>
-                                                <constraints>
-                                                    <constraint firstAttribute="height" constant="50" id="7KW-Xe-OEK"/>
-                                                    <constraint firstAttribute="width" constant="50" id="gHD-A0-AVS"/>
-                                                </constraints>
+                                                <rect key="frame" x="54" y="0.5" width="46" height="44"/>
                                                 <fontDescription key="fontDescription" type="boldSystem" pointSize="18"/>
                                                 <color key="tintColor" systemColor="systemTealColor"/>
                                                 <inset key="imageEdgeInsets" minX="0.0" minY="0.0" maxX="2.2250738585072014e-308" maxY="0.0"/>
@@ -191,11 +184,7 @@
                                                 </connections>
                                             </button>
                                             <button opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="center" contentVerticalAlignment="center" lineBreakMode="middleTruncation" translatesAutoresizingMaskIntoConstraints="NO" id="kUr-UQ-a4k" userLabel="Help">
-                                                <rect key="frame" x="327.5" y="0.0" width="154" height="50"/>
-                                                <constraints>
-                                                    <constraint firstAttribute="height" constant="50" id="51L-Yh-R26"/>
-                                                    <constraint firstAttribute="width" constant="50" id="k9H-H6-JLz"/>
-                                                </constraints>
+                                                <rect key="frame" x="110" y="0.5" width="46" height="44"/>
                                                 <fontDescription key="fontDescription" type="boldSystem" pointSize="18"/>
                                                 <color key="tintColor" systemColor="systemTealColor"/>
                                                 <inset key="imageEdgeInsets" minX="0.0" minY="0.0" maxX="2.2250738585072014e-308" maxY="0.0"/>
@@ -208,11 +197,7 @@
                                                 </connections>
                                             </button>
                                             <button opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="center" contentVerticalAlignment="center" buttonType="system" lineBreakMode="middleTruncation" translatesAutoresizingMaskIntoConstraints="NO" id="rXW-Ms-2cJ" userLabel="Load">
-                                                <rect key="frame" x="491.5" y="0.0" width="153.5" height="50"/>
-                                                <constraints>
-                                                    <constraint firstAttribute="width" constant="50" id="91g-27-mVH"/>
-                                                    <constraint firstAttribute="height" constant="50" id="kRj-b6-Bx1"/>
-                                                </constraints>
+                                                <rect key="frame" x="166" y="0.5" width="46" height="44"/>
                                                 <color key="tintColor" systemColor="systemTealColor"/>
                                                 <inset key="imageEdgeInsets" minX="0.0" minY="0.0" maxX="2.2250738585072014e-308" maxY="0.0"/>
                                                 <state key="normal" image="tray.full.fill" catalog="system">
@@ -224,11 +209,7 @@
                                                 </connections>
                                             </button>
                                             <button opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="center" contentVerticalAlignment="center" buttonType="system" lineBreakMode="middleTruncation" translatesAutoresizingMaskIntoConstraints="NO" id="LPA-ea-YHC" userLabel="Save">
-                                                <rect key="frame" x="655" y="0.0" width="154" height="50"/>
-                                                <constraints>
-                                                    <constraint firstAttribute="width" constant="50" id="Lot-pn-o60"/>
-                                                    <constraint firstAttribute="height" constant="50" id="uWO-So-qxr"/>
-                                                </constraints>
+                                                <rect key="frame" x="222" y="0.5" width="46" height="44"/>
                                                 <fontDescription key="fontDescription" type="boldSystem" pointSize="18"/>
                                                 <color key="tintColor" systemColor="systemTealColor"/>
                                                 <inset key="imageEdgeInsets" minX="0.0" minY="0.0" maxX="2.2250738585072014e-308" maxY="0.0"/>
@@ -240,11 +221,7 @@
                                                 </connections>
                                             </button>
                                             <button opaque="NO" tag="20" contentMode="scaleToFill" contentHorizontalAlignment="center" contentVerticalAlignment="center" lineBreakMode="middleTruncation" translatesAutoresizingMaskIntoConstraints="NO" id="dhG-Fo-0GK" userLabel="Trash">
-                                                <rect key="frame" x="819" y="0.0" width="153.5" height="50"/>
-                                                <constraints>
-                                                    <constraint firstAttribute="height" constant="50" id="0vV-wV-Efz"/>
-                                                    <constraint firstAttribute="width" constant="50" id="j9W-Ja-bVn"/>
-                                                </constraints>
+                                                <rect key="frame" x="278" y="0.5" width="46" height="44"/>
                                                 <fontDescription key="fontDescription" type="boldSystem" pointSize="18"/>
                                                 <color key="tintColor" systemColor="systemTealColor"/>
                                                 <inset key="imageEdgeInsets" minX="0.0" minY="0.0" maxX="2.2250738585072014e-308" maxY="0.0"/>
@@ -256,11 +233,7 @@
                                                 </connections>
                                             </button>
                                             <button opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="center" contentVerticalAlignment="center" lineBreakMode="middleTruncation" translatesAutoresizingMaskIntoConstraints="NO" id="Up4-28-sgF" userLabel="Add">
-                                                <rect key="frame" x="982.5" y="0.0" width="154" height="50"/>
-                                                <constraints>
-                                                    <constraint firstAttribute="height" constant="50" id="rWU-US-9dl"/>
-                                                    <constraint firstAttribute="width" constant="50" id="wWj-wB-MRd"/>
-                                                </constraints>
+                                                <rect key="frame" x="334" y="0.5" width="46" height="44"/>
                                                 <color key="tintColor" systemColor="systemTealColor"/>
                                                 <inset key="imageEdgeInsets" minX="0.0" minY="0.0" maxX="2.2250738585072014e-308" maxY="0.0"/>
                                                 <state key="normal" image="plus.rectangle.fill.on.rectangle.fill" catalog="system">
@@ -271,11 +244,7 @@
                                                 </connections>
                                             </button>
                                             <button opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="center" contentVerticalAlignment="center" buttonType="system" lineBreakMode="middleTruncation" translatesAutoresizingMaskIntoConstraints="NO" id="4pE-po-Zn1" userLabel="Edit">
-                                                <rect key="frame" x="1146.5" y="0.0" width="153.5" height="50"/>
-                                                <constraints>
-                                                    <constraint firstAttribute="width" constant="50" id="oFn-jm-orG"/>
-                                                    <constraint firstAttribute="height" constant="50" id="sls-Vh-uxz"/>
-                                                </constraints>
+                                                <rect key="frame" x="390" y="0.5" width="46" height="44"/>
                                                 <color key="tintColor" systemColor="systemTealColor"/>
                                                 <inset key="imageEdgeInsets" minX="0.0" minY="0.0" maxX="2.2250738585072014e-308" maxY="0.0"/>
                                                 <state key="normal" image="rectangle.and.pencil.and.ellipsis">
@@ -311,10 +280,10 @@
                                 <color key="backgroundColor" white="1" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
                                 <constraints>
                                     <constraint firstAttribute="height" constant="45" id="OSW-rn-n8z"/>
-                                    <constraint firstItem="4he-pe-kYB" firstAttribute="centerX" secondItem="Jnu-63-bcf" secondAttribute="centerX" id="VRj-3r-zcK"/>
+                                    <constraint firstItem="4he-pe-kYB" firstAttribute="leading" secondItem="Jnu-63-bcf" secondAttribute="leading" id="VRj-3r-zcK"/>
                                     <constraint firstItem="Zll-IP-PFt" firstAttribute="top" secondItem="Jnu-63-bcf" secondAttribute="bottom" id="lWA-W3-5cq"/>
-                                    <constraint firstItem="4he-pe-kYB" firstAttribute="width" secondItem="Jnu-63-bcf" secondAttribute="width" id="mTZ-Fm-C6t"/>
-                                    <constraint firstAttribute="centerY" secondItem="4he-pe-kYB" secondAttribute="centerY" id="vme-I2-46x"/>
+                                    <constraint firstItem="4he-pe-kYB" firstAttribute="top" secondItem="Jnu-63-bcf" secondAttribute="top" id="mTZ-Fm-C6t"/>
+                                    <constraint firstItem="4he-pe-kYB" firstAttribute="bottom" secondItem="Jnu-63-bcf" secondAttribute="bottom" id="vme-I2-46x"/>
                                     <constraint firstItem="Zll-IP-PFt" firstAttribute="centerX" secondItem="Jnu-63-bcf" secondAttribute="centerX" id="yvK-OU-Gl6"/>
                                 </constraints>
                             </view>

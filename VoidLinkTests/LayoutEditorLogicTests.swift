@@ -116,4 +116,278 @@ final class LayoutEditorLogicTests: XCTestCase {
         let latest = undo.performUndo { _ in }
         XCTAssertEqual(latest?.actionName, "step4")
     }
+
+    // MARK: - Adaptive Top Toolbar Regression Tests
+
+    private func makeToolbarTestController(
+        storyboardName: String,
+        size: CGSize,
+        additionalSafeAreaInsets: UIEdgeInsets = .zero
+    ) throws -> (UIWindow, LayoutOnScreenControlsViewController) {
+        let sb = UIStoryboard(name: storyboardName, bundle: Bundle(for: LayoutOnScreenControlsViewController.self))
+        let vc = try XCTUnwrap(
+            sb.instantiateViewController(withIdentifier: "LayoutOnScreenControlsViewController")
+                as? LayoutOnScreenControlsViewController
+        )
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        window.rootViewController = vc
+        window.makeKeyAndVisible()
+        vc.additionalSafeAreaInsets = additionalSafeAreaInsets
+        vc.view.frame = window.bounds
+        vc.view.setNeedsLayout()
+        vc.view.layoutIfNeeded()
+        vc.toolbarRootView.setNeedsLayout()
+        vc.toolbarRootView.layoutIfNeeded()
+        vc.toolbarScrollView.setNeedsLayout()
+        vc.toolbarScrollView.layoutIfNeeded()
+        return (window, vc)
+    }
+
+    private func captureToolbarSnapshotIfRequested(
+        window: UIWindow,
+        vc: LayoutOnScreenControlsViewController,
+        fileName: String
+    ) throws {
+        guard let dirPath = ProcessInfo.processInfo.environment["VOIDLINK_CAPTURE_TOOLBAR_SHOTS_DIR"],
+              !dirPath.isEmpty else {
+            return
+        }
+        let outDir = URL(fileURLWithPath: dirPath, isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        let cropHeight = min(window.bounds.height, 140)
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: window.bounds.width, height: cropHeight))
+        let img = renderer.image { ctx in
+            UIColor(white: 0.14, alpha: 1.0).setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: window.bounds.width, height: cropHeight))
+            vc.view.layer.render(in: ctx.cgContext)
+        }
+        try XCTUnwrap(img.pngData()).write(to: outDir.appendingPathComponent("\(fileName).png"))
+    }
+
+    func testAdaptiveToolbarLayoutComputation() {
+        // Wide container (e.g. iPad mini landscape available width ~1060pt, 9 buttons): fits without scroll
+        let wide = LayoutEditorToolbarLayout.compute(availableWidth: 1060, visibleButtonCount: 9)
+        XCTAssertFalse(wide.isScrollable)
+        XCTAssertEqual(wide.spacing, LayoutEditorToolbarLayout.maxSpacing)
+        XCTAssertLessThanOrEqual(wide.contentWidth, 1060)
+        XCTAssertGreaterThan(wide.leadingInset, 0)
+
+        // Medium container (e.g. iPad mini portrait ~671pt, 9 buttons): fits without scroll
+        let medium = LayoutEditorToolbarLayout.compute(availableWidth: 671, visibleButtonCount: 9)
+        XCTAssertFalse(medium.isScrollable)
+        XCTAssertGreaterThanOrEqual(medium.spacing, LayoutEditorToolbarLayout.minSpacing)
+        XCTAssertLessThanOrEqual(medium.contentWidth, 671)
+
+        // Narrow container (e.g. iPhone portrait ~317pt, 9 buttons): enables horizontal scroll without shrinking buttons
+        let narrow = LayoutEditorToolbarLayout.compute(availableWidth: 317, visibleButtonCount: 9)
+        XCTAssertTrue(narrow.isScrollable)
+        XCTAssertEqual(narrow.spacing, LayoutEditorToolbarLayout.minSpacing)
+        XCTAssertGreaterThan(narrow.contentWidth, 317)
+    }
+
+    func testAdaptiveToolbarFitsAllButtonsWithoutOverlapOnIPadMiniLandscapeAndPortrait() throws {
+        for (size, snapshotName) in [
+            (CGSize(width: 1133, height: 744), "after_ipad_mini_landscape"),
+            (CGSize(width: 744, height: 1133), "after_ipad_mini_portrait"),
+        ] {
+            let (window, vc) = try makeToolbarTestController(storyboardName: "iPad", size: size)
+            defer { window.isHidden = true }
+
+            XCTAssertFalse(vc.toolbarScrollView.isScrollEnabled, "iPad mini \(size) should fit all buttons without scrolling")
+
+            let exitFrame = vc.exitButton.convert(vc.exitButton.bounds, to: window)
+            XCTAssertGreaterThanOrEqual(exitFrame.width, 44)
+            XCTAssertGreaterThanOrEqual(exitFrame.height, 44)
+            XCTAssertGreaterThanOrEqual(exitFrame.minX, 0)
+
+            let visibleButtons = vc.toolbarStackView.arrangedSubviews.compactMap { $0 as? UIButton }.filter { !$0.isHidden }
+            XCTAssertEqual(visibleButtons.count, 9)
+            XCTAssertTrue(visibleButtons[6] === vc.gridSettingsButton)
+            XCTAssertTrue(visibleButtons[7] === vc.floatingJoystickButton)
+            XCTAssertTrue(visibleButtons[8] === vc.gestureMappingButton)
+
+            var previousMaxX = exitFrame.maxX
+            for button in visibleButtons {
+                let frame = button.convert(button.bounds, to: window)
+                XCTAssertGreaterThanOrEqual(frame.width, 44)
+                XCTAssertGreaterThanOrEqual(frame.height, 44)
+                XCTAssertGreaterThan(frame.minX, previousMaxX - 0.5, "Buttons must stay ordered without overlap")
+                XCTAssertLessThanOrEqual(frame.maxX, size.width + 0.5, "Button must remain inside visible screen width")
+                previousMaxX = frame.maxX
+            }
+
+            try captureToolbarSnapshotIfRequested(window: window, vc: vc, fileName: snapshotName)
+        }
+    }
+
+    func testAdaptiveToolbarScrollsCleanlyOnNarrowIPhoneAndIPadSplitView() throws {
+        let scenarios: [(String, CGSize, String?)] = [
+            ("iPhone", CGSize(width: 390, height: 844), "after_iphone_narrow"),
+            ("iPhone", CGSize(width: 375, height: 667), nil),
+            ("iPad", CGSize(width: 375, height: 744), nil),
+        ]
+
+        for (storyboardName, size, snapshotPrefix) in scenarios {
+            let (window, vc) = try makeToolbarTestController(storyboardName: storyboardName, size: size)
+            defer { window.isHidden = true }
+
+            XCTAssertTrue(vc.toolbarScrollView.isScrollEnabled, "\(storyboardName) \(size) must enable horizontal scrolling")
+            XCTAssertGreaterThan(vc.toolbarScrollView.contentSize.width, vc.toolbarScrollView.bounds.width)
+            XCTAssertTrue(vc.toolbarScrollView.touchesShouldCancel(in: vc.gestureMappingButton))
+
+            let exitFrameBefore = vc.exitButton.convert(vc.exitButton.bounds, to: window)
+            XCTAssertGreaterThanOrEqual(exitFrameBefore.minX, 0)
+            XCTAssertGreaterThanOrEqual(exitFrameBefore.width, 44)
+
+            let visibleButtons = vc.toolbarStackView.arrangedSubviews.compactMap { $0 as? UIButton }.filter { !$0.isHidden }
+            XCTAssertEqual(visibleButtons.count, 9)
+            for button in visibleButtons {
+                XCTAssertGreaterThanOrEqual(button.bounds.width, 44, "Narrow mode must not crush button tap targets")
+                XCTAssertGreaterThanOrEqual(button.bounds.height, 44)
+            }
+
+            if let snapshotPrefix {
+                try captureToolbarSnapshotIfRequested(window: window, vc: vc, fileName: "\(snapshotPrefix)_initial")
+            }
+
+            // Scroll all the way to the trailing edge
+            let maxOffsetX = max(0, vc.toolbarScrollView.contentSize.width - vc.toolbarScrollView.bounds.width)
+            XCTAssertGreaterThan(maxOffsetX, 0)
+            vc.toolbarScrollView.setContentOffset(CGPoint(x: maxOffsetX, y: 0), animated: false)
+            vc.scrollViewDidScroll(vc.toolbarScrollView)
+            vc.toolbarRootView.layoutIfNeeded()
+
+            // Exit button must stay pinned at the exact same position
+            let exitFrameAfter = vc.exitButton.convert(vc.exitButton.bounds, to: window)
+            XCTAssertEqual(exitFrameBefore.minX, exitFrameAfter.minX, accuracy: 0.5)
+
+            // Trailing buttons must now be completely visible inside the scroll viewport and hit-testable
+            let scrollViewport = vc.toolbarScrollContainerView.convert(vc.toolbarScrollContainerView.bounds, to: window)
+            for trailingButton in [vc.gridSettingsButton, vc.floatingJoystickButton, vc.gestureMappingButton] {
+                let frame = trailingButton.convert(trailingButton.bounds, to: window)
+                XCTAssertGreaterThanOrEqual(frame.minX, scrollViewport.minX - 0.5)
+                XCTAssertLessThanOrEqual(frame.maxX, scrollViewport.maxX + 0.5)
+                let centerInRoot = vc.toolbarRootView.convert(CGPoint(x: trailingButton.bounds.midX, y: trailingButton.bounds.midY), from: trailingButton)
+                let hitView = vc.toolbarRootView.hitTest(centerInRoot, with: nil)
+                XCTAssertTrue(hitView === trailingButton, "Scrolled trailing button must be directly tappable")
+            }
+
+            if let snapshotPrefix {
+                try captureToolbarSnapshotIfRequested(window: window, vc: vc, fileName: "\(snapshotPrefix)_scrolled")
+            }
+        }
+    }
+
+    func testAdaptiveToolbarPreservesActionsPopoverAnchorsAndHighlightStates() throws {
+        let (window, vc) = try makeToolbarTestController(storyboardName: "iPhone", size: CGSize(width: 390, height: 844))
+        defer { window.isHidden = true }
+
+        // Scroll to trailing edge and verify each of the 3 dynamic buttons opens its settings popover anchored to itself
+        let maxOffsetX = max(0, vc.toolbarScrollView.contentSize.width - vc.toolbarScrollView.bounds.width)
+        vc.toolbarScrollView.setContentOffset(CGPoint(x: maxOffsetX, y: 0), animated: false)
+
+        let expectedPresentations: [(UIButton, UIViewController.Type)] = [
+            (vc.gridSettingsButton, GridSettingsViewController.self),
+            (vc.floatingJoystickButton, FloatingJoystickSettingsViewController.self),
+            (vc.gestureMappingButton, GestureMappingSettingsViewController.self),
+        ]
+
+        for (button, expectedType) in expectedPresentations {
+            button.sendActions(for: .touchUpInside)
+            let waitUntil = Date().addingTimeInterval(1.0)
+            while (vc.presentedViewController == nil || vc.transitionCoordinator != nil), Date() < waitUntil {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            let presented = try XCTUnwrap(vc.presentedViewController, "Tapping \(button.accessibilityLabel ?? "") should present settings")
+            XCTAssertTrue(type(of: presented) == expectedType)
+            if presented.modalPresentationStyle == .popover {
+                XCTAssertTrue(presented.popoverPresentationController?.sourceView === button)
+            }
+            let dismissExp = expectation(description: "dismiss \(expectedType)")
+            vc.dismiss(animated: false) {
+                dismissExp.fulfill()
+            }
+            wait(for: [dismissExp], timeout: 2.0)
+            let settleUntil = Date().addingTimeInterval(0.5)
+            while (vc.presentedViewController != nil || vc.transitionCoordinator != nil), Date() < settleUntil {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+        }
+
+        // Verify highlight tint colors survive viewWillAppear (which runs handleMissingToolBarIcon)
+        let originalGridPrefs = GridSnapPreferences.shared.configuration
+        let profilesManager = OSCProfilesManager.sharedManager(window.bounds)
+        let originalProfile = profilesManager.getSelectedProfile()
+        let originalFloatingEnabled = originalProfile.floatingJoystickEnabled
+        defer {
+            GridSnapPreferences.shared.configuration = originalGridPrefs
+            originalProfile.floatingJoystickEnabled = originalFloatingEnabled
+            profilesManager.replaceSelectedProfile(with: originalProfile, overwriteDefault: true)
+        }
+
+        var activeGrid = originalGridPrefs
+        activeGrid.showGrid = true
+        GridSnapPreferences.shared.configuration = activeGrid
+        originalProfile.floatingJoystickEnabled = true
+        profilesManager.replaceSelectedProfile(with: originalProfile, overwriteDefault: true)
+
+        vc.beginAppearanceTransition(false, animated: false)
+        vc.endAppearanceTransition()
+        vc.beginAppearanceTransition(true, animated: false)
+        vc.endAppearanceTransition()
+        XCTAssertEqual(vc.gridSettingsButton.tintColor, .systemYellow)
+        XCTAssertEqual(vc.floatingJoystickButton.tintColor, .systemYellow)
+    }
+
+    func testAdaptiveToolbarResizeAndReopenDoesNotDuplicateOrLoseButtons() throws {
+        let storyboardName = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+        let (window, vc) = try makeToolbarTestController(
+            storyboardName: storyboardName,
+            size: CGSize(width: 1133, height: 744),
+            additionalSafeAreaInsets: UIEdgeInsets(top: 0, left: 44, bottom: 0, right: 44)
+        )
+        defer { window.isHidden = true }
+
+        let initialCount = vc.toolbarStackView.arrangedSubviews.count
+        let exitFrameSafe = vc.exitButton.convert(vc.exitButton.bounds, to: window)
+        XCTAssertGreaterThanOrEqual(exitFrameSafe.minX, 44, "Toolbar must respect horizontal safe area insets")
+
+        // Narrow -> simulate rotation / Split View
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        vc.additionalSafeAreaInsets = .zero
+        vc.view.frame = window.bounds
+        vc.view.setNeedsLayout()
+        vc.view.layoutIfNeeded()
+        XCTAssertTrue(vc.toolbarScrollView.isScrollEnabled)
+        let maxOffsetX = max(0, vc.toolbarScrollView.contentSize.width - vc.toolbarScrollView.bounds.width)
+        XCTAssertGreaterThan(maxOffsetX, 0)
+        vc.toolbarScrollView.setContentOffset(CGPoint(x: maxOffsetX, y: 0), animated: false)
+
+        // Re-appear while narrow, then widen back to landscape
+        vc.beginAppearanceTransition(false, animated: false)
+        vc.endAppearanceTransition()
+        vc.beginAppearanceTransition(true, animated: false)
+        vc.endAppearanceTransition()
+        window.frame = CGRect(x: 0, y: 0, width: 1133, height: 744)
+        vc.view.frame = window.bounds
+        vc.view.setNeedsLayout()
+        vc.view.layoutIfNeeded()
+        vc.beginAppearanceTransition(false, animated: false)
+        vc.endAppearanceTransition()
+        vc.beginAppearanceTransition(true, animated: false)
+        vc.endAppearanceTransition()
+
+        XCTAssertFalse(vc.toolbarScrollView.isScrollEnabled)
+        XCTAssertEqual(vc.toolbarScrollView.contentOffset.x, 0, accuracy: 0.5)
+        XCTAssertEqual(vc.toolbarStackView.arrangedSubviews.count, initialCount)
+        XCTAssertEqual(vc.toolbarStackView.arrangedSubviews.filter { $0 === vc.gridSettingsButton }.count, 1)
+        XCTAssertEqual(vc.toolbarStackView.arrangedSubviews.filter { $0 === vc.floatingJoystickButton }.count, 1)
+        XCTAssertEqual(vc.toolbarStackView.arrangedSubviews.filter { $0 === vc.gestureMappingButton }.count, 1)
+
+        // Exit & re-enter edit mode with a fresh controller instance
+        let (window2, vc2) = try makeToolbarTestController(storyboardName: storyboardName, size: CGSize(width: 1133, height: 744))
+        defer { window2.isHidden = true }
+        XCTAssertEqual(vc2.toolbarStackView.arrangedSubviews.count, initialCount)
+        XCTAssertFalse(vc2.toolbarScrollView.isScrollEnabled)
+    }
 }

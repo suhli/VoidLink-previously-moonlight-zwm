@@ -37,6 +37,80 @@ struct LayoutSaveConfirmationState: Equatable {
     }
 }
 
+struct LayoutEditorToolbarLayout: Equatable {
+    let spacing: CGFloat
+    let contentWidth: CGFloat
+    let leadingInset: CGFloat
+    let trailingInset: CGFloat
+    let isScrollable: Bool
+
+    static let defaultButtonWidth: CGFloat = 46
+    static let defaultButtonHeight: CGFloat = 44
+    static let defaultExitButtonWidth: CGFloat = 44
+    static let minSpacing: CGFloat = 10
+    static let maxSpacing: CGFloat = 56
+    static let scrollableLeadingInset: CGFloat = 4
+    static let scrollableTrailingInset: CGFloat = 12
+
+    static func compute(
+        availableWidth: CGFloat,
+        visibleButtonCount: Int,
+        buttonWidth: CGFloat = defaultButtonWidth,
+        minSpacing: CGFloat = minSpacing,
+        maxSpacing: CGFloat = maxSpacing
+    ) -> LayoutEditorToolbarLayout {
+        guard visibleButtonCount > 0 else {
+            return LayoutEditorToolbarLayout(
+                spacing: minSpacing,
+                contentWidth: 0,
+                leadingInset: 0,
+                trailingInset: 0,
+                isScrollable: false
+            )
+        }
+
+        let gaps = CGFloat(max(0, visibleButtonCount - 1))
+        let buttonsTotalWidth = CGFloat(visibleButtonCount) * buttonWidth
+        let minContentWidth = buttonsTotalWidth + gaps * minSpacing
+
+        if availableWidth <= 0 || availableWidth < minContentWidth {
+            return LayoutEditorToolbarLayout(
+                spacing: minSpacing,
+                contentWidth: minContentWidth + scrollableLeadingInset + scrollableTrailingInset,
+                leadingInset: scrollableLeadingInset,
+                trailingInset: scrollableTrailingInset,
+                isScrollable: true
+            )
+        }
+
+        let spacing: CGFloat
+        if gaps > 0 {
+            let idealSpacing = floor((availableWidth - buttonsTotalWidth) / gaps)
+            spacing = min(maxSpacing, max(minSpacing, idealSpacing))
+        } else {
+            spacing = minSpacing
+        }
+        let fittedWidth = buttonsTotalWidth + gaps * spacing
+        let sideInset = max(0, floor((availableWidth - fittedWidth) / 2))
+        return LayoutEditorToolbarLayout(
+            spacing: spacing,
+            contentWidth: fittedWidth + sideInset * 2,
+            leadingInset: sideInset,
+            trailingInset: sideInset,
+            isScrollable: false
+        )
+    }
+}
+
+private final class ToolbarButtonScrollView: UIScrollView {
+    override func touchesShouldCancel(in view: UIView) -> Bool {
+        if view is UIControl {
+            return true
+        }
+        return super.touchesShouldCancel(in: view)
+    }
+}
+
 @objcMembers
 final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidgetView.OnScreenWidgetLayoutUpdateDelegate, UITextFieldDelegate {
     private enum AlphaSliderMode: Int {
@@ -102,10 +176,59 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
     private var activePinchSession: PinchResizeSession?
 
-    private lazy var gridSettingsButton: UIButton = {
+    let toolbarScrollContainerView: UIView = {
+        let container = UIView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.backgroundColor = .clear
+        container.clipsToBounds = true
+        return container
+    }()
+
+    let toolbarScrollView: UIScrollView = {
+        let scrollView = ToolbarButtonScrollView()
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.backgroundColor = .clear
+        scrollView.clipsToBounds = true
+        scrollView.alwaysBounceVertical = false
+        scrollView.alwaysBounceHorizontal = false
+        scrollView.isDirectionalLockEnabled = true
+        scrollView.delaysContentTouches = false
+        scrollView.canCancelContentTouches = true
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.showsHorizontalScrollIndicator = false
+        scrollView.contentInsetAdjustmentBehavior = .never
+        return scrollView
+    }()
+
+    private let toolbarExitDividerView: UIView = {
+        let divider = UIView()
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        if #available(iOS 13.0, *) {
+            divider.backgroundColor = UIColor.separator.withAlphaComponent(0.6)
+        } else {
+            divider.backgroundColor = UIColor.black.withAlphaComponent(0.15)
+        }
+        divider.isUserInteractionEnabled = false
+        return divider
+    }()
+
+    private let toolbarScrollMaskLayer: CAGradientLayer = {
+        let layer = CAGradientLayer()
+        layer.startPoint = CGPoint(x: 0, y: 0.5)
+        layer.endPoint = CGPoint(x: 1, y: 0.5)
+        return layer
+    }()
+
+    private var adaptiveToolbarConfigured = false
+    private var toolbarStackLeadingConstraint: NSLayoutConstraint?
+    private var toolbarStackTrailingConstraint: NSLayoutConstraint?
+    private var lastAppliedToolbarLayout: LayoutEditorToolbarLayout?
+
+    lazy var gridSettingsButton: UIButton = {
         let btn = UIButton(type: .system)
         if #available(iOS 13.0, *) {
-            btn.setImage(UIImage(systemName: "square.grid.3x3"), for: .normal)
+            let symbolConfig = UIImage.SymbolConfiguration(pointSize: 21, weight: .semibold)
+            btn.setImage(UIImage(systemName: "square.grid.3x3", withConfiguration: symbolConfig), for: .normal)
         } else {
             btn.setTitle(LocalizationHelper.localizedString(forKey: "Grid"), for: .normal)
         }
@@ -115,10 +238,11 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         return btn
     }()
 
-    private lazy var floatingJoystickButton: UIButton = {
+    lazy var floatingJoystickButton: UIButton = {
         let btn = UIButton(type: .system)
         if #available(iOS 13.0, *) {
-            btn.setImage(UIImage(systemName: "gamecontroller"), for: .normal)
+            let symbolConfig = UIImage.SymbolConfiguration(pointSize: 21, weight: .semibold)
+            btn.setImage(UIImage(systemName: "gamecontroller", withConfiguration: symbolConfig), for: .normal)
         } else {
             btn.setTitle(LocalizationHelper.localizedString(forKey: "Stick"), for: .normal)
         }
@@ -128,10 +252,11 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         return btn
     }()
 
-    private lazy var gestureMappingButton: UIButton = {
+    lazy var gestureMappingButton: UIButton = {
         let btn = UIButton(type: .system)
         if #available(iOS 13.0, *) {
-            btn.setImage(UIImage(systemName: "hand.draw"), for: .normal)
+            let symbolConfig = UIImage.SymbolConfiguration(pointSize: 21, weight: .semibold)
+            btn.setImage(UIImage(systemName: "hand.draw", withConfiguration: symbolConfig), for: .normal)
         } else {
             btn.setTitle(LocalizationHelper.localizedString(forKey: "Gestures"), for: .normal)
         }
@@ -579,6 +704,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         undoButton.alpha = 0.3
         trashCanStoryBoardColor = trashCanButton.tintColor
         trashCanButton.isHidden = true
+        setupAdaptiveToolbarLayout()
         toolbarRootView.layer.shadowColor = UIColor.black.cgColor
         toolbarRootView.layer.shadowOffset = .zero
         toolbarRootView.layer.shadowOpacity = 0.5
@@ -620,10 +746,18 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         handleMissingToolBarIcon(toolbarRootView)
         widgetPanelStack.isHidden = true
         refreshGridOverlay()
+        refreshFloatingJoystickDivider()
+        updateAdaptiveToolbarLayout()
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        updateAdaptiveToolbarLayout()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        updateAdaptiveToolbarLayout()
         updateWidgetAlphaOutline()
         refreshGridOverlay()
         refreshFloatingJoystickDivider()
@@ -2114,17 +2248,10 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         gridOverlayView.frame = view.bounds
         gridOverlayView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.insertSubview(gridOverlayView, at: 0)
-        if !toolbarStackView.arrangedSubviews.contains(gridSettingsButton) {
-            let insertIndex = max(0, toolbarStackView.arrangedSubviews.count - 1)
-            toolbarStackView.insertArrangedSubview(gridSettingsButton, at: insertIndex)
-        }
-        if !toolbarStackView.arrangedSubviews.contains(floatingJoystickButton) {
-            let insertIndex = max(0, toolbarStackView.arrangedSubviews.count - 1)
-            toolbarStackView.insertArrangedSubview(floatingJoystickButton, at: insertIndex)
-        }
-        if !toolbarStackView.arrangedSubviews.contains(gestureMappingButton) {
-            let insertIndex = max(0, toolbarStackView.arrangedSubviews.count - 1)
-            toolbarStackView.insertArrangedSubview(gestureMappingButton, at: insertIndex)
+        for dynamicButton in [gridSettingsButton, floatingJoystickButton, gestureMappingButton] {
+            if !toolbarStackView.arrangedSubviews.contains(dynamicButton) {
+                toolbarStackView.addArrangedSubview(dynamicButton)
+            }
         }
         floatingJoystickDividerView.frame = view.bounds
         floatingJoystickDividerView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -2145,6 +2272,220 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         refreshFloatingJoystickDivider()
     }
 
+    private func normalizeToolbarButton(_ button: UIButton, width: CGFloat, height: CGFloat) {
+        let sizeConstraints = button.constraints.filter { constraint in
+            constraint.firstItem === button
+                && constraint.secondItem == nil
+                && (constraint.firstAttribute == .width || constraint.firstAttribute == .height)
+        }
+        NSLayoutConstraint.deactivate(sizeConstraints)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.contentHorizontalAlignment = .center
+        button.contentVerticalAlignment = .center
+        button.imageView?.contentMode = .scaleAspectFit
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: width),
+            button.heightAnchor.constraint(equalToConstant: height),
+        ])
+    }
+
+    private func setupAdaptiveToolbarLayout() {
+        guard !adaptiveToolbarConfigured else {
+            updateAdaptiveToolbarLayout()
+            return
+        }
+        adaptiveToolbarConfigured = true
+
+        if toolbarStackView.arrangedSubviews.contains(exitButton) {
+            toolbarStackView.removeArrangedSubview(exitButton)
+        }
+        if exitButton.superview !== toolbarRootView {
+            exitButton.removeFromSuperview()
+            toolbarRootView.addSubview(exitButton)
+        }
+        if toolbarExitDividerView.superview !== toolbarRootView {
+            toolbarRootView.addSubview(toolbarExitDividerView)
+        }
+        if toolbarScrollContainerView.superview !== toolbarRootView {
+            toolbarRootView.addSubview(toolbarScrollContainerView)
+        }
+        if toolbarScrollView.superview !== toolbarScrollContainerView {
+            toolbarScrollContainerView.addSubview(toolbarScrollView)
+        }
+        if toolbarStackView.superview !== toolbarScrollView {
+            toolbarStackView.removeFromSuperview()
+            toolbarScrollView.addSubview(toolbarStackView)
+        }
+
+        toolbarScrollView.delegate = self
+        toolbarStackView.translatesAutoresizingMaskIntoConstraints = false
+        toolbarStackView.axis = .horizontal
+        toolbarStackView.alignment = .center
+        toolbarStackView.distribution = .fill
+        toolbarStackView.spacing = LayoutEditorToolbarLayout.minSpacing
+
+        normalizeToolbarButton(
+            exitButton,
+            width: LayoutEditorToolbarLayout.defaultExitButtonWidth,
+            height: LayoutEditorToolbarLayout.defaultButtonHeight
+        )
+        for subview in toolbarStackView.arrangedSubviews {
+            if let button = subview as? UIButton {
+                normalizeToolbarButton(
+                    button,
+                    width: LayoutEditorToolbarLayout.defaultButtonWidth,
+                    height: LayoutEditorToolbarLayout.defaultButtonHeight
+                )
+            }
+        }
+
+        let leadingConstraint = toolbarStackView.leadingAnchor.constraint(equalTo: toolbarScrollView.contentLayoutGuide.leadingAnchor)
+        let trailingConstraint = toolbarStackView.trailingAnchor.constraint(equalTo: toolbarScrollView.contentLayoutGuide.trailingAnchor)
+        toolbarStackLeadingConstraint = leadingConstraint
+        toolbarStackTrailingConstraint = trailingConstraint
+
+        NSLayoutConstraint.activate([
+            exitButton.leadingAnchor.constraint(equalTo: toolbarRootView.safeAreaLayoutGuide.leadingAnchor, constant: 8),
+            exitButton.centerYAnchor.constraint(equalTo: toolbarRootView.centerYAnchor),
+
+            toolbarExitDividerView.leadingAnchor.constraint(equalTo: exitButton.trailingAnchor, constant: 6),
+            toolbarExitDividerView.centerYAnchor.constraint(equalTo: toolbarRootView.centerYAnchor),
+            toolbarExitDividerView.widthAnchor.constraint(equalToConstant: 1),
+            toolbarExitDividerView.heightAnchor.constraint(equalToConstant: 22),
+
+            toolbarScrollContainerView.leadingAnchor.constraint(equalTo: toolbarExitDividerView.trailingAnchor, constant: 6),
+            toolbarScrollContainerView.trailingAnchor.constraint(equalTo: toolbarRootView.safeAreaLayoutGuide.trailingAnchor, constant: -8),
+            toolbarScrollContainerView.topAnchor.constraint(equalTo: toolbarRootView.topAnchor),
+            toolbarScrollContainerView.bottomAnchor.constraint(equalTo: toolbarRootView.bottomAnchor),
+
+            toolbarScrollView.leadingAnchor.constraint(equalTo: toolbarScrollContainerView.leadingAnchor),
+            toolbarScrollView.trailingAnchor.constraint(equalTo: toolbarScrollContainerView.trailingAnchor),
+            toolbarScrollView.topAnchor.constraint(equalTo: toolbarScrollContainerView.topAnchor),
+            toolbarScrollView.bottomAnchor.constraint(equalTo: toolbarScrollContainerView.bottomAnchor),
+
+            leadingConstraint,
+            trailingConstraint,
+            toolbarStackView.topAnchor.constraint(equalTo: toolbarScrollView.contentLayoutGuide.topAnchor),
+            toolbarStackView.bottomAnchor.constraint(equalTo: toolbarScrollView.contentLayoutGuide.bottomAnchor),
+            toolbarStackView.heightAnchor.constraint(equalTo: toolbarScrollView.frameLayoutGuide.heightAnchor),
+        ])
+
+        toolbarRootView.bringSubviewToFront(chevronView)
+        updateAdaptiveToolbarLayout()
+    }
+
+    func updateAdaptiveToolbarLayout() {
+        guard adaptiveToolbarConfigured, isViewLoaded else { return }
+        toolbarRootView.layoutIfNeeded()
+        let availableWidth = toolbarScrollContainerView.bounds.width
+        guard availableWidth > 0 else { return }
+
+        let visibleButtonCount = toolbarStackView.arrangedSubviews.filter { !$0.isHidden }.count
+        let layout = LayoutEditorToolbarLayout.compute(
+            availableWidth: availableWidth,
+            visibleButtonCount: visibleButtonCount
+        )
+
+        var constraintsChanged = false
+        if toolbarStackView.spacing != layout.spacing {
+            toolbarStackView.spacing = layout.spacing
+            constraintsChanged = true
+        }
+        if toolbarStackLeadingConstraint?.constant != layout.leadingInset {
+            toolbarStackLeadingConstraint?.constant = layout.leadingInset
+            constraintsChanged = true
+        }
+        let trailingConstant = -layout.trailingInset
+        if toolbarStackTrailingConstraint?.constant != trailingConstant {
+            toolbarStackTrailingConstraint?.constant = trailingConstant
+            constraintsChanged = true
+        }
+
+        toolbarScrollView.isScrollEnabled = layout.isScrollable
+        toolbarScrollView.alwaysBounceHorizontal = layout.isScrollable
+        toolbarScrollView.showsHorizontalScrollIndicator = layout.isScrollable
+        toolbarScrollView.scrollIndicatorInsets = UIEdgeInsets(top: 0, left: 0, bottom: 1, right: 0)
+
+        if constraintsChanged {
+            toolbarScrollView.layoutIfNeeded()
+        }
+
+        if !layout.isScrollable {
+            if toolbarScrollView.contentOffset != .zero {
+                toolbarScrollView.setContentOffset(.zero, animated: false)
+            }
+        } else {
+            let maxOffsetX = max(0, layout.contentWidth - availableWidth)
+            let clampedX = min(max(0, toolbarScrollView.contentOffset.x), maxOffsetX)
+            if abs(clampedX - toolbarScrollView.contentOffset.x) > 0.5 {
+                toolbarScrollView.setContentOffset(CGPoint(x: clampedX, y: 0), animated: false)
+            }
+        }
+
+        if lastAppliedToolbarLayout != layout {
+            lastAppliedToolbarLayout = layout
+            AppLogger.shared.debug(
+                .layoutEditor,
+                event: "layout.toolbar.adaptive_updated",
+                "Updated layout editor top toolbar adaptive layout",
+                fields: [
+                    "available_width": .double(Double(availableWidth)),
+                    "visible_buttons": .int(Int64(visibleButtonCount)),
+                    "scrollable": .bool(layout.isScrollable),
+                    "spacing": .double(Double(layout.spacing)),
+                    "content_width": .double(Double(layout.contentWidth)),
+                ]
+            )
+        }
+
+        updateToolbarScrollEdgeFade()
+    }
+
+    private func updateToolbarScrollEdgeFade() {
+        let containerBounds = toolbarScrollContainerView.bounds
+        guard toolbarScrollView.isScrollEnabled, containerBounds.width > 0, containerBounds.height > 0 else {
+            toolbarScrollContainerView.layer.mask = nil
+            return
+        }
+
+        let effectiveContentWidth = max(toolbarScrollView.contentSize.width, lastAppliedToolbarLayout?.contentWidth ?? 0)
+        let maxOffsetX = max(0, effectiveContentWidth - toolbarScrollView.bounds.width)
+        let canScrollLeft = toolbarScrollView.contentOffset.x > 1
+        let canScrollRight = toolbarScrollView.contentOffset.x < maxOffsetX - 1
+
+        guard canScrollLeft || canScrollRight else {
+            toolbarScrollContainerView.layer.mask = nil
+            return
+        }
+
+        let fadeFraction = min(0.12, 18.0 / containerBounds.width)
+        let leadingColor = (canScrollLeft ? UIColor.clear : UIColor.black).cgColor
+        let trailingColor = (canScrollRight ? UIColor.clear : UIColor.black).cgColor
+        let opaqueColor = UIColor.black.cgColor
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        toolbarScrollMaskLayer.frame = containerBounds
+        toolbarScrollMaskLayer.colors = [leadingColor, opaqueColor, opaqueColor, trailingColor]
+        toolbarScrollMaskLayer.locations = [
+            0.0,
+            NSNumber(value: Double(fadeFraction)),
+            NSNumber(value: Double(1.0 - fadeFraction)),
+            1.0,
+        ]
+        toolbarScrollContainerView.layer.mask = toolbarScrollMaskLayer
+        CATransaction.commit()
+    }
+
+    private func ensureToolbarButtonVisible(_ button: UIButton) {
+        guard toolbarScrollView.isScrollEnabled, button.isDescendant(of: toolbarScrollView) else { return }
+        toolbarScrollView.layoutIfNeeded()
+        let buttonRectInScroll = button.convert(button.bounds, to: toolbarScrollView)
+        let targetRect = buttonRectInScroll.insetBy(dx: -8, dy: 0)
+        toolbarScrollView.scrollRectToVisible(targetRect, animated: false)
+        updateToolbarScrollEdgeFade()
+    }
+
     @objc func refreshFloatingJoystickDivider() {
         guard isViewLoaded, let profilesManager else { return }
         let profile = profilesManager.getSelectedProfile()
@@ -2157,6 +2498,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     @objc private func gestureMappingSettingsTapped(_ sender: UIButton) {
+        ensureToolbarButtonVisible(sender)
         let profile = profilesManager.getSelectedProfile()
         let currentConfig = GestureMappingConfiguration.from(profile: profile)
         let dataMan = DataManager()
@@ -2178,6 +2520,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     @objc private func floatingJoystickSettingsTapped(_ sender: UIButton) {
+        ensureToolbarButtonVisible(sender)
         let profile = profilesManager.getSelectedProfile()
         let currentConfig = FloatingJoystickConfig.from(profile: profile)
         let vc = FloatingJoystickSettingsViewController(config: currentConfig) { [weak self] updated in
@@ -2208,6 +2551,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     @objc private func gridSettingsTapped(_ sender: UIButton) {
+        ensureToolbarButtonVisible(sender)
         let vc = GridSettingsViewController(preferences: .shared) { [weak self] in
             self?.refreshGridOverlay()
         }
@@ -2317,7 +2661,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
 
     
     @objc private func moveToolbar(_ sender: UIGestureRecognizer) {
-        let toolbarTopConstraint = UIDevice.current.model.hasPrefix("iPad") ? toolbarTopConstraintiPad! : toolbarTopConstraintiPhone!
+        guard let toolbarTopConstraint = toolbarTopConstraintiPad ?? toolbarTopConstraintiPhone else { return }
         if !isToolbarHidden {
             UIView.animate(withDuration: 0.2, animations: {
                 toolbarTopConstraint.constant -= self.toolbarRootView.frame.height
@@ -4197,6 +4541,14 @@ extension LayoutOnScreenControlsViewController: UIGestureRecognizerDelegate {
             return false
         }
         return false
+    }
+}
+
+extension LayoutOnScreenControlsViewController: UIScrollViewDelegate {
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if scrollView === toolbarScrollView {
+            updateToolbarScrollEdgeFade()
+        }
     }
 }
 
