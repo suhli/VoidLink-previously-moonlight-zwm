@@ -707,11 +707,13 @@ final class LogStorageManager {
         }
         guard !buffer.isEmpty else { return 0 }
 
+        var didRotate = false
         if activeFileSize > 0 && (activeFileSize + Int64(buffer.count)) > policy.maxSingleFileBytes {
             try? activeFileHandle?.close()
             activeFileHandle = nil
             activeFileURL = nil
             activeFileSize = 0
+            didRotate = true
         }
 
         let handle = try ensureActiveFileHandleLocked()
@@ -723,6 +725,8 @@ final class LogStorageManager {
             activeFileHandle = nil
             activeFileURL = nil
             activeFileSize = 0
+            cleanupExpiredAndOversizedLocked()
+        } else if didRotate {
             cleanupExpiredAndOversizedLocked()
         }
         return buffer.count
@@ -760,7 +764,12 @@ final class LogStorageManager {
                 appInstanceIdHint: instanceHint
             ))
         }
-        return result.sorted { $0.modifiedAt > $1.modifiedAt }
+        return result.sorted {
+            if $0.modifiedAt != $1.modifiedAt {
+                return $0.modifiedAt > $1.modifiedAt
+            }
+            return $0.name > $1.name
+        }
     }
 
     private func cleanupExpiredAndOversizedLocked() {

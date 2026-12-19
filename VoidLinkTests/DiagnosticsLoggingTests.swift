@@ -518,6 +518,7 @@ final class DiagnosticsLoggingTests: XCTestCase {
         let (logger, _) = try makeIsolatedLogger(buildMetadata: currentMeta)
 
         // Write a synthetic historical JSONL file from an older app instance with no run-*.json file
+        try FileManager.default.createDirectory(at: logger.storage.logsDirectory, withIntermediateDirectories: true)
         let legacyFile = logger.storage.logsDirectory.appendingPathComponent("voidlink-legacy-oldrun123456-001.jsonl")
         let legacyEvent = LogEvent(
             id: 1,
@@ -647,12 +648,8 @@ final class DiagnosticsLoggingTests: XCTestCase {
         XCTAssertFalse(logger.configurationStore.snapshot.detailedDiagnosticsEnabled)
         XCTAssertEqual(logger.configurationStore.snapshot.globalLevel, .info)
 
-        // Wait briefly for serial notifyQueue to invoke onAutoExpired -> stopDiagnosticSession
-        let exp = expectation(description: "Diagnostic session auto-stopped")
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.15) {
-            exp.fulfill()
-        }
-        wait(for: [exp], timeout: 2.0)
+        // Drain serial notifyQueue deterministically so onAutoExpired -> stopDiagnosticSession completes
+        logger.configurationStore.flushNotificationsSync()
 
         let stopped = logger.diagnosticSession(id: diagId)
         XCTAssertEqual(stopped?.endReason, "auto_expired")

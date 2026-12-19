@@ -712,7 +712,7 @@ enum PrivacyRedactor {
         options: [.caseInsensitive]
     )
     private static let bearerOrAuthHeaderRegex = try? NSRegularExpression(
-        pattern: #"(\b(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key)\s*:\s*|\bBearer\s+)([^\r\n;,\s]+)"#,
+        pattern: #"(\b(?:authorization|proxy-authorization)\s*:\s*(?:(?:Bearer|Basic|Digest|Token|ApiKey|OAuth)\s+)?|\b(?:cookie|set-cookie|x-api-key)\s*:\s*|\bBearer\s+)([^\r\n;,\s]+)"#,
         options: [.caseInsensitive]
     )
     private static let querySecretRegex = try? NSRegularExpression(

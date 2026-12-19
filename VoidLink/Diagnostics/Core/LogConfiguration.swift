@@ -346,4 +346,10 @@ final class LogConfigurationStore {
         }
         return true
     }
+
+    /// Test-only deterministic barrier to wait for queued serial notifications on `notifyQueue`.
+    /// Never call from real-time, input, rendering, or main-thread hot paths.
+    func flushNotificationsSync() {
+        notifyQueue.sync {}
+    }
 }

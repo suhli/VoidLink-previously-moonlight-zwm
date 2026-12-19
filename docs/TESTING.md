@@ -10,13 +10,13 @@
 
 | 验证类别 | 覆盖对象 | 自动化程度 | 当前状态与说明 |
 | --- | --- | --- | --- |
-| **Python 单元测试与日志策略检查** | `BuildScripts/tests/test_generate_app_metadata.py`、`BuildScripts/tests/test_check_logging_policy.py`、`BuildScripts/tests/test_build_ios_deps_script.py`、`BuildScripts/tests/test_local_validation.py`、`BuildScripts/check-logging-policy.py` | 本地 & CI 自动执行 | **已执行（52/52 通过）**：已在本地 Python 3.12 环境运行通过，并接入 `.github/workflows/test.yml`（Linux 快速检查）与 `.github/workflows/build.yml`。 |
-| **非 macOS 本地静态检查套件** | `BuildScripts/check-local.py`（Swift 6.4.4 `swift-frontend -parse` 与 `-dump-parse` AST 互操作索引、Clang 21.1.6 `-fsyntax-only`、`ast-grep 0.51.3`、Target/配置感知 Objective-C++ 传递依赖与 `extern "C"` 分析、跨文件桥接/SwiftUI/Xcode 工程检查、Deep 纯 Foundation `swiftc -emit-sil`） | 本地开发验收（Windows / Linux） | **已执行（`--fast` 11 PASS / `--all` 12 PASS，0 FAIL）**：用于推送 macOS CI 前的前置静态验收入口；不替代 Apple SDK 完整编译与真机/Simulator 测试（详见 [`docs/LOCAL_VALIDATION.md`](LOCAL_VALIDATION.md)）。 |
-| **CI 构建与产物校验** | iOS `arm64` Release Unsigned IPA | CI 自动执行 | **已执行（历史预发布 `v3.5.23-cus.rc1` / `v3.5.23-cus.rc2` 经 CI 产出）**；`v3.5.23-cus.rc2` 之后的 `dev` 新增提交（含 Backport、About/AppMetadata 改造、统一日志诊断系统及二次 Review 整改）待下一次 CI 运行验证。 |
-| **静态与工程一致性检查** | EasyTier 防回退、`.xcstrings` JSON、`project.pbxproj` 配平、Core Data 兼容、文档链接、全量一阶日志策略 | CI 自动执行 | **已执行**：`2026-12-15` 及本次二次 Review 整改已全部通过，并纳入 `.github/workflows/test.yml` Linux Job。 |
-| **XCTest 单元测试与微基准** | `VoidLinkTests/*.swift`（9 个测试文件，含 `DiagnosticsBenchmarkTests.swift`） | **已正式接入 `VoidLinkTests` Target、共享 Scheme 与 `.github/workflows/test.yml`** | **工程与 CI 已接入，待 macOS / CI 首次实跑验证**：当前 Windows 环境无 macOS / Xcode / iOS Simulator，尚未本地实跑 `xcodebuild test`，不得标为已实跑通过。 |
-| **iOS / iPadOS 真机功能测试与性能基准** | 串流、虚拟手柄、布局编辑器、引导、About、日志与诊断导出、真机性能基准 | 手动测试 | **需开发者自签真机验证**：CI 仅产出无签名 IPA 与 Simulator 测试，不包含真机实测。 |
-| **iOS Simulator（`iphonesimulator` `arm64`）** | `VoidLink`（Debug XCTest + Release 编译验证） | CI 自动执行（`.github/workflows/test.yml`，按路径过滤） | **脚本与工程配置已完备，待 macOS / CI 首次实跑验证**：`BuildScripts/build-ios-deps.sh --platform iphonesimulator` 提供独立 `include-iOS-Sim`/`lib/iOS-Sim` 与 Mach-O 平台校验。 |
+| **Python 单元测试与日志策略检查** | `BuildScripts/tests/test_generate_app_metadata.py`、`BuildScripts/tests/test_check_logging_policy.py`、`BuildScripts/tests/test_build_ios_deps_script.py`、`BuildScripts/tests/test_local_validation.py`、`BuildScripts/check-logging-policy.py` | 本地 & CI 自动执行 | **已执行（54/54 通过）**：已在本地 macOS Python 3.13 / Xcode 27.2（Swift 6.4.2）环境运行通过，并接入 `.github/workflows/test.yml`（Linux 快速检查）与 `.github/workflows/build.yml`。 |
+| **本地静态检查套件** | `BuildScripts/check-local.py`（Swift 6.4 `swift-frontend -parse` 与 `-dump-parse` AST 互操作索引、Clang `-fsyntax-only`、`ast-grep 0.51.3`、Target/配置感知 Objective-C++ 传递依赖与 `extern "C"` 分析、跨文件桥接/SwiftUI/Xcode 工程检查） | 本地开发验收（macOS / Windows / Linux） | **已执行（`--fast` 11 PASS，0 FAIL，0 warning）**：推送 CI 前的前置静态验收入口；不替代 Apple SDK 完整编译与真机测试（详见 [`docs/LOCAL_VALIDATION.md`](LOCAL_VALIDATION.md)）。 |
+| **iOS `arm64` 构建与 Unsigned IPA 校验** | `VoidLink` Debug / Release Clean Build & Unsigned IPA | 本地 macOS & CI 自动执行 | **已执行（本地 macOS Xcode 27.2 / iOS 27.2 SDK 实测全部通过）**：`iphoneos` `arm64` Debug/Release 增量与 Clean Build、`generate-app-metadata.py --verify-bundle`、`lipo`/`otool -L`/无签名/无 EasyTier/SHA256 校验均已实测通过。 |
+| **静态与工程一致性检查** | EasyTier 防回退、`.xcstrings` JSON、`project.pbxproj` 配平、Core Data 兼容、文档链接、全量一阶日志策略 | CI 自动执行 | **已执行**：全部通过，并纳入 `.github/workflows/test.yml` Linux Job。 |
+| **XCTest 单元测试与微基准** | `VoidLinkTests/*.swift`（9 个测试文件、63 项用例，含 `DiagnosticsBenchmarkTests.swift`） | **已正式接入 `VoidLinkTests` Target、共享 Scheme 与 `.github/workflows/test.yml`** | **已执行（63/63 通过，0 失败）**：已在本地 Apple Silicon macOS（Xcode 27.2 / iOS 27.2 Simulator `iPhone 17` `arm64`）实跑全部 9 套测试通过。 |
+| **iOS / iPadOS 真机功能测试与性能基准** | 串流、虚拟手柄、布局编辑器、引导、About、日志与诊断导出、真机性能基准 | 手动测试 | **需开发者自签真机验证**：本地与 CI 仅完成无签名 IPA 打包与 Simulator 单元测试，不包含真机运行实测。 |
+| **iOS Simulator（`iphonesimulator` `arm64`）** | `VoidLink`（Debug XCTest + Release 编译验证） | 本地 macOS & CI 自动执行（`.github/workflows/test.yml`） | **已执行（本地 macOS 实测通过）**：`BuildScripts/build-ios-deps.sh --platform iphonesimulator` 独立产出 `include-iOS-Sim`/`lib/iOS-Sim` 并通过 Mach-O `IOSSIMULATOR` 校验，Simulator `Release` 构建与 63/63 `VoidLinkTests` 全部通过。 |
 | **tvOS / tvOS Simulator** | `VoidLink TV`（`appletvos` / `appletvsimulator`） | **当前暂缓 / 阻塞** | **尚未验证（当前无法构建）**：缺失对应平台的 OpenSSL 静态库且非 iOS 平台源码构建暂未覆盖（见 [`docs/BUILD.md`](BUILD.md)）。 |
 
 ---
@@ -148,9 +148,8 @@ CI 产出的 `VoidLink-<version>-unsigned.ipa` 需使用个人证书或自签工
 
 ## 七、尚未验证的场景汇总
 
-以下场景当前**尚未完成实测验证**（本地 Windows 环境无 macOS / Xcode / iOS Simulator 工具链），后续推进至 CI 或 macOS 真机时应优先验证：
+以下场景当前**尚未完成真机或目标平台实测验证**，后续推进至真机或跨平台阶段时应优先验证：
 
-1. **macOS / CI 首次实跑 `build-ios-deps.sh --platform iphonesimulator` 与 `VoidLinkTests`（`.github/workflows/test.yml`）**：包含 4 项原生依赖 `iphonesimulator` `arm64` 编译、Mach-O `IOSSIMULATOR` 校验、全部 9 个 XCTest 套件（含 `DiagnosticsLoggingTests` 与 `DiagnosticsBenchmarkTests`）及 Simulator `Release` 编译验证。
-2. **自 `v3.5.23-cus.rc2` 之后 `dev` 新增提交的真机与 Unsigned IPA 发布端到端验证**：包括选择性 Backport、About / `AppMetadata` 管道、统一日志诊断系统及本次二次 Review 整改，待下一次 `.github/workflows/build.yml` 与真机自签实测。
-3. **iOS / iPadOS 真机 Release 串流性能基准测试**：需在物理设备上按 [`docs/DIAGNOSTICS.md`](DIAGNOSTICS.md) 第 10 节执行默认关闭 / 单模块 DEBUG / TRACE / 多模块 + Metrics 对照实测，并记录实际测得数据。
-4. **tvOS 与 tvOS Simulator 编译与运行**：本周期暂缓，仍受限于缺少 `appletvos` / `appletvsimulator` 源码构建原生依赖。
+1. **iOS / iPadOS 真机安装与端到端功能验证**：将无签名 IPA 自签安装至物理设备，验证实际串流解码（H.264 / HEVC / AV1）、多声道音频、自由摇杆/手势映射/布局编辑器交互、关于页面及日志诊断导出。
+2. **iOS / iPadOS 真机 Release 串流性能基准测试**：需在物理设备上按 [`docs/DIAGNOSTICS.md`](DIAGNOSTICS.md) 第 10 节执行默认关闭 / 单模块 DEBUG / TRACE / 多模块 + Metrics 对照实测，并记录实际测得数据。
+3. **tvOS 与 tvOS Simulator 编译与运行**：本周期暂缓，仍受限于缺少 `appletvos` / `appletvsimulator` 源码构建原生依赖。

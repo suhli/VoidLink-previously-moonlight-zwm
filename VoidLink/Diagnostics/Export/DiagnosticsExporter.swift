@@ -364,9 +364,10 @@ final class DiagnosticsExporter {
                         return .primary
                     }
                     if let preCutoff = diagPreCutoffDate, let startD = diagStartDate,
+                       ev.id < rec.startEventId,
                        ev.level >= .info,
                        let evDate = parseDate(ev.timestamp),
-                       evDate >= preCutoff && evDate < startD {
+                       evDate >= preCutoff && evDate <= startD {
                         return .preContext
                     }
                 }
@@ -380,9 +381,10 @@ final class DiagnosticsExporter {
                         return .primary
                     }
                     if let preCutoff = diagPreCutoffDate, let startD = diagStartDate,
+                       ev.id < rec.startEventId,
                        ev.level >= .info,
                        let evDate = parseDate(ev.timestamp),
-                       evDate >= preCutoff && evDate < startD {
+                       evDate >= preCutoff && evDate <= startD {
                         return .preContext
                     }
                 }

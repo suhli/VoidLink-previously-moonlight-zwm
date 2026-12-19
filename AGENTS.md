@@ -58,6 +58,22 @@
    - 每当 macOS CI 暴露新的编译、链接或跨语言互操作错误时，除修复业务代码外，必须同步分析本地静态检查的遗漏根因，评估补齐通用、结构化的本地检查规则，并在 `BuildScripts/tests/test_local_validation.py` 补充最小化正反例回归测试。
    - 严禁通过按单文件、单类、单方法硬编码特化白名单或临时豁免来掩盖误报或追求表面通过；对跨语言调用的一方 Swift 接口优先显式声明稳定的 `@objc(...)` Selector。
 
+## macOS 本地开发验证与构建闭环约束
+
+在具备 Xcode 26+ 的本地 macOS 环境开发与修复代码时，**必须**复用仓库现有脚本建立本地验证闭环（完整命令见 [`docs/BUILD.md`](docs/BUILD.md) 与 [`docs/TESTING.md`](docs/TESTING.md)），优先于推送远程 CI 之前发现并解决所有编译、链接与测试问题：
+
+1. **环境检查与依赖复用**：首次进入或切换工具链后先运行 `bash BuildScripts/check-macos-env.sh`；缺少子模块、原生依赖或 SwiftPM 缓存时运行 `bash BuildScripts/bootstrap-macos.sh --platform both`（幂等复用既有 `build/deps-ios-*` 与 `build/SourcePackages`，避免重复编译原生库）。
+2. **先静态检查与调用方排查，再增量构建**：
+   - 修改代码后先运行 `python3 BuildScripts/check-local.py --fast`（必需项全部 `PASS`、退出码 `0`）；若改动跨语言公共接口（`@objc`、Bridging Header、Protocol/Delegate、C/ObjC 头文件），必须全局排查全部调用方，不依赖编译器逐个暴露。
+   - 日常迭代优先使用工作区隔离的 `-derivedDataPath "$PWD/build/DerivedData"` 与 `-clonedSourcePackagesDirPath "$PWD/build/SourcePackages"` 执行**无签名 `iphoneos` `arm64` 增量构建**，不要对每次小改动执行全量 Clean Build 或 IPA 打包。
+3. **按变更范围分级交付验收**：
+   - **常规业务/单模块改动**：交付前须通过 `check-local.py --fast`、无签名 `iphoneos` `arm64` Debug 构建，以及关联 `VoidLinkTests` 单元测试。
+   - **跨文件公共接口 / Bridging Header / `.xcodeproj` / SwiftPM / 原生依赖 / 构建与打包脚本改动**：交付前须执行完整的 `iphoneos` `arm64` Debug + Release 构建（涉及头文件、依赖或构建配置变更时加跑 Clean Build）、`iphonesimulator` `arm64` 编译与全量 `VoidLinkTests`（`xcodebuild test`）；涉及打包、元数据或原生依赖时须同步验证无签名 IPA 产物与 `generate-app-metadata.py --verify-bundle`。
+4. **提交前工作区与基线保护**：
+   - 禁止提交由 `build-ios-deps.sh --install-to-repo` / `--install-only` 覆盖的 `libs/` 本地编译产物；
+   - 禁止通过注释业务代码、降级 SDK/Deployment Target、关闭编译器警告或修改正式签名配置来绕过错误；
+   - 仅在本地静态检查、对应范围构建与自动化测试全部通过后再建议提交代码，并如实区分编译通过、Simulator 实测与真机待验证边界。
+
 ## 文档与依赖维护通用约束
 
 1. **当前状态文档保持时效性**：`docs/DEPENDENCIES.md`、`docs/BUILD.md`、`docs/TESTING.md`、`docs/DIAGNOSTICS.md` 仅描述当前 `dev` 分支实际工程状态，不得长期保留已失效的整改前结论或与当前实现冲突的历史描述。
