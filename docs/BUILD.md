@@ -36,6 +36,25 @@
 
 ## 三、本地构建流程（macOS / iOS `arm64`）
 
+### 0. 一键环境检查与幂等初始化（推荐）
+
+仓库提供面向 macOS（原生支持 Apple Silicon）的环境体检与可重复执行初始化脚本，复用与 CI 一致的 Xcode 26+ 检测、子模块锁定检出、`BuildScripts/build-ios-deps.sh` 及 SwiftPM 锁定解析逻辑：
+
+```bash
+# 仅审计当前 macOS 开发环境、Xcode 26+ / SDK / Metal Toolchain / CLI 工具与依赖状态（不修改系统）
+bash BuildScripts/check-macos-env.sh
+
+# 幂等初始化（初始化递归子模块、按需安装缺失的 cmake 与 ast-grep、编译安装原生依赖并解析锁定 SwiftPM）
+bash BuildScripts/bootstrap-macos.sh --platform iphoneos
+
+# 如需同时准备 iOS Simulator（arm64）原生依赖以本地运行 VoidLinkTests
+bash BuildScripts/bootstrap-macos.sh --platform both
+```
+
+> 说明：`bootstrap-macos.sh` 不会执行无差别的 `brew upgrade`、不会使用 `git submodule update --remote`、也不会修改系统代理、Keychain、签名证书或 Shell 配置文件。若本机尚未升级至 Xcode 26+，可先运行 `bash BuildScripts/bootstrap-macos.sh --skip-xcode-steps` 完成子模块与本地静态检查工具准备。
+
+如需手动分步执行，可按以下 4 个步骤操作：
+
 ### 1. 克隆仓库并初始化递归 Submodule
 
 本仓库包含嵌套 Git Submodule（`moonlight-common-c` → `enet`、`nanors/deps/simde`，以及 `X1Kit`、`third_party/imgui`、`third_party/moonlight-audio-haptics`）：

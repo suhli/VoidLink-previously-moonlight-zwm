@@ -87,6 +87,18 @@ class NativeDepsAndXCTestWiringTests(unittest.TestCase):
         self.assertIn("check-logging-policy.py", text)
         self.assertTrue(re.search(r"build/deps-ios-sim-arm64", text))
 
+    def test_macos_env_and_bootstrap_scripts_are_safe_and_lf(self) -> None:
+        for name in ("check-macos-env.sh", "bootstrap-macos.sh"):
+            script_path = REPO_ROOT / "BuildScripts" / name
+            raw_bytes = script_path.read_bytes()
+            self.assertNotIn(b"\r\n", raw_bytes, f"{name} must use LF line endings for macOS bash")
+            text = raw_bytes.decode("utf-8")
+            self.assertIn("/opt/homebrew/bin", text)
+            self.assertIn("26", text)
+            self.assertNotIn("submodule update --remote", text)
+            # Never perform an unconditional `brew upgrade` (without a specific formula name)
+            self.assertNotRegex(text, r"\bbrew\s+upgrade\s*($|[;&|])")
+
 
 if __name__ == "__main__":
     unittest.main()
