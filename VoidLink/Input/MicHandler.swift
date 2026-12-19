@@ -302,8 +302,13 @@ public class MicHandler: NSObject {
             } catch {
                 notify(error)
             }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
-                self.startTapping()
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self else { return }
+                self.iosControlQueue.async {
+                    guard !self.iosDisposed, !self.bufferQueue.sync(execute: { self.micMuted }) else { return }
+                    self.startTapping()
+                    Connection.ensureAudioPlaybackActive(forReason: "mic_interruption_ended")
+                }
             }
         @unknown default:
             break
@@ -610,6 +615,7 @@ public class MicHandler: NSObject {
                 }
             }
             logPlaybackResetState("after mic mute=\(muteMic)")
+            Connection.ensureAudioPlaybackActive(forReason: muteMic ? "mic_muted" : "mic_unmuted")
             if restoreProcessing && compensateVolume {
                 let volume = min(max(savedVolume, 0), 1)
                 // Gentle slider compensation only when disabling active VPIO.
@@ -967,6 +973,7 @@ public class MicHandler: NSObject {
         
         engine.prepare()
         try engine.start()
+        Connection.ensureAudioPlaybackActive(forReason: "mic_engine_started")
         AppLogger.shared.info(.mediaAudioMicrophone, event: "mic.ios.engine_started", "iOS microphone engine started", fields: ["sample_rate": .double(micInputFormat.sampleRate), "channels": .int(Int64(micInputFormat.channelCount))])
 #endif
     }

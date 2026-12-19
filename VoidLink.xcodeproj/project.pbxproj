@@ -370,6 +370,7 @@
 		E1D000070000000000000002 /* GridSnapEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D000070000000000000001 /* GridSnapEngineTests.swift */; };
 		E1D000080000000000000002 /* LayoutEditorLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D000080000000000000001 /* LayoutEditorLogicTests.swift */; };
 		E1D000090000000000000002 /* UpstreamBackportRegressionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D000090000000000000001 /* UpstreamBackportRegressionTests.swift */; };
+		E1D0000A0000000000000002 /* AudioPlaybackLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D0000A0000000000000001 /* AudioPlaybackLifecycleTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -730,6 +731,7 @@
 		E1D000070000000000000001 /* GridSnapEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GridSnapEngineTests.swift; sourceTree = "<group>"; };
 		E1D000080000000000000001 /* LayoutEditorLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutEditorLogicTests.swift; sourceTree = "<group>"; };
 		E1D000090000000000000001 /* UpstreamBackportRegressionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpstreamBackportRegressionTests.swift; sourceTree = "<group>"; };
+		E1D0000A0000000000000001 /* AudioPlaybackLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPlaybackLifecycleTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -1441,6 +1443,7 @@
 				E1D000070000000000000001 /* GridSnapEngineTests.swift */,
 				E1D000080000000000000001 /* LayoutEditorLogicTests.swift */,
 				E1D000090000000000000001 /* UpstreamBackportRegressionTests.swift */,
+				E1D0000A0000000000000001 /* AudioPlaybackLifecycleTests.swift */,
 			);
 			path = VoidLinkTests;
 			sourceTree = "<group>";
@@ -1913,6 +1916,7 @@
 				E1D000070000000000000002 /* GridSnapEngineTests.swift in Sources */,
 				E1D000080000000000000002 /* LayoutEditorLogicTests.swift in Sources */,
 				E1D000090000000000000002 /* UpstreamBackportRegressionTests.swift in Sources */,
+				E1D0000A0000000000000002 /* AudioPlaybackLifecycleTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

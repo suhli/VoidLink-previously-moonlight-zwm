@@ -28,25 +28,8 @@
 #include "Limelight.h"
 #include "opus_multistream.h"
 #include <stdatomic.h>
-
-@implementation Connection {
-    SERVER_INFORMATION _serverInfo;
-    STREAM_CONFIGURATION _streamConfig;
-    CONNECTION_LISTENER_CALLBACKS _clCallbacks;
-    DECODER_RENDERER_CALLBACKS _drCallbacks;
-    AUDIO_RENDERER_CALLBACKS _arCallbacks;
-    char _hostString[256];
-    char _appVersionString[32];
-    char _gfeVersionString[32];
-    char _rtspSessionUrl[128];
-#if !TARGET_OS_TV
-    USBStreamVideoChannel *_directUSBVideoChannel;
-    FoundationClipboardSession *_clipboardSession;
-#endif
-#if TARGET_OS_TV
-    BOOL _audioPlaybackTerminated;
-#endif
-}
+#include <os/lock.h>
+#include <math.h>
 
 static NSLock* initLock;
 #if !TARGET_OS_TV
@@ -68,38 +51,824 @@ static NSLock* videoStatsLock;
 static uint64_t lastRenderedInterpolatedFrameCount;
 
 static SDL_AudioDeviceID audioDevice;
+static BOOL sdlAudioSubsystemInitialized;
 static OPUS_MULTISTREAM_CONFIGURATION audioConfig;
 static void* audioBuffer;
-static float volume = 1.0;
+static _Atomic float volume = 1.0f;
 static int audioFrameSize;
 
-static bool useSystemAudioEngine;
-static bool audioSessionInterrupted;
-static atomic_int audioBufferLimitMs = 80;
-// Protected by the Connection class lock; reset on foreground/background events.
-static BOOL hasTriggeredPlaybackRecovery;
-static CFTimeInterval lastPlaybackRecoveryTime;
-// Protected by playbackQueueLock; preserves muting until admission resumes.
-static bool audioPlaybackBackpressure;
 static AVAudioEngine *audioEngine;
 static AVAudioPlayerNode *audioPlayerNode;
-static AVAudioPCMBuffer *pcmBuffer;
 static AVAudioFormat *audioFormat;
-static NSObject *playbackQueueLock;
-static uint64_t playbackGeneration;
-static AVAudioFramePosition playbackQueuedFrames;
-static uint64_t playbackDroppedBuffers;
-static CFTimeInterval playbackBackpressureLastLogTime;
-static CFTimeInterval playbackQueueLastLogTime;
-static uint64_t playbackReportedDroppedBuffers;
+static os_unfair_lock audioResourcesLock = OS_UNFAIR_LOCK_INIT;
+static dispatch_queue_t audioControlQueue;
+static void *kAudioControlQueueSpecificKey = &kAudioControlQueueSpecificKey;
 
-static bool muteInBackground;
+static atomic_bool muteInBackground = false;
 static bool fullColorRange;
 static bool useDualSenseAuthoredPCM = false;
 
 static VideoDecoderRenderer* renderer;
 
 static BandwidthTracker *bwTracker;
+
+static void EnsureAudioControlQueue(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
+        audioControlQueue = dispatch_queue_create("com.voidlink.audio.playback.control", attr);
+        dispatch_queue_set_specific(audioControlQueue, kAudioControlQueueSpecificKey, kAudioControlQueueSpecificKey, NULL);
+    });
+}
+
+static void RunOnAudioControlQueueSync(dispatch_block_t block) {
+    EnsureAudioControlQueue();
+    if (dispatch_get_specific(kAudioControlQueueSpecificKey) == kAudioControlQueueSpecificKey) {
+        block();
+    } else {
+        dispatch_sync(audioControlQueue, block);
+    }
+}
+
+static void RunOnAudioControlQueueAsync(dispatch_block_t block) {
+    EnsureAudioControlQueue();
+    dispatch_async(audioControlQueue, block);
+}
+
+static NSString *FormatAudioRouteOutputs(AVAudioSession *session) {
+    NSArray<AVAudioSessionPortDescription *> *outputs = session.currentRoute.outputs;
+    if (outputs.count == 0) {
+        return @"none";
+    }
+    NSMutableArray<NSString *> *types = [NSMutableArray arrayWithCapacity:outputs.count];
+    for (AVAudioSessionPortDescription *port in outputs) {
+        if (port.portType.length > 0) {
+            [types addObject:port.portType];
+        }
+    }
+    return types.count > 0 ? [types componentsJoinedByString:@","] : @"unknown";
+}
+
+@implementation VLAudioPlaybackSnapshot
+@end
+
+@implementation VLAudioPlaybackStateTracker {
+    os_unfair_lock _lock;
+    uint64_t _sessionGeneration;
+    uint64_t _playbackGeneration;
+    VLAudioPlaybackBackend _activeBackend;
+    BOOL _configuredUseSystemAudioEngine;
+    BOOL _sessionActive;
+    BOOL _backendReady;
+    BOOL _engineRunning;
+    BOOL _playerPlaying;
+    BOOL _audioSessionActive;
+    BOOL _audioSessionInterrupted;
+    BOOL _backpressureActive;
+    int _sampleRate;
+    int _channelCount;
+    int _audioBufferLimitMs;
+    double _backpressureCooldownSeconds;
+    double _stallThresholdSeconds;
+    double _faultRecoveryMinIntervalSeconds;
+
+    int64_t _queuedFrames;
+    CFTimeInterval _firstUnconsumedSubmitTime;
+    CFTimeInterval _lastRenderCompletionTime;
+    CFTimeInterval _backpressureStartTime;
+    double _accumulatedBackpressureSeconds;
+    BOOL _hasTriggeredNormalBackpressure;
+    CFTimeInterval _lastNormalBackpressureTime;
+
+    CFTimeInterval _lastFaultRecoveryTime;
+    BOOL _faultRecoveryInFlight;
+    uint32_t _consecutiveFaultRecoveries;
+    uint32_t _recoveryAttempts;
+    uint32_t _recoverySuccesses;
+    uint32_t _recoveryFailures;
+    NSString *_lastRecoveryReason;
+
+    uint32_t _sdlLastObservedQueuedBytes;
+    CFTimeInterval _sdlQueueStallStartTime;
+
+    uint64_t _packetsReceived;
+    uint64_t _opusDecodeSucceeded;
+    uint64_t _opusDecodeFailed;
+    uint64_t _renderedBuffers;
+    uint64_t _renderedFrames;
+    uint64_t _droppedBuffersTotal;
+    uint64_t _droppedByBackpressure;
+    uint64_t _droppedByInactiveBackend;
+    uint64_t _droppedByPendingLimit;
+    uint64_t _droppedByMutedBackground;
+    float _pcmPeakWindow;
+    VLAudioMuteReason _muteReason;
+    VLAudioMuteReason _lastLoggedMuteReason;
+    CFTimeInterval _lastTelemetryEmitTime;
+
+    NSString *_audioSessionCategory;
+    NSString *_audioSessionMode;
+    NSString *_audioSessionOutputRoutes;
+    NSString *_lastErrorDescription;
+}
+
++ (instancetype)sharedTracker {
+    static VLAudioPlaybackStateTracker *instance;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        instance = [[VLAudioPlaybackStateTracker alloc] init];
+    });
+    return instance;
+}
+
++ (NSString *)backendName:(VLAudioPlaybackBackend)backend {
+    switch (backend) {
+        case VLAudioPlaybackBackendAVAudioEngine: return @"av_audio_engine";
+        case VLAudioPlaybackBackendSDL: return @"sdl";
+        case VLAudioPlaybackBackendNone:
+        default: return @"none";
+    }
+}
+
++ (NSString *)muteReasonName:(VLAudioMuteReason)reason {
+    switch (reason) {
+        case VLAudioMuteReasonNone: return @"none";
+        case VLAudioMuteReasonBackgroundMuted: return @"background_muted";
+        case VLAudioMuteReasonInterrupted: return @"interrupted";
+        case VLAudioMuteReasonInitFailed: return @"init_failed";
+        case VLAudioMuteReasonEngineStopped: return @"engine_stopped";
+        case VLAudioMuteReasonBackpressure: return @"backpressure";
+        case VLAudioMuteReasonBufferStall: return @"buffer_stall";
+        case VLAudioMuteReasonSDLNotPlaying: return @"sdl_not_playing";
+        case VLAudioMuteReasonBackendUnready: return @"backend_unready";
+    }
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _lock = OS_UNFAIR_LOCK_INIT;
+        _audioBufferLimitMs = 80;
+        _backpressureCooldownSeconds = 20.0;
+        _stallThresholdSeconds = 0.6;
+        _faultRecoveryMinIntervalSeconds = 1.0;
+        _lastRecoveryReason = @"none";
+        _audioSessionCategory = @"unknown";
+        _audioSessionMode = @"unknown";
+        _audioSessionOutputRoutes = @"unknown";
+    }
+    return self;
+}
+
+- (BOOL)configuredUseSystemAudioEngine {
+    os_unfair_lock_lock(&_lock);
+    BOOL value = _configuredUseSystemAudioEngine;
+    os_unfair_lock_unlock(&_lock);
+    return value;
+}
+
+- (void)setConfiguredUseSystemAudioEngine:(BOOL)configuredUseSystemAudioEngine {
+    VLAudioPlaybackBackend active = VLAudioPlaybackBackendNone;
+    uint64_t sessionGen = 0;
+    BOOL midstreamDeferred = NO;
+    os_unfair_lock_lock(&_lock);
+    _configuredUseSystemAudioEngine = configuredUseSystemAudioEngine;
+    if (_sessionActive) {
+        active = _activeBackend;
+        sessionGen = _sessionGeneration;
+        VLAudioPlaybackBackend requested = configuredUseSystemAudioEngine ? VLAudioPlaybackBackendAVAudioEngine : VLAudioPlaybackBackendSDL;
+        midstreamDeferred = (active != VLAudioPlaybackBackendNone && active != requested);
+    }
+    os_unfair_lock_unlock(&_lock);
+
+    if (midstreamDeferred) {
+        VLLog(LOG_I, "media.audio.playback", @"audio.backend.midstream_change_deferred",
+              @"Deferred audio backend change while session is active: session=%llu active=%@ requested=%@",
+              (unsigned long long)sessionGen,
+              [VLAudioPlaybackStateTracker backendName:active],
+              configuredUseSystemAudioEngine ? @"av_audio_engine" : @"sdl");
+    }
+}
+
+- (int)audioBufferLimitMs {
+    os_unfair_lock_lock(&_lock);
+    int val = _audioBufferLimitMs;
+    os_unfair_lock_unlock(&_lock);
+    return val;
+}
+
+- (void)setAudioBufferLimitMs:(int)audioBufferLimitMs {
+    int clamped = MIN(300, MAX(35, audioBufferLimitMs));
+    os_unfair_lock_lock(&_lock);
+    _audioBufferLimitMs = clamped;
+    os_unfair_lock_unlock(&_lock);
+}
+
+- (double)backpressureCooldownSeconds {
+    os_unfair_lock_lock(&_lock);
+    double val = _backpressureCooldownSeconds;
+    os_unfair_lock_unlock(&_lock);
+    return val;
+}
+
+- (void)setBackpressureCooldownSeconds:(double)backpressureCooldownSeconds {
+    os_unfair_lock_lock(&_lock);
+    _backpressureCooldownSeconds = MAX(0.0, backpressureCooldownSeconds);
+    os_unfair_lock_unlock(&_lock);
+}
+
+- (double)stallThresholdSeconds {
+    os_unfair_lock_lock(&_lock);
+    double val = _stallThresholdSeconds;
+    os_unfair_lock_unlock(&_lock);
+    return val;
+}
+
+- (void)setStallThresholdSeconds:(double)stallThresholdSeconds {
+    os_unfair_lock_lock(&_lock);
+    _stallThresholdSeconds = MAX(0.1, stallThresholdSeconds);
+    os_unfair_lock_unlock(&_lock);
+}
+
+- (double)faultRecoveryMinIntervalSeconds {
+    os_unfair_lock_lock(&_lock);
+    double val = _faultRecoveryMinIntervalSeconds;
+    os_unfair_lock_unlock(&_lock);
+    return val;
+}
+
+- (void)setFaultRecoveryMinIntervalSeconds:(double)faultRecoveryMinIntervalSeconds {
+    os_unfair_lock_lock(&_lock);
+    _faultRecoveryMinIntervalSeconds = MAX(0.0, faultRecoveryMinIntervalSeconds);
+    os_unfair_lock_unlock(&_lock);
+}
+
+- (uint64_t)beginSessionWithSampleRate:(int)sampleRate channelCount:(int)channelCount {
+    os_unfair_lock_lock(&_lock);
+    _sessionGeneration++;
+    _playbackGeneration++;
+    _sessionActive = YES;
+    _activeBackend = _configuredUseSystemAudioEngine ? VLAudioPlaybackBackendAVAudioEngine : VLAudioPlaybackBackendSDL;
+    _backendReady = NO;
+    _engineRunning = NO;
+    _playerPlaying = NO;
+    _audioSessionActive = NO;
+    _audioSessionInterrupted = NO;
+    _backpressureActive = NO;
+    _sampleRate = sampleRate;
+    _channelCount = channelCount;
+    _queuedFrames = 0;
+    _firstUnconsumedSubmitTime = 0;
+    _lastRenderCompletionTime = 0;
+    _backpressureStartTime = 0;
+    _accumulatedBackpressureSeconds = 0;
+    _hasTriggeredNormalBackpressure = NO;
+    _lastNormalBackpressureTime = 0;
+    _lastFaultRecoveryTime = 0;
+    _faultRecoveryInFlight = NO;
+    _consecutiveFaultRecoveries = 0;
+    _recoveryAttempts = 0;
+    _recoverySuccesses = 0;
+    _recoveryFailures = 0;
+    _lastRecoveryReason = @"none";
+    _sdlLastObservedQueuedBytes = 0;
+    _sdlQueueStallStartTime = 0;
+    _packetsReceived = 0;
+    _opusDecodeSucceeded = 0;
+    _opusDecodeFailed = 0;
+    _renderedBuffers = 0;
+    _renderedFrames = 0;
+    _droppedBuffersTotal = 0;
+    _droppedByBackpressure = 0;
+    _droppedByInactiveBackend = 0;
+    _droppedByPendingLimit = 0;
+    _droppedByMutedBackground = 0;
+    _pcmPeakWindow = 0;
+    _muteReason = VLAudioMuteReasonBackendUnready;
+    _lastLoggedMuteReason = VLAudioMuteReasonNone;
+    _lastTelemetryEmitTime = 0;
+    _lastErrorDescription = nil;
+    uint64_t sessionGen = _sessionGeneration;
+    os_unfair_lock_unlock(&_lock);
+    return sessionGen;
+}
+
+- (VLAudioPlaybackSnapshot *)snapshotLockedAt:(CFTimeInterval)now resetPeakWindow:(BOOL)resetPeak {
+    VLAudioPlaybackSnapshot *snap = [[VLAudioPlaybackSnapshot alloc] init];
+    snap.sessionGeneration = _sessionGeneration;
+    snap.playbackGeneration = _playbackGeneration;
+    snap.activeBackend = _activeBackend;
+    snap.configuredUseSystemAudioEngine = _configuredUseSystemAudioEngine;
+    snap.sessionActive = _sessionActive;
+    snap.backendReady = _backendReady;
+    snap.engineRunning = _engineRunning;
+    snap.playerPlaying = _playerPlaying;
+    snap.audioSessionActive = _audioSessionActive;
+    snap.audioSessionInterrupted = _audioSessionInterrupted;
+    snap.backpressureActive = _backpressureActive;
+    snap.sampleRate = _sampleRate;
+    snap.channelCount = _channelCount;
+    snap.queuedFrames = _queuedFrames;
+    snap.queuedMs = _sampleRate > 0 ? (1000.0 * (double)_queuedFrames / (double)_sampleRate) : 0.0;
+    snap.packetsReceived = _packetsReceived;
+    snap.opusDecodeSucceeded = _opusDecodeSucceeded;
+    snap.opusDecodeFailed = _opusDecodeFailed;
+    snap.renderedBuffers = _renderedBuffers;
+    snap.renderedFrames = _renderedFrames;
+    snap.droppedBuffersTotal = _droppedBuffersTotal;
+    snap.droppedByBackpressure = _droppedByBackpressure;
+    snap.droppedByInactiveBackend = _droppedByInactiveBackend;
+    snap.droppedByPendingLimit = _droppedByPendingLimit;
+    snap.droppedByMutedBackground = _droppedByMutedBackground;
+    snap.pcmPeak = _pcmPeakWindow;
+    double bpSeconds = _accumulatedBackpressureSeconds;
+    if (_backpressureActive && _backpressureStartTime > 0 && now > _backpressureStartTime) {
+        bpSeconds += (now - _backpressureStartTime);
+    }
+    snap.backpressureDurationMs = bpSeconds * 1000.0;
+    snap.muteReason = _muteReason;
+    snap.recoveryAttempts = _recoveryAttempts;
+    snap.recoverySuccesses = _recoverySuccesses;
+    snap.recoveryFailures = _recoveryFailures;
+    snap.lastRecoveryReason = _lastRecoveryReason ?: @"none";
+    snap.audioSessionCategory = _audioSessionCategory ?: @"unknown";
+    snap.audioSessionMode = _audioSessionMode ?: @"unknown";
+    snap.audioSessionOutputRoutes = _audioSessionOutputRoutes ?: @"unknown";
+    snap.lastErrorDescription = _lastErrorDescription;
+    if (resetPeak) {
+        _pcmPeakWindow = 0.0f;
+    }
+    return snap;
+}
+
+- (VLAudioPlaybackSnapshot *)endSession {
+    CFTimeInterval now = CACurrentMediaTime();
+    os_unfair_lock_lock(&_lock);
+    VLAudioPlaybackSnapshot *finalSnap = [self snapshotLockedAt:now resetPeakWindow:YES];
+    _sessionGeneration++;
+    _playbackGeneration++;
+    _sessionActive = NO;
+    _activeBackend = VLAudioPlaybackBackendNone;
+    _backendReady = NO;
+    _engineRunning = NO;
+    _playerPlaying = NO;
+    _audioSessionInterrupted = NO;
+    _backpressureActive = NO;
+    _queuedFrames = 0;
+    _firstUnconsumedSubmitTime = 0;
+    _backpressureStartTime = 0;
+    _faultRecoveryInFlight = NO;
+    _sdlLastObservedQueuedBytes = 0;
+    _sdlQueueStallStartTime = 0;
+    os_unfair_lock_unlock(&_lock);
+    return finalSnap;
+}
+
+- (uint64_t)advancePlaybackGeneration {
+    os_unfair_lock_lock(&_lock);
+    _playbackGeneration++;
+    _queuedFrames = 0;
+    _firstUnconsumedSubmitTime = 0;
+    if (_backpressureActive && _backpressureStartTime > 0) {
+        CFTimeInterval now = CACurrentMediaTime();
+        if (now > _backpressureStartTime) {
+            _accumulatedBackpressureSeconds += (now - _backpressureStartTime);
+        }
+    }
+    _backpressureActive = NO;
+    _backpressureStartTime = 0;
+    uint64_t gen = _playbackGeneration;
+    os_unfair_lock_unlock(&_lock);
+    return gen;
+}
+
+- (void)resetNormalBackpressureCooldown {
+    os_unfair_lock_lock(&_lock);
+    _hasTriggeredNormalBackpressure = NO;
+    _lastNormalBackpressureTime = 0;
+    os_unfair_lock_unlock(&_lock);
+}
+
+- (void)recordAudioSessionStateWithActive:(BOOL)active
+                                 category:(NSString *)category
+                                     mode:(NSString *)mode
+                             outputRoutes:(NSString *)outputRoutes
+                         errorDescription:(nullable NSString *)errorDescription {
+    os_unfair_lock_lock(&_lock);
+    _audioSessionActive = active;
+    _audioSessionCategory = [category copy] ?: @"unknown";
+    _audioSessionMode = [mode copy] ?: @"unknown";
+    _audioSessionOutputRoutes = [outputRoutes copy] ?: @"unknown";
+    if (errorDescription != nil) {
+        _lastErrorDescription = [errorDescription copy];
+    }
+    os_unfair_lock_unlock(&_lock);
+}
+
+- (BOOL)markBackendStartResult:(BOOL)started
+                 engineRunning:(BOOL)engineRunning
+                 playerPlaying:(BOOL)playerPlaying
+             sessionGeneration:(uint64_t)sessionGen
+              errorDescription:(nullable NSString *)errorDescription {
+    os_unfair_lock_lock(&_lock);
+    if (!_sessionActive || sessionGen != _sessionGeneration) {
+        os_unfair_lock_unlock(&_lock);
+        return NO;
+    }
+    BOOL ready = started && engineRunning && playerPlaying;
+    _backendReady = ready;
+    _engineRunning = engineRunning;
+    _playerPlaying = playerPlaying;
+    if (ready) {
+        _muteReason = _audioSessionInterrupted ? VLAudioMuteReasonInterrupted : VLAudioMuteReasonNone;
+        _lastErrorDescription = nil;
+    } else {
+        _muteReason = VLAudioMuteReasonInitFailed;
+        if (errorDescription != nil) {
+            _lastErrorDescription = [errorDescription copy];
+        }
+    }
+    os_unfair_lock_unlock(&_lock);
+    return YES;
+}
+
+- (BOOL)markInterruptionBeganForSessionGeneration:(uint64_t)sessionGen {
+    os_unfair_lock_lock(&_lock);
+    if (!_sessionActive || sessionGen != _sessionGeneration) {
+        os_unfair_lock_unlock(&_lock);
+        return NO;
+    }
+    _audioSessionInterrupted = YES;
+    _engineRunning = NO;
+    _playerPlaying = NO;
+    _playbackGeneration++;
+    _queuedFrames = 0;
+    _firstUnconsumedSubmitTime = 0;
+    _backpressureActive = NO;
+    _backpressureStartTime = 0;
+    _muteReason = VLAudioMuteReasonInterrupted;
+    os_unfair_lock_unlock(&_lock);
+    return YES;
+}
+
+- (BOOL)markInterruptionEndedForSessionGeneration:(uint64_t)sessionGen {
+    os_unfair_lock_lock(&_lock);
+    if (!_sessionActive || sessionGen != _sessionGeneration) {
+        os_unfair_lock_unlock(&_lock);
+        return NO;
+    }
+    _audioSessionInterrupted = NO;
+    if (_backendReady && _engineRunning && _playerPlaying) {
+        _muteReason = VLAudioMuteReasonNone;
+    }
+    os_unfair_lock_unlock(&_lock);
+    return YES;
+}
+
+- (VLAudioSubmitAction)evaluateAVAudioEngineSubmitWithFrames:(AVAudioFrameCount)frameCount
+                                               engineRunning:(BOOL)engineRunning
+                                               playerPlaying:(BOOL)playerPlaying
+                                                inBackground:(BOOL)inBackground
+                                                         now:(CFTimeInterval)now
+                                       outPlaybackGeneration:(uint64_t *)outPlaybackGen
+                                        outSessionGeneration:(uint64_t *)outSessionGen
+                                               outMuteReason:(VLAudioMuteReason *)outMuteReason {
+    os_unfair_lock_lock(&_lock);
+    if (outSessionGen) *outSessionGen = _sessionGeneration;
+    if (outPlaybackGen) *outPlaybackGen = _playbackGeneration;
+
+    if (!_sessionActive || _activeBackend != VLAudioPlaybackBackendAVAudioEngine) {
+        _droppedBuffersTotal++;
+        _droppedByInactiveBackend++;
+        _muteReason = VLAudioMuteReasonBackendUnready;
+        if (outMuteReason) *outMuteReason = _muteReason;
+        os_unfair_lock_unlock(&_lock);
+        return VLAudioSubmitActionDropInactive;
+    }
+
+    if (_audioSessionInterrupted) {
+        _droppedBuffersTotal++;
+        _droppedByInactiveBackend++;
+        _muteReason = VLAudioMuteReasonInterrupted;
+        if (outMuteReason) *outMuteReason = _muteReason;
+        os_unfair_lock_unlock(&_lock);
+        return VLAudioSubmitActionDropInactive;
+    }
+
+    _engineRunning = engineRunning;
+    _playerPlaying = playerPlaying;
+
+    // Never enqueue buffers into a stopped or unready playback engine (which would
+    // inflate playbackQueuedFrames permanently with no completion callbacks).
+    if (!_backendReady || !engineRunning || !playerPlaying) {
+        _droppedBuffersTotal++;
+        _droppedByInactiveBackend++;
+        _muteReason = !_backendReady ? VLAudioMuteReasonInitFailed : VLAudioMuteReasonEngineStopped;
+        if (outMuteReason) *outMuteReason = _muteReason;
+        os_unfair_lock_unlock(&_lock);
+        return VLAudioSubmitActionDropAndRecoverEngine;
+    }
+
+    double foregroundLimitSeconds = (double)_audioBufferLimitMs / 1000.0;
+    double sampleRate = _sampleRate > 0 ? (double)_sampleRate : 48000.0;
+    int64_t triggerLimit = MAX((int64_t)frameCount, (int64_t)(sampleRate * (inBackground ? 100.0 : foregroundLimitSeconds)));
+    int64_t resumeLimit = MIN(triggerLimit, MAX((int64_t)frameCount, (int64_t)(sampleRate * 0.025)));
+    int64_t limit = _backpressureActive ? resumeLimit : triggerLimit;
+
+    // Consumer-stall detection: if frames have been queued with zero completion progress
+    // past the stall threshold and the queue is full, treat as a real playback engine stall
+    // rather than ordinary backpressure (independent of the normal backpressure cooldown).
+    if (_queuedFrames > 0 && _queuedFrames + (int64_t)frameCount > triggerLimit) {
+        CFTimeInterval lastProgress = MAX(_firstUnconsumedSubmitTime, _lastRenderCompletionTime);
+        double stallThreshold = inBackground ? MAX(2.0, _stallThresholdSeconds) : _stallThresholdSeconds;
+        if (lastProgress > 0 && (now - lastProgress) >= stallThreshold) {
+            _droppedBuffersTotal++;
+            _droppedByBackpressure++;
+            _muteReason = VLAudioMuteReasonBufferStall;
+            if (outMuteReason) *outMuteReason = _muteReason;
+            os_unfair_lock_unlock(&_lock);
+            return VLAudioSubmitActionDropAndRecoverStall;
+        }
+    }
+
+    if (_queuedFrames + (int64_t)frameCount > limit) {
+        BOOL canEnterBackpressure = _backpressureActive ||
+            !_hasTriggeredNormalBackpressure ||
+            (now - _lastNormalBackpressureTime > _backpressureCooldownSeconds);
+        if (canEnterBackpressure) {
+            if (!_backpressureActive) {
+                _backpressureActive = YES;
+                _backpressureStartTime = now;
+                _hasTriggeredNormalBackpressure = YES;
+                _lastNormalBackpressureTime = now;
+            }
+            _droppedBuffersTotal++;
+            _droppedByBackpressure++;
+            _muteReason = VLAudioMuteReasonBackpressure;
+            if (outMuteReason) *outMuteReason = _muteReason;
+            os_unfair_lock_unlock(&_lock);
+            return VLAudioSubmitActionDropBackpressure;
+        }
+    }
+
+    if (_backpressureActive) {
+        if (_backpressureStartTime > 0 && now > _backpressureStartTime) {
+            _accumulatedBackpressureSeconds += (now - _backpressureStartTime);
+        }
+        _backpressureActive = NO;
+        _backpressureStartTime = 0;
+    }
+
+    if (_queuedFrames == 0) {
+        _firstUnconsumedSubmitTime = now;
+    }
+    _queuedFrames += (int64_t)frameCount;
+    _muteReason = VLAudioMuteReasonNone;
+    if (outPlaybackGen) *outPlaybackGen = _playbackGeneration;
+    if (outSessionGen) *outSessionGen = _sessionGeneration;
+    if (outMuteReason) *outMuteReason = VLAudioMuteReasonNone;
+    os_unfair_lock_unlock(&_lock);
+    return VLAudioSubmitActionSchedule;
+}
+
+- (BOOL)recordBufferRenderedWithFrames:(AVAudioFrameCount)frameCount
+                     sessionGeneration:(uint64_t)sessionGen
+                    playbackGeneration:(uint64_t)playbackGen
+                                   now:(CFTimeInterval)now {
+    os_unfair_lock_lock(&_lock);
+    if (!_sessionActive || sessionGen != _sessionGeneration || playbackGen != _playbackGeneration) {
+        os_unfair_lock_unlock(&_lock);
+        return NO;
+    }
+    _queuedFrames = MAX(0, _queuedFrames - (int64_t)frameCount);
+    _renderedBuffers++;
+    _renderedFrames += (uint64_t)frameCount;
+    _lastRenderCompletionTime = now;
+    _consecutiveFaultRecoveries = 0;
+    if (_queuedFrames == 0) {
+        _firstUnconsumedSubmitTime = 0;
+    }
+    os_unfair_lock_unlock(&_lock);
+    return YES;
+}
+
+- (BOOL)tryBeginFaultRecoveryForReason:(NSString *)reason
+                     sessionGeneration:(uint64_t)sessionGen
+                                   now:(CFTimeInterval)now
+                                 force:(BOOL)force {
+    os_unfair_lock_lock(&_lock);
+    if (!_sessionActive || sessionGen != _sessionGeneration || _faultRecoveryInFlight) {
+        os_unfair_lock_unlock(&_lock);
+        return NO;
+    }
+    if (!force && _lastFaultRecoveryTime > 0) {
+        double shift = (double)MIN(_consecutiveFaultRecoveries, 3u);
+        double backoff = MIN(8.0, _faultRecoveryMinIntervalSeconds * pow(2.0, shift));
+        if ((now - _lastFaultRecoveryTime) < backoff) {
+            os_unfair_lock_unlock(&_lock);
+            return NO;
+        }
+    }
+    _faultRecoveryInFlight = YES;
+    _lastFaultRecoveryTime = now;
+    _consecutiveFaultRecoveries++;
+    _recoveryAttempts++;
+    _lastRecoveryReason = [reason copy] ?: @"unknown";
+    os_unfair_lock_unlock(&_lock);
+    return YES;
+}
+
+- (BOOL)finishFaultRecoverySucceeded:(BOOL)succeeded
+                       engineRunning:(BOOL)engineRunning
+                       playerPlaying:(BOOL)playerPlaying
+                   sessionGeneration:(uint64_t)sessionGen
+                    errorDescription:(nullable NSString *)errorDescription {
+    os_unfair_lock_lock(&_lock);
+    if (sessionGen != _sessionGeneration) {
+        // Stale recovery finished after session ended or restarted; do not touch new session state.
+        os_unfair_lock_unlock(&_lock);
+        return NO;
+    }
+    _faultRecoveryInFlight = NO;
+    if (!_sessionActive) {
+        os_unfair_lock_unlock(&_lock);
+        return NO;
+    }
+    BOOL ready = succeeded && engineRunning && playerPlaying;
+    _backendReady = ready;
+    _engineRunning = engineRunning;
+    _playerPlaying = playerPlaying;
+    if (ready) {
+        _recoverySuccesses++;
+        _playbackGeneration++;
+        _queuedFrames = 0;
+        _firstUnconsumedSubmitTime = 0;
+        _backpressureActive = NO;
+        _backpressureStartTime = 0;
+        _sdlLastObservedQueuedBytes = 0;
+        _sdlQueueStallStartTime = 0;
+        _muteReason = _audioSessionInterrupted ? VLAudioMuteReasonInterrupted : VLAudioMuteReasonNone;
+        _lastErrorDescription = nil;
+    } else {
+        _recoveryFailures++;
+        _muteReason = VLAudioMuteReasonEngineStopped;
+        if (errorDescription != nil) {
+            _lastErrorDescription = [errorDescription copy];
+        }
+    }
+    os_unfair_lock_unlock(&_lock);
+    return YES;
+}
+
+- (void)recordPacketReceivedWithDecodeLength:(int)decodeLen pcmPeak:(float)pcmPeak {
+    os_unfair_lock_lock(&_lock);
+    _packetsReceived++;
+    if (decodeLen > 0) {
+        _opusDecodeSucceeded++;
+        if (pcmPeak > _pcmPeakWindow) {
+            _pcmPeakWindow = pcmPeak;
+        }
+    } else {
+        _opusDecodeFailed++;
+    }
+    os_unfair_lock_unlock(&_lock);
+}
+
+- (void)recordDroppedPacketForReason:(VLAudioMuteReason)reason isPendingLimit:(BOOL)isPendingLimit {
+    os_unfair_lock_lock(&_lock);
+    _packetsReceived++;
+    _droppedBuffersTotal++;
+    if (isPendingLimit) {
+        _droppedByPendingLimit++;
+    } else if (reason == VLAudioMuteReasonBackgroundMuted) {
+        _droppedByMutedBackground++;
+        _muteReason = reason;
+    } else {
+        _droppedByInactiveBackend++;
+        if (reason != VLAudioMuteReasonNone) {
+            _muteReason = reason;
+        }
+    }
+    os_unfair_lock_unlock(&_lock);
+}
+
+- (BOOL)recordSDLQueueStateWithQueuedBytes:(uint32_t)queuedBytes
+                                 frameSize:(int)frameSize
+                                 isPlaying:(BOOL)isPlaying
+                                       now:(CFTimeInterval)now
+                             outShouldDrop:(BOOL *)outShouldDrop
+                           outNeedsRecover:(BOOL *)outNeedsRecover
+                             outMuteReason:(VLAudioMuteReason *)outMuteReason {
+    os_unfair_lock_lock(&_lock);
+    BOOL shouldDrop = NO;
+    BOOL needsRecover = NO;
+    VLAudioMuteReason reason = VLAudioMuteReasonNone;
+
+    if (!_sessionActive || _activeBackend != VLAudioPlaybackBackendSDL || _audioSessionInterrupted) {
+        shouldDrop = YES;
+        reason = _audioSessionInterrupted ? VLAudioMuteReasonInterrupted : VLAudioMuteReasonBackendUnready;
+        _droppedBuffersTotal++;
+        _droppedByInactiveBackend++;
+        _muteReason = reason;
+        if (outShouldDrop) *outShouldDrop = shouldDrop;
+        if (outNeedsRecover) *outNeedsRecover = NO;
+        if (outMuteReason) *outMuteReason = reason;
+        os_unfair_lock_unlock(&_lock);
+        return NO;
+    }
+
+    _engineRunning = isPlaying;
+    _playerPlaying = isPlaying;
+    int bytesPerSampleFrame = MAX(1, _channelCount * (int)sizeof(float));
+    _queuedFrames = (int64_t)(queuedBytes / (uint32_t)bytesPerSampleFrame);
+
+    if (!isPlaying) {
+        shouldDrop = YES;
+        needsRecover = YES;
+        reason = VLAudioMuteReasonSDLNotPlaying;
+        _droppedBuffersTotal++;
+        _droppedByInactiveBackend++;
+        _muteReason = reason;
+        if (outShouldDrop) *outShouldDrop = shouldDrop;
+        if (outNeedsRecover) *outNeedsRecover = needsRecover;
+        if (outMuteReason) *outMuteReason = reason;
+        os_unfair_lock_unlock(&_lock);
+        return NO;
+    }
+
+    uint32_t maxQueuedBytes = (uint32_t)MAX(frameSize * 4, frameSize * 10);
+    if (queuedBytes > maxQueuedBytes) {
+        if (_sdlQueueStallStartTime == 0 || queuedBytes < _sdlLastObservedQueuedBytes) {
+            _sdlQueueStallStartTime = now;
+        }
+        _sdlLastObservedQueuedBytes = queuedBytes;
+        shouldDrop = YES;
+        _droppedBuffersTotal++;
+        _droppedByBackpressure++;
+        if ((now - _sdlQueueStallStartTime) >= _stallThresholdSeconds) {
+            needsRecover = YES;
+            reason = VLAudioMuteReasonBufferStall;
+        } else {
+            reason = VLAudioMuteReasonBackpressure;
+        }
+        _muteReason = reason;
+    } else {
+        _sdlQueueStallStartTime = 0;
+        _sdlLastObservedQueuedBytes = queuedBytes;
+        _muteReason = VLAudioMuteReasonNone;
+        _renderedBuffers++;
+    }
+
+    if (outShouldDrop) *outShouldDrop = shouldDrop;
+    if (outNeedsRecover) *outNeedsRecover = needsRecover;
+    if (outMuteReason) *outMuteReason = reason;
+    os_unfair_lock_unlock(&_lock);
+    return !shouldDrop;
+}
+
+- (nullable VLAudioPlaybackSnapshot *)takeTelemetrySnapshotIfDueAt:(CFTimeInterval)now
+                                                             force:(BOOL)force
+                                              minIntervalSeconds:(double)minInterval {
+    os_unfair_lock_lock(&_lock);
+    BOOL muteChanged = (_muteReason != _lastLoggedMuteReason);
+    BOOL due = force || muteChanged || _lastTelemetryEmitTime == 0 || (now - _lastTelemetryEmitTime) >= minInterval;
+    if (!due) {
+        os_unfair_lock_unlock(&_lock);
+        return nil;
+    }
+    _lastTelemetryEmitTime = now;
+    _lastLoggedMuteReason = _muteReason;
+    VLAudioPlaybackSnapshot *snap = [self snapshotLockedAt:now resetPeakWindow:YES];
+    os_unfair_lock_unlock(&_lock);
+    return snap;
+}
+
+- (VLAudioPlaybackSnapshot *)currentSnapshot {
+    CFTimeInterval now = CACurrentMediaTime();
+    os_unfair_lock_lock(&_lock);
+    VLAudioPlaybackSnapshot *snap = [self snapshotLockedAt:now resetPeakWindow:NO];
+    os_unfair_lock_unlock(&_lock);
+    return snap;
+}
+
+@end
+
+@implementation Connection {
+    SERVER_INFORMATION _serverInfo;
+    STREAM_CONFIGURATION _streamConfig;
+    CONNECTION_LISTENER_CALLBACKS _clCallbacks;
+    DECODER_RENDERER_CALLBACKS _drCallbacks;
+    AUDIO_RENDERER_CALLBACKS _arCallbacks;
+    char _hostString[256];
+    char _appVersionString[32];
+    char _gfeVersionString[32];
+    char _rtspSessionUrl[128];
+#if !TARGET_OS_TV
+    USBStreamVideoChannel *_directUSBVideoChannel;
+    FoundationClipboardSession *_clipboardSession;
+#endif
+    atomic_bool _audioPlaybackTerminated;
+}
 
 int DrDecoderSetup(int videoFormat, int width, int height, int redrawRate, void* context, int drFlags)
 {
@@ -268,170 +1037,640 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit)
                         decodeStartTime:decodeStartTime];
 }
 
-int ArInit(int audioConfiguration, POPUS_MULTISTREAM_CONFIGURATION opusConfig, void* context, int flags)
-{
-    int err;
-    SDL_AudioSpec want, have;
-    
-    if (SDL_InitSubSystem(SDL_INIT_AUDIO) < 0) {
-        Log(LOG_E, @"Failed to initialize audio subsystem: %s\n", SDL_GetError());
-        return -1;
+static void EmitAggregatedAudioTelemetry(VLAudioPlaybackSnapshot *snap, NSString *eventName) {
+    if (!snap) return;
+    int level = (snap.muteReason != VLAudioMuteReasonNone || snap.opusDecodeFailed > 0 || snap.recoveryFailures > 0)
+        ? LOG_W : LOG_D;
+    if (!vl_log_is_enabled(level, "media.audio.playback")) {
+        return;
     }
-        
+    VLLog(level, "media.audio.playback", eventName,
+          @"session=%llu gen=%llu backend=%@ ready=%d engineRunning=%d playerPlaying=%d sessionActive=%d interrupted=%d "
+          @"category=%@ mode=%@ routes=%@ rate=%d ch=%d pkts=%llu decodeOk=%llu decodeErr=%llu "
+          @"peak=%.3f queuedFrames=%lld queuedMs=%.1f renderedBufs=%llu renderedFrames=%llu "
+          @"dropTotal=%llu dropBP=%llu dropInactive=%llu dropPending=%llu dropBgMute=%llu "
+          @"bpActive=%d bpMs=%.1f mute=%@ recAttempts=%u recOk=%u recFail=%u lastRec=%@",
+          (unsigned long long)snap.sessionGeneration,
+          (unsigned long long)snap.playbackGeneration,
+          [VLAudioPlaybackStateTracker backendName:snap.activeBackend],
+          snap.backendReady ? 1 : 0,
+          snap.engineRunning ? 1 : 0,
+          snap.playerPlaying ? 1 : 0,
+          snap.audioSessionActive ? 1 : 0,
+          snap.audioSessionInterrupted ? 1 : 0,
+          snap.audioSessionCategory,
+          snap.audioSessionMode,
+          snap.audioSessionOutputRoutes,
+          snap.sampleRate,
+          snap.channelCount,
+          (unsigned long long)snap.packetsReceived,
+          (unsigned long long)snap.opusDecodeSucceeded,
+          (unsigned long long)snap.opusDecodeFailed,
+          snap.pcmPeak,
+          (long long)snap.queuedFrames,
+          snap.queuedMs,
+          (unsigned long long)snap.renderedBuffers,
+          (unsigned long long)snap.renderedFrames,
+          (unsigned long long)snap.droppedBuffersTotal,
+          (unsigned long long)snap.droppedByBackpressure,
+          (unsigned long long)snap.droppedByInactiveBackend,
+          (unsigned long long)snap.droppedByPendingLimit,
+          (unsigned long long)snap.droppedByMutedBackground,
+          snap.backpressureActive ? 1 : 0,
+          snap.backpressureDurationMs,
+          [VLAudioPlaybackStateTracker muteReasonName:snap.muteReason],
+          snap.recoveryAttempts,
+          snap.recoverySuccesses,
+          snap.recoveryFailures,
+          snap.lastRecoveryReason);
+}
+
+static BOOL ConfigureAndActivateAudioSessionOnControlQueue(TemporarySettings *tempSettings,
+                                                           BOOL configureCategory,
+                                                           NSError **outError) {
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    NSError *sessionError = nil;
+    BOOL activeOK = NO;
+
+    if (configureCategory) {
+#if TARGET_OS_TV
+        AVAudioSessionCategory category = AVAudioSessionCategoryPlayback;
+        AVAudioSessionCategoryOptions options = 0;
+        if (@available(tvOS 17.0, *)) {
+            if (tempSettings.redirectMic && [MicHandler permissionGranted]) {
+                // Continuity may not be paired yet. Keep desktop playback available
+                // until MicHandler can activate the connected phone's input.
+                if (!tempSettings.useBuiltinMic || session.isInputAvailable) {
+                    category = AVAudioSessionCategoryPlayAndRecord;
+                    options = (tempSettings.useBuiltinMic ? AVAudioSessionCategoryOptionAllowBluetoothA2DP : AVAudioSessionCategoryOptionAllowBluetoothHFP)
+                            | AVAudioSessionCategoryOptionMixWithOthers;
+                }
+            }
+        }
+        if (![session setCategory:category mode:AVAudioSessionModeDefault options:options error:&sessionError]) {
+            VLLog(LOG_W, "media.audio.playback", @"audio.session.category_fallback",
+                  @"AudioSession setCategory(%@) failed (domain=%@ code=%ld err=%@); falling back to Playback",
+                  category, sessionError.domain ?: @"unknown", (long)sessionError.code,
+                  sessionError.localizedDescription ?: @"unknown");
+            sessionError = nil;
+            [session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:0 error:&sessionError];
+        }
+#else
+        BOOL canUsePlayAndRecord = tempSettings.redirectMic && [MicHandler permissionGranted];
+        AVAudioSessionCategoryOptions volumeMixOption = tempSettings.duckOtherApps
+            ? AVAudioSessionCategoryOptionDuckOthers
+            : AVAudioSessionCategoryOptionMixWithOthers;
+        AVAudioSessionCategory targetCategory = canUsePlayAndRecord
+            ? AVAudioSessionCategoryPlayAndRecord
+            : AVAudioSessionCategoryPlayback;
+        // Playback implicitly supports A2DP; Bluetooth & speaker options apply only to PlayAndRecord.
+        AVAudioSessionCategoryOptions bluetoothOption = canUsePlayAndRecord
+            ? (tempSettings.useBuiltinMic ? AVAudioSessionCategoryOptionAllowBluetoothA2DP : AVAudioSessionCategoryOptionAllowBluetooth)
+            : 0;
+        AVAudioSessionCategoryOptions speakerOption = canUsePlayAndRecord ? AVAudioSessionCategoryOptionDefaultToSpeaker : 0;
+        AVAudioSessionCategoryOptions targetOptions = volumeMixOption | bluetoothOption | speakerOption;
+
+        if (![session setCategory:targetCategory mode:AVAudioSessionModeDefault options:targetOptions error:&sessionError]) {
+            VLLog(LOG_W, "media.audio.playback", @"audio.session.category_fallback",
+                  @"AudioSession setCategory(%@ opts=0x%lx) failed (domain=%@ code=%ld err=%@); falling back to Playback",
+                  targetCategory, (unsigned long)targetOptions,
+                  sessionError.domain ?: @"unknown", (long)sessionError.code,
+                  sessionError.localizedDescription ?: @"unknown");
+            sessionError = nil;
+            [session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:volumeMixOption error:&sessionError];
+        }
+        if (canUsePlayAndRecord) {
+            if (@available(iOS 13.0, *)) {
+                NSError *hapticsErr = nil;
+                if (![session setAllowHapticsAndSystemSoundsDuringRecording:YES error:&hapticsErr]) {
+                    VLLog(LOG_D, "media.audio.playback", @"audio.session.haptics_opt_failed",
+                          @"setAllowHapticsAndSystemSoundsDuringRecording failed: %@",
+                          hapticsErr.localizedDescription ?: @"unknown");
+                }
+            }
+        }
+#endif
+    }
+
+    NSError *activateError = nil;
+    activeOK = [session setActive:YES error:&activateError];
+    NSError *effectiveError = activateError ?: sessionError;
+    if (outError) {
+        *outError = effectiveError;
+    }
+
+    NSString *routes = FormatAudioRouteOutputs(session);
+    [[VLAudioPlaybackStateTracker sharedTracker] recordAudioSessionStateWithActive:activeOK
+                                                                          category:session.category
+                                                                              mode:session.mode
+                                                                      outputRoutes:routes
+                                                                  errorDescription:effectiveError.localizedDescription];
+
+    if (activeOK) {
+        VLLog(LOG_I, "media.audio.playback", @"audio.session.configured",
+              @"AudioSession active: category=%@ mode=%@ options=0x%lx routes=%@ rate=%.0f ioBufMs=%.2f",
+              session.category, session.mode, (unsigned long)session.categoryOptions,
+              routes, session.sampleRate, session.IOBufferDuration * 1000.0);
+    } else {
+        VLLog(LOG_E, "media.audio.playback", @"audio.session.activation_failed",
+              @"AudioSession setActive(YES) failed: category=%@ mode=%@ options=0x%lx routes=%@ domain=%@ code=%ld err=%@",
+              session.category, session.mode, (unsigned long)session.categoryOptions, routes,
+              effectiveError.domain ?: @"unknown", (long)effectiveError.code,
+              effectiveError.localizedDescription ?: @"unknown");
+    }
+    return activeOK;
+}
+
+static void TeardownAVAudioEngineOnControlQueue(void) {
+    AVAudioEngine *oldEngine = nil;
+    AVAudioPlayerNode *oldPlayer = nil;
+    os_unfair_lock_lock(&audioResourcesLock);
+    oldEngine = audioEngine;
+    oldPlayer = audioPlayerNode;
+    audioEngine = nil;
+    audioPlayerNode = nil;
+    audioFormat = nil;
+    os_unfair_lock_unlock(&audioResourcesLock);
+
+    @try {
+        if (oldPlayer) {
+            [oldPlayer stop];
+        }
+        if (oldEngine) {
+            [oldEngine stop];
+            [oldEngine reset];
+            if (oldPlayer) {
+                [oldEngine disconnectNodeInput:oldPlayer];
+                [oldEngine disconnectNodeOutput:oldPlayer];
+                [oldEngine detachNode:oldPlayer];
+            }
+        }
+    }
+    @catch (NSException *exception) {
+        VLLog(LOG_W, "media.audio.playback", @"audio.engine.teardown_exception",
+              @"AVAudioEngine teardown exception: name=%@ reason=%@",
+              exception.name, exception.reason);
+    }
+}
+
+static BOOL StartAVAudioEngineOnControlQueue(int sampleRate, int channelCount, uint64_t sessionGen, NSError **outError) {
+    TeardownAVAudioEngineOnControlQueue();
+    [[VLAudioPlaybackStateTracker sharedTracker] advancePlaybackGeneration];
+
+    AVAudioFormat *format = nil;
+    switch (channelCount) {
+        case 2:
+        default:
+            format = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32
+                                                      sampleRate:sampleRate
+                                                        channels:channelCount
+                                                     interleaved:NO];
+            break;
+        case 6: {
+            AVAudioChannelLayout *layout = [[AVAudioChannelLayout alloc] initWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A];
+            format = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32
+                                                      sampleRate:sampleRate
+                                                     interleaved:NO
+                                                   channelLayout:layout];
+            break;
+        }
+        case 8: {
+            AVAudioChannelLayout *layout = [[AVAudioChannelLayout alloc] initWithLayoutTag:kAudioChannelLayoutTag_MPEG_7_1_A];
+            format = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32
+                                                      sampleRate:sampleRate
+                                                     interleaved:NO
+                                                   channelLayout:layout];
+            break;
+        }
+    }
+
+    if (!format) {
+        NSError *fmtErr = [NSError errorWithDomain:@"VoidLinkAudio" code:1001
+                                          userInfo:@{NSLocalizedDescriptionKey: @"Failed to create AVAudioFormat"}];
+        if (outError) *outError = fmtErr;
+        [[VLAudioPlaybackStateTracker sharedTracker] markBackendStartResult:NO
+                                                              engineRunning:NO
+                                                              playerPlaying:NO
+                                                          sessionGeneration:sessionGen
+                                                           errorDescription:fmtErr.localizedDescription];
+        return NO;
+    }
+
+    AVAudioEngine *newEngine = [[AVAudioEngine alloc] init];
+    AVAudioPlayerNode *newPlayer = [[AVAudioPlayerNode alloc] init];
+    BOOL started = NO;
+    BOOL running = NO;
+    BOOL playing = NO;
+    NSError *startErr = nil;
+
+    @try {
+        [newEngine attachNode:newPlayer];
+        AVAudioFormat *mixerFormat = [newEngine.mainMixerNode outputFormatForBus:0];
+        AVAudioFormat *outputFormat = [newEngine.outputNode inputFormatForBus:0];
+        VLLog(LOG_D, "media.audio.playback", @"audio.engine.format",
+              @"AVAudioEngine graph format: session=%llu inRate=%d inCh=%d mixerCh=%d outRate=%.0f outCh=%d",
+              (unsigned long long)sessionGen, sampleRate, channelCount,
+              (int)mixerFormat.channelCount, outputFormat.sampleRate, (int)outputFormat.channelCount);
+
+        [newEngine connect:newPlayer to:newEngine.mainMixerNode format:format];
+        [newEngine prepare];
+        started = [newEngine startAndReturnError:&startErr];
+        running = started && newEngine.isRunning;
+        if (running) {
+            [newPlayer play];
+            playing = newPlayer.isPlaying;
+        }
+    }
+    @catch (NSException *exception) {
+        started = NO;
+        running = NO;
+        playing = NO;
+        startErr = [NSError errorWithDomain:@"VoidLinkAudio" code:1002
+                                   userInfo:@{NSLocalizedDescriptionKey: exception.reason ?: exception.name ?: @"AVAudioEngine exception"}];
+    }
+
+    BOOL ready = started && running && playing;
+    if (ready) {
+        os_unfair_lock_lock(&audioResourcesLock);
+        audioEngine = newEngine;
+        audioPlayerNode = newPlayer;
+        audioFormat = format;
+        os_unfair_lock_unlock(&audioResourcesLock);
+        VLLog(LOG_I, "media.audio.playback", @"audio.engine.started",
+              @"AVAudioEngine started cleanly: session=%llu rate=%d ch=%d running=%d playing=%d",
+              (unsigned long long)sessionGen, sampleRate, channelCount, running ? 1 : 0, playing ? 1 : 0);
+    } else {
+        @try {
+            [newPlayer stop];
+            [newEngine stop];
+            [newEngine reset];
+        } @catch (__unused NSException *ex) {}
+        if (!startErr) {
+            startErr = [NSError errorWithDomain:@"VoidLinkAudio" code:1003
+                                       userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:@"AVAudioEngine not ready after start (started=%d running=%d playing=%d)", started ? 1 : 0, running ? 1 : 0, playing ? 1 : 0]}];
+        }
+        VLLog(LOG_E, "media.audio.playback", @"audio.engine.start_failed",
+              @"AVAudioEngine start failed: session=%llu started=%d running=%d playing=%d err=%@",
+              (unsigned long long)sessionGen, started ? 1 : 0, running ? 1 : 0, playing ? 1 : 0,
+              startErr.localizedDescription ?: @"unknown");
+    }
+
+    if (outError) *outError = startErr;
+    [[VLAudioPlaybackStateTracker sharedTracker] markBackendStartResult:ready
+                                                          engineRunning:running
+                                                          playerPlaying:playing
+                                                      sessionGeneration:sessionGen
+                                                       errorDescription:ready ? nil : startErr.localizedDescription];
+    return ready;
+}
+
+static void TeardownSDLBackendOnControlQueue(void) {
+    SDL_AudioDeviceID dev = 0;
+    BOOL quitSubsys = NO;
+    os_unfair_lock_lock(&audioResourcesLock);
+    dev = audioDevice;
+    audioDevice = 0;
+    quitSubsys = sdlAudioSubsystemInitialized;
+    sdlAudioSubsystemInitialized = NO;
+    os_unfair_lock_unlock(&audioResourcesLock);
+
+    if (dev != 0) {
+        SDL_CloseAudioDevice(dev);
+    }
+    if (quitSubsys) {
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    }
+}
+
+static BOOL StartSDLBackendOnControlQueue(const OPUS_MULTISTREAM_CONFIGURATION *opusConfig, uint64_t sessionGen, NSError **outError) {
+    TeardownSDLBackendOnControlQueue();
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO) < 0) {
+        NSString *msg = [NSString stringWithFormat:@"SDL_InitSubSystem(AUDIO) failed: %s", SDL_GetError()];
+        NSError *err = [NSError errorWithDomain:@"VoidLinkSDL" code:2001 userInfo:@{NSLocalizedDescriptionKey: msg}];
+        if (outError) *outError = err;
+        VLLog(LOG_E, "media.audio.playback", @"audio.sdl.init_failed", @"%@ (session=%llu)", msg, (unsigned long long)sessionGen);
+        [[VLAudioPlaybackStateTracker sharedTracker] markBackendStartResult:NO
+                                                              engineRunning:NO
+                                                              playerPlaying:NO
+                                                          sessionGeneration:sessionGen
+                                                           errorDescription:msg];
+        return NO;
+    }
+
+    SDL_AudioSpec want, have;
     SDL_zero(want);
     want.freq = opusConfig->sampleRate;
     want.format = AUDIO_F32;
     want.channels = opusConfig->channelCount;
     want.samples = opusConfig->samplesPerFrame;
 
-#if TARGET_OS_TV
-    // A dormant SDL device still owns playback I/O and changes the shared session.
-    // Only open it when it is the selected playback backend.
-    if (!useSystemAudioEngine) {
-#endif
-    audioDevice = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
-    if (audioDevice == 0) {
-        Log(LOG_E, @"Failed to open audio device: %s\n", SDL_GetError());
-        ArCleanup();
-        return -1;
+    SDL_AudioDeviceID dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+    if (dev == 0) {
+        NSString *msg = [NSString stringWithFormat:@"SDL_OpenAudioDevice failed: %s", SDL_GetError()];
+        NSError *err = [NSError errorWithDomain:@"VoidLinkSDL" code:2002 userInfo:@{NSLocalizedDescriptionKey: msg}];
+        if (outError) *outError = err;
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+        VLLog(LOG_E, "media.audio.playback", @"audio.sdl.open_failed", @"%@ (session=%llu)", msg, (unsigned long long)sessionGen);
+        [[VLAudioPlaybackStateTracker sharedTracker] markBackendStartResult:NO
+                                                              engineRunning:NO
+                                                              playerPlaying:NO
+                                                          sessionGeneration:sessionGen
+                                                           errorDescription:msg];
+        return NO;
     }
-#if TARGET_OS_TV
-    }
-#endif
-    
-    audioConfig = *opusConfig;
-    audioFrameSize = opusConfig->samplesPerFrame * sizeof(float) * opusConfig->channelCount;
-    audioBuffer = SDL_malloc(audioFrameSize);
-    if (audioBuffer == NULL) {
-        Log(LOG_E, @"Failed to allocate audio frame buffer");
-        ArCleanup();
-        return -1;
-    }
-    
-    opusDecoder = opus_multistream_decoder_create(opusConfig->sampleRate,
-                                                  opusConfig->channelCount,
-                                                  opusConfig->streams,
-                                                  opusConfig->coupledStreams,
-                                                  opusConfig->mapping,
-                                                  &err);
-    if (opusDecoder == NULL) {
-        Log(LOG_E, @"Failed to create Opus decoder");
-        ArCleanup();
-        return -1;
-    }
-    
-    // Start playback
-#if TARGET_OS_TV
-    if (audioDevice != 0)
-#endif
-    SDL_PauseAudioDevice(audioDevice, 0);
-    
-    // [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback withOptions:AVAudioSessionCategoryOptionMixWithOthers error:nil];
 
-    // return 0;
-    
-    // System audio engine initialization
-    DataManager* dataMan = [[DataManager alloc] init];
-    TemporarySettings* tempSettings = [dataMan getSettings];
-    [Connection setAudioBufferLimitMs:tempSettings.audioBufferLimitMs.intValue];
-#if TARGET_OS_TV
-    AVAudioSession *session = [AVAudioSession sharedInstance];
-    // NSLog(@"[TVAudio] before playback setup: category=%@, mode=%@, options=%lu, outputVolume=%.3f, inputAvailable=%d, inputs=%@, outputs=%@",
-          // session.category, session.mode, (unsigned long)session.categoryOptions, session.outputVolume,
-          // session.isInputAvailable, session.currentRoute.inputs, session.currentRoute.outputs);
-    AVAudioSessionCategory category = AVAudioSessionCategoryPlayback;
-    AVAudioSessionCategoryOptions options = 0;
-    if (@available(tvOS 17.0, *)) {
-        if (tempSettings.redirectMic && [MicHandler permissionGranted]) {
-            // Continuity may not be paired yet. Keep desktop playback available
-            // until MicHandler can activate the connected phone's input.
-            if (!tempSettings.useBuiltinMic || session.isInputAvailable) {
-                category = AVAudioSessionCategoryPlayAndRecord;
-                options = (tempSettings.useBuiltinMic ? AVAudioSessionCategoryOptionAllowBluetoothA2DP : AVAudioSessionCategoryOptionAllowBluetoothHFP)
-                        | AVAudioSessionCategoryOptionMixWithOthers;
-            }
+    SDL_PauseAudioDevice(dev, 0);
+    BOOL playing = (SDL_GetAudioDeviceStatus(dev) == SDL_AUDIO_PLAYING);
+    os_unfair_lock_lock(&audioResourcesLock);
+    sdlAudioSubsystemInitialized = YES;
+    audioDevice = dev;
+    os_unfair_lock_unlock(&audioResourcesLock);
+
+    VLLog(LOG_I, "media.audio.playback", @"audio.sdl.started",
+          @"SDL audio backend started: session=%llu dev=%u rate=%d ch=%d samples=%d playing=%d",
+          (unsigned long long)sessionGen, (unsigned int)dev, have.freq, (int)have.channels, (int)have.samples, playing ? 1 : 0);
+
+    [[VLAudioPlaybackStateTracker sharedTracker] markBackendStartResult:playing
+                                                          engineRunning:playing
+                                                          playerPlaying:playing
+                                                      sessionGeneration:sessionGen
+                                                       errorDescription:playing ? nil : @"SDL audio device is not playing after unpause"];
+    return playing;
+}
+
+static void RequestAudioPlaybackRecovery(NSString *reason,
+                                         uint64_t expectedSessionGen,
+                                         BOOL forceRebuild,
+                                         BOOL reconfigureAudioSession,
+                                         BOOL forceBypassBackoff) {
+    VLAudioPlaybackStateTracker *tracker = [VLAudioPlaybackStateTracker sharedTracker];
+    CFTimeInterval now = CACurrentMediaTime();
+    if (![tracker tryBeginFaultRecoveryForReason:reason
+                               sessionGeneration:expectedSessionGen
+                                             now:now
+                                           force:forceBypassBackoff]) {
+        return;
+    }
+
+    VLAudioPlaybackSnapshot *beforeSnap = [tracker currentSnapshot];
+    VLLog(LOG_W, "media.audio.playback", @"audio.recovery.triggered",
+          @"Audio recovery triggered: session=%llu backend=%@ reason=%@ forceRebuild=%d reconfigSession=%d attempts=%u queuedMs=%.1f dropTotal=%llu",
+          (unsigned long long)expectedSessionGen,
+          [VLAudioPlaybackStateTracker backendName:beforeSnap.activeBackend],
+          reason,
+          forceRebuild ? 1 : 0,
+          reconfigureAudioSession ? 1 : 0,
+          beforeSnap.recoveryAttempts,
+          beforeSnap.queuedMs,
+          (unsigned long long)beforeSnap.droppedBuffersTotal);
+
+    RunOnAudioControlQueueAsync(^{
+        VLAudioPlaybackSnapshot *snap = [tracker currentSnapshot];
+        if (!snap.sessionActive || snap.sessionGeneration != expectedSessionGen) {
+            [tracker finishFaultRecoverySucceeded:NO engineRunning:NO playerPlaying:NO
+                                sessionGeneration:expectedSessionGen errorDescription:@"stale_session"];
+            return;
         }
-    }
-    NSError *sessionError = nil;
-    [session setCategory:category mode:AVAudioSessionModeDefault options:options error:&sessionError];
-    if (sessionError != nil) {
-        Log(LOG_W, @"[TVMic] audio session category failed; keeping playback until input is ready: %@", sessionError);
-        sessionError = nil;
-        [session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:0 error:&sessionError];
-        if (sessionError != nil) Log(LOG_W, @"[TVMic] playback fallback failed: %@", sessionError);
-    }
-    sessionError = nil;
-    [session setActive:YES error:&sessionError];
-    if (sessionError != nil) Log(LOG_W, @"[TVMic] audio session activation failed: %@", sessionError);
-#else
-    // Playback already supports A2DP. Explicit Bluetooth options apply only to recording.
-    AVAudioSessionCategoryOptions bluetoothAudioOption = tempSettings.redirectMic
-        ? (tempSettings.useBuiltinMic ? AVAudioSessionCategoryOptionAllowBluetoothA2DP : AVAudioSessionCategoryOptionAllowBluetooth)
-        : 0;
-    AVAudioSessionCategoryOptions volumeMixOption = tempSettings.duckOtherApps ? AVAudioSessionCategoryOptionDuckOthers : AVAudioSessionCategoryOptionMixWithOthers;
-    // With microphone redirection, default to the loudspeaker instead of the receiver.
-    // External headphone/Bluetooth routes still take precedence.
-    AVAudioSessionCategoryOptions speakerOption = tempSettings.redirectMic ? AVAudioSessionCategoryOptionDefaultToSpeaker : 0;
-    AVAudioSession *session = [AVAudioSession sharedInstance];
-    [session setCategory:tempSettings.redirectMic ? AVAudioSessionCategoryPlayAndRecord : AVAudioSessionCategoryPlayback
-                    mode:AVAudioSessionModeDefault
-                 options:volumeMixOption|bluetoothAudioOption|speakerOption
-                   error:nil];
-    if(tempSettings.redirectMic) if(@available(iOS 13.0, *)) [session setAllowHapticsAndSystemSoundsDuringRecording:YES error:nil];
-    [session setActive:YES error:nil];
-#endif
-    audioSessionInterrupted = false;
 
-    AudioEngineInit(audioConfig.sampleRate, audioConfig.channelCount);
-#if TARGET_OS_TV
-    VLLog(LOG_D, "media.audio.playback", @"audio.tv_playback.ready", @"TV playback ready: systemEngine=%d category=%@ options=%lu inputsCount=%lu",
-          useSystemAudioEngine, session.category, (unsigned long)session.categoryOptions, (unsigned long)session.currentRoute.inputs.count);
-#endif
+        NSError *sessionErr = nil;
+        TemporarySettings *settings = [[[DataManager alloc] init] getSettings];
+        BOOL sessionOK = ConfigureAndActivateAudioSessionOnControlQueue(settings, reconfigureAudioSession, &sessionErr);
 
-    return 0;
+        if (snap.activeBackend == VLAudioPlaybackBackendAVAudioEngine) {
+            AVAudioEngine *curEngine = nil;
+            AVAudioPlayerNode *curPlayer = nil;
+            os_unfair_lock_lock(&audioResourcesLock);
+            curEngine = audioEngine;
+            curPlayer = audioPlayerNode;
+            os_unfair_lock_unlock(&audioResourcesLock);
+
+            BOOL recovered = NO;
+            BOOL running = NO;
+            BOOL playing = NO;
+            NSError *engineErr = sessionErr;
+
+            // Try lightweight in-place restart first unless full rebuild is requested or engine is absent.
+            if (!forceRebuild && sessionOK && curEngine != nil && curPlayer != nil) {
+                @try {
+                    [curPlayer stop];
+                    [tracker advancePlaybackGeneration];
+                    BOOL started = curEngine.isRunning || [curEngine startAndReturnError:&engineErr];
+                    running = started && curEngine.isRunning;
+                    if (running) {
+                        [curPlayer play];
+                        playing = curPlayer.isPlaying;
+                    }
+                    recovered = running && playing;
+                } @catch (NSException *ex) {
+                    recovered = NO;
+                    engineErr = [NSError errorWithDomain:@"VoidLinkAudio" code:1004
+                                                userInfo:@{NSLocalizedDescriptionKey: ex.reason ?: ex.name ?: @"lightweight restart exception"}];
+                }
+            }
+
+            if (!recovered) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if ([tracker currentSnapshot].sessionGeneration == expectedSessionGen) {
+                        [[NSNotificationCenter defaultCenter] postNotificationName:@"VoidLinkAudioPlaybackWillReset" object:nil];
+                    }
+                });
+                recovered = StartAVAudioEngineOnControlQueue(snap.sampleRate, snap.channelCount, expectedSessionGen, &engineErr);
+                os_unfair_lock_lock(&audioResourcesLock);
+                running = audioEngine.isRunning;
+                playing = audioPlayerNode.isPlaying;
+                os_unfair_lock_unlock(&audioResourcesLock);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if ([tracker currentSnapshot].sessionGeneration == expectedSessionGen) {
+                        [[NSNotificationCenter defaultCenter] postNotificationName:@"VoidLinkAudioPlaybackDidReset" object:nil];
+                    }
+                });
+            }
+
+            [tracker finishFaultRecoverySucceeded:recovered
+                                    engineRunning:running
+                                    playerPlaying:playing
+                                sessionGeneration:expectedSessionGen
+                                 errorDescription:recovered ? nil : engineErr.localizedDescription];
+            VLLog(recovered ? LOG_I : LOG_E, "media.audio.playback", @"audio.recovery.finished",
+                  @"AVAudioEngine recovery %@: session=%llu reason=%@ running=%d playing=%d err=%@",
+                  recovered ? @"succeeded" : @"failed",
+                  (unsigned long long)expectedSessionGen,
+                  reason,
+                  running ? 1 : 0,
+                  playing ? 1 : 0,
+                  recovered ? @"none" : (engineErr.localizedDescription ?: @"unknown"));
+        } else if (snap.activeBackend == VLAudioPlaybackBackendSDL) {
+            SDL_AudioDeviceID dev = 0;
+            os_unfair_lock_lock(&audioResourcesLock);
+            dev = audioDevice;
+            os_unfair_lock_unlock(&audioResourcesLock);
+
+            BOOL recovered = NO;
+            NSError *sdlErr = sessionErr;
+            if (!forceRebuild && dev != 0 && SDL_GetAudioDeviceStatus(dev) != SDL_AUDIO_STOPPED) {
+                SDL_ClearQueuedAudio(dev);
+                SDL_PauseAudioDevice(dev, 0);
+                recovered = (SDL_GetAudioDeviceStatus(dev) == SDL_AUDIO_PLAYING);
+            }
+            if (!recovered) {
+                recovered = StartSDLBackendOnControlQueue(&audioConfig, expectedSessionGen, &sdlErr);
+            }
+            [tracker finishFaultRecoverySucceeded:recovered
+                                    engineRunning:recovered
+                                    playerPlaying:recovered
+                                sessionGeneration:expectedSessionGen
+                                 errorDescription:recovered ? nil : sdlErr.localizedDescription];
+            VLLog(recovered ? LOG_I : LOG_E, "media.audio.playback", @"audio.recovery.finished",
+                  @"SDL audio recovery %@: session=%llu reason=%@ err=%@",
+                  recovered ? @"succeeded" : @"failed",
+                  (unsigned long long)expectedSessionGen,
+                  reason,
+                  recovered ? @"none" : (sdlErr.localizedDescription ?: @"unknown"));
+        } else {
+            [tracker finishFaultRecoverySucceeded:NO engineRunning:NO playerPlaying:NO
+                                sessionGeneration:expectedSessionGen errorDescription:@"no_active_backend"];
+        }
+    });
+}
+
+int ArInit(int audioConfiguration, POPUS_MULTISTREAM_CONFIGURATION opusConfig, void* context, int flags)
+{
+    __block int initResult = 0;
+    RunOnAudioControlQueueSync(^{
+        int err = 0;
+        VLAudioPlaybackStateTracker *tracker = [VLAudioPlaybackStateTracker sharedTracker];
+        DataManager *dataMan = [[DataManager alloc] init];
+        TemporarySettings *tempSettings = [dataMan getSettings];
+        [Connection setAudioBufferLimitMs:tempSettings.audioBufferLimitMs.intValue];
+
+        uint64_t sessionGen = [tracker beginSessionWithSampleRate:opusConfig->sampleRate
+                                                     channelCount:opusConfig->channelCount];
+        VLAudioPlaybackBackend selectedBackend = [tracker currentSnapshot].activeBackend;
+
+        audioConfig = *opusConfig;
+        audioFrameSize = opusConfig->samplesPerFrame * (int)sizeof(float) * opusConfig->channelCount;
+        audioBuffer = calloc(1, (size_t)audioFrameSize);
+        if (audioBuffer == NULL) {
+            VLLog(LOG_E, "media.audio.playback", @"audio.init.buffer_alloc_failed",
+                  @"Failed to allocate audio frame buffer (%d bytes, session=%llu)",
+                  audioFrameSize, (unsigned long long)sessionGen);
+            [tracker endSession];
+            initResult = -1;
+            return;
+        }
+
+        opusDecoder = opus_multistream_decoder_create(opusConfig->sampleRate,
+                                                      opusConfig->channelCount,
+                                                      opusConfig->streams,
+                                                      opusConfig->coupledStreams,
+                                                      opusConfig->mapping,
+                                                      &err);
+        if (opusDecoder == NULL) {
+            VLLog(LOG_E, "media.audio.playback", @"audio.init.opus_failed",
+                  @"Failed to create Opus multistream decoder: err=%d session=%llu",
+                  err, (unsigned long long)sessionGen);
+            free(audioBuffer);
+            audioBuffer = NULL;
+            [tracker endSession];
+            initResult = -1;
+            return;
+        }
+
+        // Configure and activate AVAudioSession before starting the selected backend.
+        NSError *sessionError = nil;
+        BOOL sessionActive = ConfigureAndActivateAudioSessionOnControlQueue(tempSettings, YES, &sessionError);
+
+        if (selectedBackend == VLAudioPlaybackBackendAVAudioEngine) {
+            // Exclusive backend ownership: never open or initialize SDL2 audio when using AVAudioEngine.
+            NSError *engineError = nil;
+            BOOL started = StartAVAudioEngineOnControlQueue(audioConfig.sampleRate, audioConfig.channelCount, sessionGen, &engineError);
+            VLLog(started ? LOG_I : LOG_E, "media.audio.playback", @"audio.session.initialized",
+                  @"Audio session initialized: session=%llu backend=av_audio_engine ready=%d sessionActive=%d rate=%d ch=%d config=0x%x err=%@",
+                  (unsigned long long)sessionGen, started ? 1 : 0, sessionActive ? 1 : 0,
+                  audioConfig.sampleRate, audioConfig.channelCount, audioConfiguration,
+                  started ? @"none" : (engineError.localizedDescription ?: sessionError.localizedDescription ?: @"unknown"));
+            if (!started) {
+                // Keep the stream alive and schedule a bounded retry in case AudioSession
+                // activation/start failed transiently (e.g. Siri/Control Center at stream launch).
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), audioControlQueue, ^{
+                    VLAudioPlaybackSnapshot *snap = [tracker currentSnapshot];
+                    if (snap.sessionActive && snap.sessionGeneration == sessionGen && !snap.backendReady && !snap.audioSessionInterrupted) {
+                        RequestAudioPlaybackRecovery(@"init_retry", sessionGen, YES, YES, YES);
+                    }
+                });
+            }
+            initResult = 0;
+        } else {
+            // Exclusive backend ownership: never create or start AVAudioEngine when using SDL2.
+            NSError *sdlError = nil;
+            BOOL started = StartSDLBackendOnControlQueue(opusConfig, sessionGen, &sdlError);
+            VLLog(started ? LOG_I : LOG_E, "media.audio.playback", @"audio.session.initialized",
+                  @"Audio session initialized: session=%llu backend=sdl ready=%d sessionActive=%d rate=%d ch=%d config=0x%x err=%@",
+                  (unsigned long long)sessionGen, started ? 1 : 0, sessionActive ? 1 : 0,
+                  audioConfig.sampleRate, audioConfig.channelCount, audioConfiguration,
+                  started ? @"none" : (sdlError.localizedDescription ?: sessionError.localizedDescription ?: @"unknown"));
+            if (!started) {
+                TeardownSDLBackendOnControlQueue();
+                opus_multistream_decoder_destroy(opusDecoder);
+                opusDecoder = NULL;
+                free(audioBuffer);
+                audioBuffer = NULL;
+                [tracker endSession];
+                initResult = -1;
+                return;
+            }
+            initResult = 0;
+        }
+    });
+    return initResult;
 }
 
 void ArCleanup(void)
 {
-    @synchronized (playbackQueueLock) {
-        playbackGeneration++;
-        audioPlaybackBackpressure = false;
-    }
-    if (opusDecoder != NULL) {
-        opus_multistream_decoder_destroy(opusDecoder);
-        opusDecoder = NULL;
-    }
-    
-    if (audioDevice != 0) {
-        SDL_CloseAudioDevice(audioDevice);
-        audioDevice = 0;
-    }
-    
-    if (audioBuffer != NULL) {
-        SDL_free(audioBuffer);
-        audioBuffer = NULL;
-    }
-    
-    SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    RunOnAudioControlQueueSync(^{
+        VLAudioPlaybackSnapshot *finalSnap = [[VLAudioPlaybackStateTracker sharedTracker] endSession];
+        EmitAggregatedAudioTelemetry(finalSnap, @"audio.session.cleanup");
+
+        TeardownAVAudioEngineOnControlQueue();
+        TeardownSDLBackendOnControlQueue();
+
+        if (opusDecoder != NULL) {
+            opus_multistream_decoder_destroy(opusDecoder);
+            opusDecoder = NULL;
+        }
+
+        if (audioBuffer != NULL) {
+            free(audioBuffer);
+            audioBuffer = NULL;
+        }
+    });
 }
 
 + (void)setVolume:(float)linearVolume{
     if (linearVolume <= 0.0f) linearVolume = 0.0f;
     if (linearVolume >= 1.0f) linearVolume = 1.0f;
     CGFloat exponent = 2.5;
-    volume = powf(linearVolume, exponent);
+    atomic_store_explicit(&volume, powf(linearVolume, (float)exponent), memory_order_relaxed);
 }
 
 + (void)setAudioBufferLimitMs:(int)milliseconds {
-    atomic_store_explicit(&audioBufferLimitMs, MIN(300, MAX(35, milliseconds)), memory_order_relaxed);
+    [VLAudioPlaybackStateTracker sharedTracker].audioBufferLimitMs = milliseconds;
+}
+
++ (bool)muteInBackground {
+    return atomic_load_explicit(&muteInBackground, memory_order_relaxed);
 }
 
 + (void)setMuteInBackground:(bool)mute {
-    muteInBackground = mute;
+    atomic_store_explicit(&muteInBackground, mute, memory_order_relaxed);
 }
 
-+ (void)setUseSystemAudioEngine:(bool)useSysAudioEngine{
-    useSystemAudioEngine = useSysAudioEngine;
++ (bool)useSystemAudioEngine {
+    return [VLAudioPlaybackStateTracker sharedTracker].configuredUseSystemAudioEngine ? true : false;
+}
+
++ (void)setUseSystemAudioEngine:(bool)useSysAudioEngine {
+    [VLAudioPlaybackStateTracker sharedTracker].configuredUseSystemAudioEngine = useSysAudioEngine ? YES : NO;
 }
 
 + (bool)useDualSenseAuthoredPCM {
@@ -442,290 +1681,270 @@ void ArCleanup(void)
     useDualSenseAuthoredPCM = use;
 }
 
-static void ResetPlaybackQueue(void) {
-    static dispatch_once_t queueLockOnce;
-    dispatch_once(&queueLockOnce, ^{ playbackQueueLock = [[NSObject alloc] init]; });
-    @synchronized (playbackQueueLock) {
-        playbackGeneration++;
-        audioPlaybackBackpressure = false;
-        playbackQueuedFrames = 0;
-        playbackDroppedBuffers = 0;
-        playbackBackpressureLastLogTime = 0;
-        playbackQueueLastLogTime = 0;
-        playbackReportedDroppedBuffers = 0;
-    }
-}
-
-void AudioEngineInit(int sampleRate, int channelCount) {
-    ResetPlaybackQueue();
-    
-    audioEngine = [[AVAudioEngine alloc] init];
-    audioPlayerNode = [[AVAudioPlayerNode alloc] init];
-    
-    [audioEngine attachNode:audioPlayerNode];
-        
-    AVAudioChannelLayout *layout;
-    
-    switch (channelCount) {
-        case 2:
-        default:
-            audioFormat = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32
-                                                           sampleRate:sampleRate
-                                                             channels:channelCount
-                                                          interleaved:NO];
-            break;
-        case 6:
-            layout =
-                [[AVAudioChannelLayout alloc] initWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A];
-            audioFormat = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32
-                                                           sampleRate:sampleRate
-                                                          interleaved:NO
-                                                        channelLayout:layout];
-            break;
-        case 8:
-            layout =
-                [[AVAudioChannelLayout alloc] initWithLayoutTag:kAudioChannelLayoutTag_MPEG_7_1_A];
-            audioFormat = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32
-                                                           sampleRate:sampleRate
-                                                          interleaved:NO
-                                                        channelLayout:layout];
-            break;
-    }
-    
-    if(!audioFormat) return;
-    
-    AVAudioFormat *mixerFormat = [audioEngine.mainMixerNode outputFormatForBus:0];
-    AVAudioFormat *outputFormat = [audioEngine.outputNode inputFormatForBus:0];
-    VLLog(LOG_D, "media.audio.playback", @"audio.engine.format", @"Audio engine format: mixer=%dch output=%dch",
-          (int)mixerFormat.channelCount,
-          (int)outputFormat.channelCount);
-    
-    [audioEngine connect:audioPlayerNode to:audioEngine.mainMixerNode format:audioFormat];
-    
-    NSError *err = nil;
-    if (![audioEngine startAndReturnError:&err]) {
-        VLLog(LOG_E, "media.audio.playback", @"audio.engine.start_failed", @"AudioEngine start error: %@", err.localizedDescription ?: @"unknown");
-    }
-    
-    [audioPlayerNode play];
++ (VLAudioPlaybackSnapshot *)currentAudioPlaybackSnapshot {
+    return [[VLAudioPlaybackStateTracker sharedTracker] currentSnapshot];
 }
 
 + (void)logSysAudioPlaybackLatency {
-    AVAudioSession *session = [AVAudioSession sharedInstance];
-    double queuedMs;
-    uint64_t dropped;
-    @synchronized (playbackQueueLock) {
-        queuedMs = audioConfig.sampleRate > 0 ? 1000.0 * playbackQueuedFrames / audioConfig.sampleRate : 0;
-        dropped = playbackDroppedBuffers;
-    }
-    /* NSLog(@"[AudioPlayback] latency: actualIO=%.4f, sessionOutput=%.4f, player=%.4f, outputNode=%.4f, outputRate=%.0f, queuedMs=%.1f, dropped=%llu",
-          session.IOBufferDuration, session.outputLatency, audioPlayerNode.outputPresentationLatency,
-          audioEngine.outputNode.presentationLatency, [audioEngine.outputNode inputFormatForBus:0].sampleRate,
-          queuedMs, (unsigned long long)dropped); */
-// #if TARGET_OS_TV
-    // NSLog(@"[TVAudio] playback state: category=%@, mode=%@, options=%lu, outputVolume=%.3f, softwareVolume=%.3f, playerVolume=%.3f, mixerVolume=%.3f, running=%d, playing=%d, inputs=%@, outputs=%@",
-          // session.category, session.mode, (unsigned long)session.categoryOptions, session.outputVolume,
-          // volume, audioPlayerNode.volume, audioEngine.mainMixerNode.outputVolume, audioEngine.isRunning,
-          // audioPlayerNode.isPlaying, session.currentRoute.inputs, session.currentRoute.outputs);
-// #endif
+    VLAudioPlaybackSnapshot *snap = [[VLAudioPlaybackStateTracker sharedTracker] currentSnapshot];
+    EmitAggregatedAudioTelemetry(snap, @"audio.playback.snapshot");
 }
 
 #if TARGET_OS_TV
 + (BOOL)resumeSysAudioPlaybackBeforeMicWithError:(NSError **)error {
-    if (!useSystemAudioEngine) return YES;
-    if (!audioEngine || !audioPlayerNode || audioBuffer == NULL || audioSessionInterrupted) {
-        if (error) *error = [NSError errorWithDomain:@"TVAudio" code:1 userInfo:@{NSLocalizedDescriptionKey: @"Playback is not ready for microphone startup"}];
-        return NO;
-    }
-    if (audioEngine.isRunning && audioPlayerNode.isPlaying) return YES;
+    __block BOOL started = NO;
+    __block NSError *localError = nil;
+    RunOnAudioControlQueueSync(^{
+        VLAudioPlaybackStateTracker *tracker = [VLAudioPlaybackStateTracker sharedTracker];
+        VLAudioPlaybackSnapshot *snap = [tracker currentSnapshot];
+        if (snap.activeBackend != VLAudioPlaybackBackendAVAudioEngine) {
+            started = YES;
+            return;
+        }
+        AVAudioEngine *curEngine = nil;
+        AVAudioPlayerNode *curPlayer = nil;
+        os_unfair_lock_lock(&audioResourcesLock);
+        curEngine = audioEngine;
+        curPlayer = audioPlayerNode;
+        os_unfair_lock_unlock(&audioResourcesLock);
 
-    // Run on the same main queue as tvOS route recovery. Restore playback before
-    // enabling VPIO, without resetting the session or notifying the microphone.
-    audioSessionInterrupted = true;
-    [audioPlayerNode stop];
-    ResetPlaybackQueue();
-    BOOL started = audioEngine.isRunning || [audioEngine startAndReturnError:error];
-    if (started) [audioPlayerNode play];
-    audioSessionInterrupted = false;
-    // NSLog(@"[TVAudio] playback before mic: started=%d, running=%d, playing=%d, mode=%@",
-          // started, audioEngine.isRunning, audioPlayerNode.isPlaying, [AVAudioSession sharedInstance].mode);
+        if (!snap.sessionActive || !curEngine || !curPlayer || audioBuffer == NULL || snap.audioSessionInterrupted) {
+            localError = [NSError errorWithDomain:@"TVAudio" code:1
+                                         userInfo:@{NSLocalizedDescriptionKey: @"Playback is not ready for microphone startup"}];
+            started = NO;
+            return;
+        }
+        if (curEngine.isRunning && curPlayer.isPlaying) {
+            started = YES;
+            return;
+        }
+        [curPlayer stop];
+        [tracker advancePlaybackGeneration];
+        started = curEngine.isRunning || [curEngine startAndReturnError:&localError];
+        if (started) {
+            [curPlayer play];
+        }
+        BOOL running = started && curEngine.isRunning;
+        BOOL playing = running && curPlayer.isPlaying;
+        started = running && playing;
+        [tracker markBackendStartResult:started
+                          engineRunning:running
+                          playerPlaying:playing
+                      sessionGeneration:snap.sessionGeneration
+                       errorDescription:started ? nil : localError.localizedDescription];
+    });
+    if (error && localError) *error = localError;
     return started;
 }
 #endif
 
 + (void)resetSysAudioPlaybackCooldown {
-    @synchronized ([Connection class]) {
-        hasTriggeredPlaybackRecovery = NO;
-        lastPlaybackRecoveryTime = 0;
-    }
+    [[VLAudioPlaybackStateTracker sharedTracker] resetNormalBackpressureCooldown];
 }
 
-// Shared by explicit engine resets and the start of a backpressure episode.
-// Do not reset this timestamp when the engine or playback queue is rebuilt.
-static BOOL TryBeginPlaybackRecovery(void) {
-    @synchronized ([Connection class]) {
-        CFTimeInterval now = CACurrentMediaTime();
-        if (hasTriggeredPlaybackRecovery && now - lastPlaybackRecoveryTime <= 20.0) return NO;
-        hasTriggeredPlaybackRecovery = YES;
-        lastPlaybackRecoveryTime = now;
-        return YES;
-    }
-}
-
-+ (void)resetSysAudioPlayback {
-    if (!TryBeginPlaybackRecovery()) return;
-    audioSessionInterrupted = true;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 0),
-                   dispatch_get_main_queue(), ^{
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"VoidLinkAudioPlaybackWillReset" object:nil];
-        @try {
-            if (audioPlayerNode) {
-                [audioPlayerNode stop];
-            }
-
-            if (audioEngine) {
-                [audioEngine stop];
-                [audioEngine reset];
-
-                if (audioPlayerNode) {
-                    [audioEngine disconnectNodeInput:audioPlayerNode];
-                    [audioEngine disconnectNodeOutput:audioPlayerNode];
-                    [audioEngine detachNode:audioPlayerNode];
-                }
-            }
-
-            audioEngine = nil;
-            audioPlayerNode = nil;
-
-            AudioEngineInit(audioConfig.sampleRate, audioConfig.channelCount);
++ (void)ensureAudioPlaybackActiveForReason:(NSString *)reason {
+    RunOnAudioControlQueueAsync(^{
+        VLAudioPlaybackStateTracker *tracker = [VLAudioPlaybackStateTracker sharedTracker];
+        VLAudioPlaybackSnapshot *snap = [tracker currentSnapshot];
+        if (!snap.sessionActive || snap.audioSessionInterrupted) {
+            return;
         }
-        @catch (NSException *exception) {
-            VLLog(LOG_E, "media.audio.playback", @"audio.engine.reset_failed", @"resetSysAudioPlayback failed: name=%@ reason=%@",
-                  exception.name,
-                  exception.reason);
+        if (snap.activeBackend == VLAudioPlaybackBackendAVAudioEngine) {
+            AVAudioEngine *curEngine = nil;
+            AVAudioPlayerNode *curPlayer = nil;
+            os_unfair_lock_lock(&audioResourcesLock);
+            curEngine = audioEngine;
+            curPlayer = audioPlayerNode;
+            os_unfair_lock_unlock(&audioResourcesLock);
+            BOOL healthy = snap.backendReady && curEngine != nil && curPlayer != nil && curEngine.isRunning && curPlayer.isPlaying;
+            if (!healthy) {
+                RequestAudioPlaybackRecovery(reason ?: @"ensure_active", snap.sessionGeneration, NO, NO, YES);
+            }
+        } else if (snap.activeBackend == VLAudioPlaybackBackendSDL) {
+            SDL_AudioDeviceID dev = 0;
+            os_unfair_lock_lock(&audioResourcesLock);
+            dev = audioDevice;
+            os_unfair_lock_unlock(&audioResourcesLock);
+            BOOL healthy = snap.backendReady && dev != 0 && SDL_GetAudioDeviceStatus(dev) == SDL_AUDIO_PLAYING;
+            if (!healthy) {
+                RequestAudioPlaybackRecovery(reason ?: @"ensure_active", snap.sessionGeneration, NO, NO, YES);
+            }
         }
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            audioSessionInterrupted = false;
-            [[NSNotificationCenter defaultCenter] postNotificationName:@"VoidLinkAudioPlaybackDidReset" object:nil];
-        });
     });
 }
 
++ (void)resetSysAudioPlayback {
+    VLAudioPlaybackSnapshot *snap = [[VLAudioPlaybackStateTracker sharedTracker] currentSnapshot];
+    if (!snap.sessionActive) {
+        return;
+    }
+    RequestAudioPlaybackRecovery(@"explicit_reset", snap.sessionGeneration, YES, YES, NO);
+}
 
 void ArDecodeAndPlaySample(char* sampleData, int sampleLength)
 {
-    if(appDidEnterBackgroundWithoutPip && muteInBackground) return;
-    
-    int decodeLen;
-    
-    // Don't queue if there's already more than 30 ms of audio data waiting
-    // in Moonlight's audio queue.
-    if (LiGetPendingAudioDuration() > 30) {
+    VLAudioPlaybackStateTracker *tracker = [VLAudioPlaybackStateTracker sharedTracker];
+    CFTimeInterval now = CACurrentMediaTime();
+
+    if (appDidEnterBackgroundWithoutPip && atomic_load_explicit(&muteInBackground, memory_order_relaxed)) {
+        [tracker recordDroppedPacketForReason:VLAudioMuteReasonBackgroundMuted isPendingLimit:NO];
+        VLAudioPlaybackSnapshot *snap = [tracker takeTelemetrySnapshotIfDueAt:now force:NO minIntervalSeconds:2.0];
+        if (snap) EmitAggregatedAudioTelemetry(snap, @"audio.playback.telemetry");
         return;
     }
 
-    decodeLen = opus_multistream_decode_float(opusDecoder,
-                                              (unsigned char*)sampleData,
-                                              sampleLength,
-                                              (float*)audioBuffer,
-                                              audioConfig.samplesPerFrame,
-                                              0);
-    
-    if (decodeLen > 0) {
-        // Provide backpressure on the queue to ensure too many frames don't build up
-        // in SDL's audio queue.
-        
-        float* fbuf = (float*)audioBuffer;
-        
-        if(useSystemAudioEngine){
-            // 创建 AVAudioPCMBuffer
-            AVAudioFrameCount frameCount = decodeLen;
-            AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:audioFormat frameCapacity:frameCount];
-            buffer.frameLength = frameCount;
-            
-            // 拷贝数据到 buffer
-            for (int ch = 0; ch < audioConfig.channelCount; ch++) {
-                float *dst = buffer.floatChannelData[ch];
-                for (int i = 0; i < decodeLen; i++) {
-                    dst[i] = fbuf[i * audioConfig.channelCount + ch] * (audioPlaybackBackpressure ? 0 : volume); // 非交错数据
+    // Don't queue if there's already more than 30 ms of audio data waiting
+    // in Moonlight's audio queue.
+    if (LiGetPendingAudioDuration() > 30) {
+        [tracker recordDroppedPacketForReason:VLAudioMuteReasonNone isPendingLimit:YES];
+        VLAudioPlaybackSnapshot *snap = [tracker takeTelemetrySnapshotIfDueAt:now force:NO minIntervalSeconds:2.0];
+        if (snap) EmitAggregatedAudioTelemetry(snap, @"audio.playback.telemetry");
+        return;
+    }
+
+    if (opusDecoder == NULL || audioBuffer == NULL) {
+        [tracker recordDroppedPacketForReason:VLAudioMuteReasonBackendUnready isPendingLimit:NO];
+        return;
+    }
+
+    int decodeLen = opus_multistream_decode_float(opusDecoder,
+                                                  (unsigned char*)sampleData,
+                                                  sampleLength,
+                                                  (float*)audioBuffer,
+                                                  audioConfig.samplesPerFrame,
+                                                  0);
+
+    if (decodeLen <= 0) {
+        [tracker recordPacketReceivedWithDecodeLength:decodeLen pcmPeak:0.0f];
+        VLLogRateLimited(LOG_W, "media.audio.playback", @"audio.opus.decode_failed", @"audio.opus.err", 2.0,
+                         @"Opus multistream decode failed: code=%d sampleLength=%d", decodeLen, sampleLength);
+        return;
+    }
+
+    float *fbuf = (float *)audioBuffer;
+    float currentVolume = atomic_load_explicit(&volume, memory_order_relaxed);
+    VLAudioPlaybackSnapshot *modeSnap = [tracker currentSnapshot];
+    VLAudioPlaybackBackend activeBackend = modeSnap.activeBackend;
+
+    if (activeBackend == VLAudioPlaybackBackendAVAudioEngine) {
+        AVAudioEngine *engine = nil;
+        AVAudioPlayerNode *player = nil;
+        AVAudioFormat *format = nil;
+        os_unfair_lock_lock(&audioResourcesLock);
+        engine = audioEngine;
+        player = audioPlayerNode;
+        format = audioFormat;
+        os_unfair_lock_unlock(&audioResourcesLock);
+
+        BOOL engineRunning = (engine != nil && engine.isRunning);
+        BOOL playerPlaying = (player != nil && player.isPlaying);
+        uint64_t playbackGen = 0;
+        uint64_t sessionGen = 0;
+        VLAudioMuteReason muteReason = VLAudioMuteReasonNone;
+        AVAudioFrameCount frameCount = (AVAudioFrameCount)decodeLen;
+
+        // Compute PCM peak before buffer decision so diagnostics observe incoming host signal
+        // even when playback is stalled or muted.
+        float peak = 0.0f;
+        int totalSamples = decodeLen * audioConfig.channelCount;
+        for (int i = 0; i < totalSamples; i++) {
+            float a = fabsf(fbuf[i]);
+            if (a > peak) peak = a;
+        }
+        [tracker recordPacketReceivedWithDecodeLength:decodeLen pcmPeak:peak];
+
+        VLAudioSubmitAction action = [tracker evaluateAVAudioEngineSubmitWithFrames:frameCount
+                                                                      engineRunning:engineRunning
+                                                                      playerPlaying:playerPlaying
+                                                                       inBackground:PublicUtils.appDidEnterBackground
+                                                                                now:now
+                                                              outPlaybackGeneration:&playbackGen
+                                                               outSessionGeneration:&sessionGen
+                                                                      outMuteReason:&muteReason];
+
+        if (action == VLAudioSubmitActionSchedule && player != nil && format != nil) {
+            AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:frameCount];
+            if (buffer != nil) {
+                buffer.frameLength = frameCount;
+                for (int ch = 0; ch < audioConfig.channelCount; ch++) {
+                    float *dst = buffer.floatChannelData[ch];
+                    for (int i = 0; i < decodeLen; i++) {
+                        dst[i] = fbuf[i * audioConfig.channelCount + ch] * currentVolume;
+                    }
+                }
+                @try {
+                    [player scheduleBuffer:buffer
+                    completionCallbackType:AVAudioPlayerNodeCompletionDataRendered
+                         completionHandler:^(__unused AVAudioPlayerNodeCompletionCallbackType callbackType) {
+                        [tracker recordBufferRenderedWithFrames:frameCount
+                                              sessionGeneration:sessionGen
+                                             playbackGeneration:playbackGen
+                                                            now:CACurrentMediaTime()];
+                    }];
+                } @catch (NSException *exception) {
+                    [tracker recordBufferRenderedWithFrames:frameCount
+                                          sessionGeneration:sessionGen
+                                         playbackGeneration:playbackGen
+                                                        now:now];
+                    VLLogRateLimited(LOG_W, "media.audio.playback", @"audio.engine.schedule_exception", @"audio.sched_exc", 2.0,
+                                     @"AVAudioPlayerNode scheduleBuffer exception: session=%llu name=%@ reason=%@",
+                                     (unsigned long long)sessionGen, exception.name, exception.reason);
+                    RequestAudioPlaybackRecovery(@"schedule_exception", sessionGen, YES, YES, NO);
                 }
             }
-            // 播放
-            if(!audioSessionInterrupted) {
-                // Network backpressure does not cover buffers already submitted to
-                // AVAudioPlayerNode. Bound them during stalls and route changes.
-                AVAudioPlayerNode *player = audioPlayerNode;
-                uint64_t generation;
-                double queuedMsToLog = -1;
-                @synchronized (playbackQueueLock) {
-                    double foregroundLimitSeconds = atomic_load_explicit(&audioBufferLimitMs, memory_order_relaxed) / 1000.0;
-                    AVAudioFramePosition triggerLimit = MAX(frameCount, audioConfig.sampleRate * (PublicUtils.appDidEnterBackground ? 100.0 : foregroundLimitSeconds));
-                    // Drain an active episode to 25 ms including the next buffer.
-                    // Permit one oversized buffer so playback cannot remain blocked.
-                    AVAudioFramePosition resumeLimit = MIN(triggerLimit, MAX(frameCount, audioConfig.sampleRate * 0.025));
-                    AVAudioFramePosition limit = audioPlaybackBackpressure ? resumeLimit : triggerLimit;
-                    // Only the start of a new episode consumes the cooldown interval.
-                    if (playbackQueuedFrames + frameCount > limit &&
-                        (audioPlaybackBackpressure || TryBeginPlaybackRecovery())) {
-                        audioPlaybackBackpressure = true;
-                        playbackDroppedBuffers++;
-                        CFTimeInterval now = CACurrentMediaTime();
-                        // Log the first rejection immediately, then at most once per second.
-                        if (playbackReportedDroppedBuffers == 0 || now - playbackBackpressureLastLogTime >= 1.0) {
-                            // double msPerFrame = 1000.0 / audioConfig.sampleRate;
-                            /* NSLog(@"[AudioPlayback] backpressure: queuedMs=%.1f, incomingMs=%.1f, limitMs=%.1f, droppedSinceLastLog=%llu, droppedTotal=%llu",
-                                  playbackQueuedFrames * msPerFrame, frameCount * msPerFrame, limit * msPerFrame,
-                                  (unsigned long long)(playbackDroppedBuffers - playbackReportedDroppedBuffers),
-                                  (unsigned long long)playbackDroppedBuffers); */
-                            playbackBackpressureLastLogTime = now;
-                            playbackReportedDroppedBuffers = playbackDroppedBuffers;
-                        }
-                        return;
-                    }
-                    audioPlaybackBackpressure = false;
-                    generation = playbackGeneration;
-                    playbackQueuedFrames += frameCount;
-                    /* CFTimeInterval now = CACurrentMediaTime();
-                    if (now - playbackQueueLastLogTime >= 1.0) {
-                        // Snapshot includes the buffer being submitted below.
-                        queuedMsToLog = 1000.0 * playbackQueuedFrames / audioConfig.sampleRate;
-                        playbackQueueLastLogTime = now;
-                    } */
-                }
-                [player scheduleBuffer:buffer completionCallbackType:AVAudioPlayerNodeCompletionDataRendered completionHandler:^(AVAudioPlayerNodeCompletionCallbackType callbackType) {
-                    @synchronized (playbackQueueLock) {
-                        if (generation == playbackGeneration) {
-                            playbackQueuedFrames = MAX(0, playbackQueuedFrames - frameCount);
-                        }
-                    }
-                }];
-                if (queuedMsToLog >= 0) {
-                    // NSLog(@"[AudioPlayback] queue: queuedMs=%.1f", queuedMsToLog);
-                }
+        } else if (action == VLAudioSubmitActionDropAndRecoverStall) {
+            RequestAudioPlaybackRecovery(@"buffer_stall", sessionGen, YES, YES, NO);
+        } else if (action == VLAudioSubmitActionDropAndRecoverEngine) {
+            NSString *reason = (muteReason == VLAudioMuteReasonInitFailed) ? @"init_not_ready" : @"engine_stopped";
+            RequestAudioPlaybackRecovery(reason, sessionGen, muteReason == VLAudioMuteReasonInitFailed, YES, NO);
+        }
+    } else if (activeBackend == VLAudioPlaybackBackendSDL) {
+        float peak = 0.0f;
+        int totalSamples = decodeLen * audioConfig.channelCount;
+        for (int i = 0; i < totalSamples; i++) {
+            float s = fbuf[i];
+            float a = fabsf(s);
+            if (a > peak) peak = a;
+            if (currentVolume != 1.0f) {
+                fbuf[i] = s * currentVolume;
             }
         }
-        
-        else{
-            if(volume != 1.0){
-                int totalSamples = decodeLen * audioConfig.channelCount;
-                for (int i = 0; i < totalSamples; i++) {
-                    fbuf[i] *= volume;
-                }
-            }
-            
-            while (SDL_GetQueuedAudioSize(audioDevice) / audioFrameSize > 10) {
-                [NSThread sleepForTimeInterval:0.001f];
-            }
-            
-            if (SDL_QueueAudio(audioDevice,
-                               audioBuffer,
-                               sizeof(float) * decodeLen * audioConfig.channelCount) < 0) {
+        [tracker recordPacketReceivedWithDecodeLength:decodeLen pcmPeak:peak];
+
+        SDL_AudioDeviceID dev = 0;
+        os_unfair_lock_lock(&audioResourcesLock);
+        dev = audioDevice;
+        os_unfair_lock_unlock(&audioResourcesLock);
+
+        BOOL isPlaying = (dev != 0 && SDL_GetAudioDeviceStatus(dev) == SDL_AUDIO_PLAYING);
+        uint32_t queuedBytes = (dev != 0) ? SDL_GetQueuedAudioSize(dev) : 0;
+        BOOL shouldDrop = NO;
+        BOOL needsRecover = NO;
+        VLAudioMuteReason muteReason = VLAudioMuteReasonNone;
+
+        BOOL canQueue = [tracker recordSDLQueueStateWithQueuedBytes:queuedBytes
+                                                          frameSize:audioFrameSize
+                                                          isPlaying:isPlaying
+                                                                now:now
+                                                      outShouldDrop:&shouldDrop
+                                                    outNeedsRecover:&needsRecover
+                                                      outMuteReason:&muteReason];
+        if (canQueue && dev != 0) {
+            if (SDL_QueueAudio(dev, audioBuffer, (Uint32)(sizeof(float) * (size_t)totalSamples)) < 0) {
                 VLLogRateLimited(LOG_E, "media.audio.playback", @"audio.sdl.queue_failed", @"audio.sdl.queue_err", 2.0,
-                                 @"Failed to queue audio sample: %s", SDL_GetError());
+                                 @"Failed to queue SDL audio sample: %s", SDL_GetError());
             }
+        } else if (needsRecover) {
+            NSString *reason = (muteReason == VLAudioMuteReasonBufferStall) ? @"sdl_buffer_stall" : @"sdl_not_playing";
+            RequestAudioPlaybackRecovery(reason, modeSnap.sessionGeneration, muteReason == VLAudioMuteReasonBufferStall, YES, NO);
         }
-        
+    } else {
+        [tracker recordDroppedPacketForReason:VLAudioMuteReasonBackendUnready isPendingLimit:NO];
+    }
+
+    VLAudioPlaybackSnapshot *telemetrySnap = [tracker takeTelemetrySnapshotIfDueAt:now force:NO minIntervalSeconds:2.0];
+    if (telemetrySnap) {
+        EmitAggregatedAudioTelemetry(telemetrySnap, @"audio.playback.telemetry");
     }
 }
 
@@ -854,9 +2073,7 @@ void ClDs5HapticsIrV2(const LI_DS5_HAPTICS_IR_FRAME_V2* frame)
 
 -(void) terminate
 {
-#if TARGET_OS_TV
-    _audioPlaybackTerminated = YES;
-#endif
+    atomic_store_explicit(&_audioPlaybackTerminated, true, memory_order_release);
     // Interrupt any action blocking LiStartConnection(). This is
     // thread-safe and done outside initLock on purpose, since we
     // won't be able to acquire it if LiStartConnection is in
@@ -867,12 +2084,25 @@ void ClDs5HapticsIrV2(const LI_DS5_HAPTICS_IR_FRAME_V2* frame)
         [self cancel];
     }
 #endif
-    @synchronized (playbackQueueLock) {
-        // Invalidate completions belonging to the terminated connection.
-        playbackGeneration++;
-    }
-    [audioPlayerNode stop];
-    [audioEngine stop];
+    uint64_t terminatedSessionGen = [[VLAudioPlaybackStateTracker sharedTracker] currentSnapshot].sessionGeneration;
+    [[VLAudioPlaybackStateTracker sharedTracker] advancePlaybackGeneration];
+    RunOnAudioControlQueueAsync(^{
+        VLAudioPlaybackSnapshot *snap = [[VLAudioPlaybackStateTracker sharedTracker] currentSnapshot];
+        if (snap.sessionGeneration != terminatedSessionGen) {
+            return;
+        }
+        AVAudioEngine *curEngine = nil;
+        AVAudioPlayerNode *curPlayer = nil;
+        SDL_AudioDeviceID curDev = 0;
+        os_unfair_lock_lock(&audioResourcesLock);
+        curEngine = audioEngine;
+        curPlayer = audioPlayerNode;
+        curDev = audioDevice;
+        os_unfair_lock_unlock(&audioResourcesLock);
+        if (curPlayer) [curPlayer stop];
+        if (curEngine) [curEngine stop];
+        if (curDev != 0) SDL_PauseAudioDevice(curDev, 1);
+    });
     [ControllerUtil stopAllDualSenseHaptics];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 
@@ -903,53 +2133,176 @@ void ClDs5HapticsIrV2(const LI_DS5_HAPTICS_IR_FRAME_V2* frame)
 #endif
 }
 
-#if TARGET_OS_TV
 - (void)handlePlaybackConfigurationChange:(NSNotification *)notification {
-    AVAudioEngine *changedEngine = audioEngine;
-    if ([notification.name isEqualToString:AVAudioEngineConfigurationChangeNotification]
-        && notification.object != changedEngine) return;
+    if (atomic_load_explicit(&_audioPlaybackTerminated, memory_order_acquire)) {
+        return;
+    }
+    VLAudioPlaybackStateTracker *tracker = [VLAudioPlaybackStateTracker sharedTracker];
+    VLAudioPlaybackSnapshot *initialSnap = [tracker currentSnapshot];
+    if (!initialSnap.sessionActive) {
+        return;
+    }
+
+    AVAudioEngine *curEngine = nil;
+    os_unfair_lock_lock(&audioResourcesLock);
+    curEngine = audioEngine;
+    os_unfair_lock_unlock(&audioResourcesLock);
+
+    BOOL isConfigChange = [notification.name isEqualToString:AVAudioEngineConfigurationChangeNotification];
+    if (isConfigChange && (initialSnap.activeBackend != VLAudioPlaybackBackendAVAudioEngine || notification.object != curEngine)) {
+        return;
+    }
+
+    NSUInteger routeReason = 0;
+    if ([notification.name isEqualToString:AVAudioSessionRouteChangeNotification]) {
+        routeReason = [notification.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue];
+        AVAudioSession *session = [AVAudioSession sharedInstance];
+        NSString *routes = FormatAudioRouteOutputs(session);
+        [tracker recordAudioSessionStateWithActive:initialSnap.audioSessionActive
+                                          category:session.category
+                                              mode:session.mode
+                                      outputRoutes:routes
+                                  errorDescription:nil];
+        VLLog(LOG_I, "media.audio.playback", @"audio.route.changed",
+              @"AudioSession route changed: session=%llu backend=%@ routeReason=%lu category=%@ mode=%@ routes=%@",
+              (unsigned long long)initialSnap.sessionGeneration,
+              [VLAudioPlaybackStateTracker backendName:initialSnap.activeBackend],
+              (unsigned long)routeReason,
+              session.category, session.mode, routes);
+    } else if (isConfigChange) {
+        VLLog(LOG_I, "media.audio.playback", @"audio.engine.config_changed",
+              @"AVAudioEngine configuration changed: session=%llu running=%d",
+              (unsigned long long)initialSnap.sessionGeneration,
+              curEngine.isRunning ? 1 : 0);
+    }
+
+    uint64_t expectedSessionGen = initialSnap.sessionGeneration;
     __weak Connection *weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        Connection *self = weakSelf;
-        if (!self || self->_audioPlaybackTerminated || !useSystemAudioEngine || audioSessionInterrupted
-            || !changedEngine || changedEngine != audioEngine) return;
-        if (audioEngine.isRunning && audioPlayerNode.isPlaying) return;
-        // A device/rate change stops the engine and invalidates scheduled buffers.
-        // Restart this graph without resetting the independently running microphone.
-        audioSessionInterrupted = true;
-        [audioPlayerNode stop];
-        ResetPlaybackQueue();
-        NSError *error = nil;
-        BOOL started = audioEngine.isRunning || [audioEngine startAndReturnError:&error];
-        if (started) [audioPlayerNode play];
-        audioSessionInterrupted = false;
-        // NSLog(@"[AudioPlayback] route recovery: started=%d, error=%@, outputs=%@", started, error,
-              // [AVAudioSession sharedInstance].currentRoute.outputs);
-        if (!started) {
-            VLLog(LOG_W, "media.audio.playback", @"audio.route.recovery_failed", @"Audio route recovery failed: error=%@ outputCount=%lu",
-                  error.localizedDescription ?: @"unknown",
-                  (unsigned long)[AVAudioSession sharedInstance].currentRoute.outputs.count);
+    NSString *reason = isConfigChange
+        ? @"engine_config_change"
+        : [NSString stringWithFormat:@"route_change_%lu", (unsigned long)routeReason];
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.18 * NSEC_PER_SEC)), audioControlQueue, ^{
+        Connection *strongSelf = weakSelf;
+        if (!strongSelf || atomic_load_explicit(&strongSelf->_audioPlaybackTerminated, memory_order_acquire)) {
+            return;
+        }
+        VLAudioPlaybackSnapshot *snap = [tracker currentSnapshot];
+        if (!snap.sessionActive || snap.sessionGeneration != expectedSessionGen || snap.audioSessionInterrupted) {
+            return;
+        }
+        if (snap.activeBackend == VLAudioPlaybackBackendAVAudioEngine) {
+            AVAudioEngine *eng = nil;
+            AVAudioPlayerNode *player = nil;
+            os_unfair_lock_lock(&audioResourcesLock);
+            eng = audioEngine;
+            player = audioPlayerNode;
+            os_unfair_lock_unlock(&audioResourcesLock);
+            if (!isConfigChange && eng != nil && player != nil && eng.isRunning && player.isPlaying) {
+                return;
+            }
+            RequestAudioPlaybackRecovery(reason, expectedSessionGen, NO, NO, YES);
+        } else if (snap.activeBackend == VLAudioPlaybackBackendSDL) {
+            SDL_AudioDeviceID dev = 0;
+            os_unfair_lock_lock(&audioResourcesLock);
+            dev = audioDevice;
+            os_unfair_lock_unlock(&audioResourcesLock);
+            if (dev != 0 && SDL_GetAudioDeviceStatus(dev) == SDL_AUDIO_PLAYING) {
+                return;
+            }
+            RequestAudioPlaybackRecovery(reason, expectedSessionGen, NO, NO, YES);
         }
     });
 }
-#endif
+
+- (void)handleMediaServicesReset:(NSNotification *)notification {
+    if (atomic_load_explicit(&_audioPlaybackTerminated, memory_order_acquire)) {
+        return;
+    }
+    VLAudioPlaybackSnapshot *snap = [[VLAudioPlaybackStateTracker sharedTracker] currentSnapshot];
+    if (!snap.sessionActive) {
+        return;
+    }
+    VLLog(LOG_W, "media.audio.playback", @"audio.media_services.reset",
+          @"AVAudioSessionMediaServicesWereResetNotification received: session=%llu backend=%@",
+          (unsigned long long)snap.sessionGeneration,
+          [VLAudioPlaybackStateTracker backendName:snap.activeBackend]);
+    RequestAudioPlaybackRecovery(@"media_services_reset", snap.sessionGeneration, YES, YES, YES);
+}
 
 - (void)handleAudioSessionInterruption:(NSNotification *)notification {
+    if (atomic_load_explicit(&_audioPlaybackTerminated, memory_order_acquire)) {
+        return;
+    }
     NSDictionary *info = notification.userInfo;
     AVAudioSessionInterruptionType type =
         [info[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue];
-    
+    VLAudioPlaybackStateTracker *tracker = [VLAudioPlaybackStateTracker sharedTracker];
+    VLAudioPlaybackSnapshot *initialSnap = [tracker currentSnapshot];
+    if (!initialSnap.sessionActive) {
+        return;
+    }
+    uint64_t expectedSessionGen = initialSnap.sessionGeneration;
+    __weak Connection *weakSelf = self;
+
     switch (type) {
-        case AVAudioSessionInterruptionTypeBegan:
-            audioSessionInterrupted = true;
-            [audioPlayerNode stop];
-            [audioEngine stop];
-            break;
-        case AVAudioSessionInterruptionTypeEnded:
-            AudioEngineInit(audioConfig.sampleRate, audioConfig.channelCount);
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 0.5*NSEC_PER_SEC), dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-                audioSessionInterrupted = false;
+        case AVAudioSessionInterruptionTypeBegan: {
+            VLLog(LOG_I, "media.audio.playback", @"audio.interruption.began",
+                  @"AudioSession interruption began: session=%llu backend=%@",
+                  (unsigned long long)expectedSessionGen,
+                  [VLAudioPlaybackStateTracker backendName:initialSnap.activeBackend]);
+            [tracker markInterruptionBeganForSessionGeneration:expectedSessionGen];
+            RunOnAudioControlQueueAsync(^{
+                Connection *strongSelf = weakSelf;
+                if (!strongSelf || atomic_load_explicit(&strongSelf->_audioPlaybackTerminated, memory_order_acquire)) {
+                    return;
+                }
+                VLAudioPlaybackSnapshot *snap = [tracker currentSnapshot];
+                if (!snap.sessionActive || snap.sessionGeneration != expectedSessionGen) {
+                    return;
+                }
+                if (snap.activeBackend == VLAudioPlaybackBackendAVAudioEngine) {
+                    AVAudioEngine *eng = nil;
+                    AVAudioPlayerNode *player = nil;
+                    os_unfair_lock_lock(&audioResourcesLock);
+                    eng = audioEngine;
+                    player = audioPlayerNode;
+                    os_unfair_lock_unlock(&audioResourcesLock);
+                    if (player) [player stop];
+                    if (eng) [eng stop];
+                } else if (snap.activeBackend == VLAudioPlaybackBackendSDL) {
+                    SDL_AudioDeviceID dev = 0;
+                    os_unfair_lock_lock(&audioResourcesLock);
+                    dev = audioDevice;
+                    os_unfair_lock_unlock(&audioResourcesLock);
+                    if (dev != 0) SDL_PauseAudioDevice(dev, 1);
+                }
             });
+            break;
+        }
+        case AVAudioSessionInterruptionTypeEnded: {
+            AVAudioSessionInterruptionOptions options =
+                [info[AVAudioSessionInterruptionOptionKey] unsignedIntegerValue];
+            BOOL shouldResume = (options & AVAudioSessionInterruptionOptionShouldResume) != 0;
+            VLLog(LOG_I, "media.audio.playback", @"audio.interruption.ended",
+                  @"AudioSession interruption ended: session=%llu backend=%@ shouldResume=%d",
+                  (unsigned long long)expectedSessionGen,
+                  [VLAudioPlaybackStateTracker backendName:initialSnap.activeBackend],
+                  shouldResume ? 1 : 0);
+            RunOnAudioControlQueueAsync(^{
+                Connection *strongSelf = weakSelf;
+                if (!strongSelf || atomic_load_explicit(&strongSelf->_audioPlaybackTerminated, memory_order_acquire)) {
+                    return;
+                }
+                VLAudioPlaybackSnapshot *snap = [tracker currentSnapshot];
+                if (!snap.sessionActive || snap.sessionGeneration != expectedSessionGen) {
+                    return;
+                }
+                [tracker markInterruptionEndedForSessionGeneration:expectedSessionGen];
+                RequestAudioPlaybackRecovery(@"interruption_ended", expectedSessionGen, YES, YES, YES);
+            });
+            break;
+        }
         default:
             break;
     }
@@ -1098,11 +2451,16 @@ void ClDs5HapticsIrV2(const LI_DS5_HAPTICS_IR_FRAME_V2* frame)
            selector:@selector(handleAudioSessionInterruption:)
                name:AVAudioSessionInterruptionNotification
              object:nil];
-#if TARGET_OS_TV
     for (NSNotificationName name in @[AVAudioEngineConfigurationChangeNotification, AVAudioSessionRouteChangeNotification]) {
-        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(handlePlaybackConfigurationChange:) name:name object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(handlePlaybackConfigurationChange:)
+                                                     name:name
+                                                   object:nil];
     }
-#endif
+    [[NSNotificationCenter defaultCenter] addObserver:self
+           selector:@selector(handleMediaServicesReset:)
+               name:AVAudioSessionMediaServicesWereResetNotification
+             object:nil];
     
     return self;
 }

@@ -192,6 +192,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 }
 
 - (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
+    [Connection ensureAudioPlaybackActiveForReason:@"pip_start"];
 }
 
 - (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController failedToStartPictureInPictureWithError:(NSError *)error {
@@ -211,6 +212,8 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 
     if (!_isRestoringFromPiP) {
         [self returnToMainFrame];
+    } else {
+        [Connection ensureAudioPlaybackActiveForReason:@"pip_restore"];
     }
 }
 
@@ -2080,6 +2083,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     [Connection resetSysAudioPlaybackCooldown];
     appDidEnterBackgroundWithoutPip = false;
     PublicUtils.appDidEnterBackground = false;
+    [Connection ensureAudioPlaybackActiveForReason:@"foreground"];
     
     if(!PublicUtils.isIPhone){
         for(OnScreenWidgetView* widget in OnScreenWidgetView.mapping.allValues){
