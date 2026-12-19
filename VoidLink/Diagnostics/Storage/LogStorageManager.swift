@@ -53,6 +53,19 @@ struct StoredLogFileInfo: Identifiable, Equatable {
     let appInstanceIdHint: String?
 }
 
+struct StoredExportArchiveInfo: Identifiable, Equatable {
+    var id: String { url.path }
+    let url: URL
+    let name: String
+    let sizeBytes: Int64
+    let createdAt: Date
+    let modifiedAt: Date
+
+    var formattedSize: String {
+        ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file)
+    }
+}
+
 struct LogStorageStats: Equatable {
     let totalBytes: Int64
     let logBytes: Int64
@@ -609,6 +622,62 @@ final class LogStorageManager {
         }
     }
 
+    /// Lists all persisted `.zip` diagnostic archives in `exportsDirectory`, newest first.
+    /// Ignores transient `work-*` staging directories and non-regular files.
+    func listExportedArchives() -> [StoredExportArchiveInfo] {
+        ioQueue.sync {
+            let fm = FileManager.default
+            guard let urls = try? fm.contentsOfDirectory(
+                at: exportsDirectory,
+                includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .creationDateKey, .contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            ) else {
+                return []
+            }
+            return urls.compactMap { url -> StoredExportArchiveInfo? in
+                guard url.pathExtension.lowercased() == "zip" else { return nil }
+                let vals = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .creationDateKey, .contentModificationDateKey])
+                guard vals?.isRegularFile == true else { return nil }
+                let size = Int64(vals?.fileSize ?? 0)
+                let modified = vals?.contentModificationDate ?? .distantPast
+                let created = vals?.creationDate ?? modified
+                return StoredExportArchiveInfo(
+                    url: url,
+                    name: url.lastPathComponent,
+                    sizeBytes: size,
+                    createdAt: created,
+                    modifiedAt: modified
+                )
+            }
+            .sorted { lhs, rhs in
+                if lhs.modifiedAt != rhs.modifiedAt {
+                    return lhs.modifiedAt > rhs.modifiedAt
+                }
+                return lhs.name > rhs.name
+            }
+        }
+    }
+
+    /// Deletes a single exported ZIP archive after verifying it resides inside `exportsDirectory`.
+    func deleteExportedArchive(_ archiveURL: URL) throws {
+        try ioQueue.sync {
+            let standardizedRoot = exportsDirectory.standardizedFileURL.path
+            let standardizedTarget = archiveURL.standardizedFileURL.path
+            let prefix = standardizedRoot.hasSuffix("/") ? standardizedRoot : standardizedRoot + "/"
+            guard standardizedTarget.hasPrefix(prefix), archiveURL.pathExtension.lowercased() == "zip" else {
+                throw NSError(
+                    domain: "VoidLink.DiagnosticsStorage",
+                    code: 403,
+                    userInfo: [NSLocalizedDescriptionKey: "Refused to delete file outside diagnostic exports directory."]
+                )
+            }
+            let fm = FileManager.default
+            if fm.fileExists(atPath: standardizedTarget) {
+                try fm.removeItem(at: archiveURL)
+            }
+        }
+    }
+
     func clearAllLogs(completion: (() -> Void)? = nil) {
         queueLock.lock()
         pendingEvents.removeAll(keepingCapacity: true)
@@ -814,13 +883,20 @@ final class LogStorageManager {
         let fm = FileManager.default
         guard let urls = try? fm.contentsOfDirectory(
             at: exportsDirectory,
-            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
+            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .isDirectoryKey],
             options: [.skipsHiddenFiles]
         ) else { return }
-        let cutoff = Date().addingTimeInterval(-3600)
+        let tempWorkCutoff = Date().addingTimeInterval(-3600)
+        let archiveRetentionCutoff = Date().addingTimeInterval(-Double(max(1, policy.maxFileAgeDays)) * 86400.0)
         for url in urls {
-            let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            if modified < cutoff {
+            let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isDirectoryKey])
+            let modified = vals?.contentModificationDate ?? .distantPast
+            let isTempWorkDir = (vals?.isDirectory == true) && url.lastPathComponent.hasPrefix("work-")
+            if isTempWorkDir {
+                if modified < tempWorkCutoff {
+                    try? fm.removeItem(at: url)
+                }
+            } else if modified < archiveRetentionCutoff {
                 try? fm.removeItem(at: url)
             }
         }

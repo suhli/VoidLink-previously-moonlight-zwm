@@ -1359,10 +1359,46 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 #endif
 
 - (void)openDiagnosticsPanel {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self openDiagnosticsPanel];
+        });
+        return;
+    }
     [_streamView resetTouchAndVirtualInputState];
     VLLog(LOG_D, "ui.presentation", @"diagnostics.panel.opened_from_stream", @"Opening in-stream diagnostics panel");
-    DiagnosticsViewController *controller = [[DiagnosticsViewController alloc] initWithInStreamMode:YES];
-    [self presentViewController:controller animated:YES completion:nil];
+
+    void (^presentDiagnostics)(void) = ^{
+        if (self.view.window == nil || self.isBeingDismissed) {
+            return;
+        }
+        UIViewController *currentPresented = self.presentedViewController;
+        if (currentPresented != nil && !currentPresented.isBeingDismissed) {
+            if ([currentPresented isKindOfClass:[DiagnosticsViewController class]]) {
+                return;
+            }
+            VLLog(LOG_W, "ui.presentation", @"diagnostics.panel.presentation_blocked",
+                  @"Skipped opening diagnostics panel because another controller is presented: %@",
+                  NSStringFromClass([currentPresented class]));
+            return;
+        }
+        DiagnosticsViewController *controller = [[DiagnosticsViewController alloc] initWithInStreamMode:YES];
+        [self presentViewController:controller animated:YES completion:nil];
+    };
+
+    UIViewController *presented = self.presentedViewController;
+    if (presented != nil && presented.isBeingDismissed) {
+        if (presented.transitionCoordinator != nil) {
+            [presented.transitionCoordinator animateAlongsideTransition:nil completion:^(__unused id<UIViewControllerTransitionCoordinatorContext> context) {
+                presentDiagnostics();
+            }];
+        } else {
+            dispatch_async(dispatch_get_main_queue(), presentDiagnostics);
+        }
+        return;
+    }
+
+    presentDiagnostics();
 }
 
 - (void)openWidgetLayoutTool{

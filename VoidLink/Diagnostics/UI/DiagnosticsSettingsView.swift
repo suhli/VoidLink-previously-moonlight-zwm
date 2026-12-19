@@ -16,11 +16,22 @@ enum DiagnosticsStrings {
     }
 }
 
+struct DiagnosticsExportBanner: Equatable {
+    enum Kind: Equatable {
+        case generated(fileName: String, formattedSize: String, archiveURL: URL)
+        case saved(fileName: String)
+        case failure(message: String)
+    }
+    let kind: Kind
+}
+
 @available(iOS 14.0, tvOS 14.0, *)
 final class DiagnosticsSettingsViewModel: ObservableObject {
     @Published var snapshot: LogConfigurationSnapshot
     @Published var storageUsageBytes: Int64 = 0
     @Published var fileCount: Int = 0
+    @Published var exportedArchives: [StoredExportArchiveInfo] = []
+    @Published var exportStatusBanner: DiagnosticsExportBanner?
     @Published var bufferedCount: Int = 0
     @Published var droppedLowPriority: UInt64 = 0
     @Published var droppedOverflow: UInt64 = 0
@@ -34,11 +45,15 @@ final class DiagnosticsSettingsViewModel: ObservableObject {
     @Published var activeStreamSessionId: String?
     @Published var markerCount: Int = 0
 
+    private(set) var pendingShareArchiveURL: URL?
+    private let storage: LogStorageManager
     private var observers: [NSObjectProtocol] = []
 
-    init() {
+    init(storage: LogStorageManager = AppLogger.shared.storage) {
+        self.storage = storage
         self.snapshot = AppLogger.shared.configurationStore.snapshot
         refreshStats()
+        refreshExportedArchives()
 
         let nc = NotificationCenter.default
         observers.append(nc.addObserver(
@@ -87,9 +102,68 @@ final class DiagnosticsSettingsViewModel: ObservableObject {
         activeStreamSessionId = session.activeStreamSessionId
         markerCount = AppLogger.shared.allMarkers().count
 
-        AppLogger.shared.storage.fetchStorageStatsAsync { [weak self] storageStats in
+        storage.fetchStorageStatsAsync { [weak self] storageStats in
             self?.storageUsageBytes = storageStats.totalBytes
             self?.fileCount = storageStats.fileCount
+        }
+    }
+
+    func refreshExportedArchives() {
+        let targetStorage = storage
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let archives = targetStorage.listExportedArchives()
+            DispatchQueue.main.async {
+                self?.exportedArchives = archives
+            }
+        }
+    }
+
+    func queueArchiveShareAfterSheetDismiss(_ archiveURL: URL) {
+        let sizeBytes = DiagnosticsViewController.validatedReadableArchiveSize(at: archiveURL) ?? 0
+        let formattedSize = ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file)
+        pendingShareArchiveURL = archiveURL
+        exportStatusBanner = DiagnosticsExportBanner(
+            kind: .generated(
+                fileName: archiveURL.lastPathComponent,
+                formattedSize: formattedSize,
+                archiveURL: archiveURL
+            )
+        )
+        refreshStats()
+        refreshExportedArchives()
+    }
+
+    func consumePendingShareArchiveURL() -> URL? {
+        defer { pendingShareArchiveURL = nil }
+        return pendingShareArchiveURL
+    }
+
+    func cancelPendingShareArchive() {
+        pendingShareArchiveURL = nil
+    }
+
+    func recordExportFailure(_ message: String) {
+        exportStatusBanner = DiagnosticsExportBanner(kind: .failure(message: message))
+    }
+
+    func recordSaveCompleted(fileName: String) {
+        exportStatusBanner = DiagnosticsExportBanner(kind: .saved(fileName: fileName))
+    }
+
+    func dismissExportStatusBanner() {
+        exportStatusBanner = nil
+    }
+
+    func deleteExportedArchive(_ archive: StoredExportArchiveInfo) {
+        do {
+            try storage.deleteExportedArchive(archive.url)
+            if case .generated(_, _, let url) = exportStatusBanner?.kind, url == archive.url {
+                exportStatusBanner = nil
+            }
+            refreshStats()
+            refreshExportedArchives()
+        } catch {
+            recordExportFailure(error.localizedDescription)
         }
     }
 
@@ -204,9 +278,12 @@ final class DiagnosticsSettingsViewModel: ObservableObject {
 
     func clearAllLogs() {
         AppLogger.shared.clearInMemoryBuffer()
-        AppLogger.shared.storage.clearAllLogs()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            self?.refreshStats()
+        storage.clearAllLogs { [weak self] in
+            DispatchQueue.main.async {
+                self?.exportStatusBanner = nil
+                self?.refreshStats()
+                self?.refreshExportedArchives()
+            }
         }
     }
 
@@ -229,6 +306,7 @@ struct DiagnosticsSettingsView: View {
     let inStreamMode: Bool
     let onDismiss: () -> Void
     let onShareArchive: (URL) -> Void
+    let onSaveArchive: (URL) -> Void
 
     @SwiftUI.State private var showClearConfirmation = false
     @SwiftUI.State private var showExportSheet = false
@@ -237,17 +315,22 @@ struct DiagnosticsSettingsView: View {
         viewModel: DiagnosticsSettingsViewModel,
         inStreamMode: Bool,
         onDismiss: @escaping () -> Void,
-        onShareArchive: @escaping (URL) -> Void
+        onShareArchive: @escaping (URL) -> Void,
+        onSaveArchive: @escaping (URL) -> Void = { _ in }
     ) {
         self._viewModel = ObservedObject(wrappedValue: viewModel)
         self.inStreamMode = inStreamMode
         self.onDismiss = onDismiss
         self.onShareArchive = onShareArchive
+        self.onSaveArchive = onSaveArchive
     }
 
     var body: some View {
         AboutNavigationContainer {
             List {
+                if let banner = viewModel.exportStatusBanner {
+                    exportStatusBannerSection(banner)
+                }
                 if inStreamMode {
                     inStreamQuickSection
                 }
@@ -261,6 +344,10 @@ struct DiagnosticsSettingsView: View {
             .aboutInlineNavigationTitle(
                 DiagnosticsStrings.localized("diagnostics.title", fallback: "Logs & Diagnostics")
             )
+            .onAppear {
+                viewModel.refreshStats()
+                viewModel.refreshExportedArchives()
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(DiagnosticsStrings.localized("diagnostics.done", fallback: "Done"), action: onDismiss)
@@ -279,17 +366,119 @@ struct DiagnosticsSettingsView: View {
                     secondaryButton: .cancel()
                 )
             }
-            .sheet(isPresented: $showExportSheet) {
+            .sheet(
+                isPresented: $showExportSheet,
+                onDismiss: {
+                    if let url = viewModel.consumePendingShareArchiveURL() {
+                        onShareArchive(url)
+                    }
+                }
+            ) {
                 DiagnosticsExportSheetView(
                     viewModel: viewModel,
                     onComplete: { url in
+                        viewModel.queueArchiveShareAfterSheetDismiss(url)
                         showExportSheet = false
-                        onShareArchive(url)
+                    },
+                    onFailure: { message in
+                        viewModel.recordExportFailure(message)
                     },
                     onCancel: {
+                        viewModel.cancelPendingShareArchive()
                         showExportSheet = false
                     }
                 )
+            }
+        }
+    }
+
+    private func exportStatusBannerSection(_ banner: DiagnosticsExportBanner) -> some View {
+        Section {
+            switch banner.kind {
+            case .generated(let fileName, let formattedSize, let archiveURL):
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundColor(.green)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(DiagnosticsStrings.localized("diagnostics.export.statusReady", fallback: "Diagnostic Report Generated"))
+                                .font(.subheadline.weight(.semibold))
+                            Text("\(fileName) (\(formattedSize))")
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Button(action: { viewModel.dismissExportStatusBanner() }) {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                    }
+                    HStack(spacing: 12) {
+                        Button(action: { onShareArchive(archiveURL) }) {
+                            Label(
+                                DiagnosticsStrings.localized("diagnostics.export.shareAction", fallback: "Share"),
+                                systemImage: "square.and.arrow.up"
+                            )
+                            .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .foregroundColor(.accentColor)
+#if !os(tvOS)
+                        Button(action: { onSaveArchive(archiveURL) }) {
+                            Label(
+                                DiagnosticsStrings.localized("diagnostics.export.saveAction", fallback: "Save to Files"),
+                                systemImage: "folder.badge.plus"
+                            )
+                            .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .foregroundColor(.accentColor)
+#endif
+                    }
+                }
+                .padding(.vertical, 4)
+
+            case .saved(let fileName):
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundColor(.green)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(DiagnosticsStrings.localized("diagnostics.export.statusSaved", fallback: "Report Saved"))
+                            .font(.subheadline.weight(.semibold))
+                        Text(fileName)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Button(action: { viewModel.dismissExportStatusBanner() }) {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                }
+                .padding(.vertical, 2)
+
+            case .failure(let message):
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundColor(.red)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(DiagnosticsStrings.localized("diagnostics.export.statusFailed", fallback: "Export Failed"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(.red)
+                        Text(message)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Button(action: { viewModel.dismissExportStatusBanner() }) {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                }
+                .padding(.vertical, 2)
             }
         }
     }
@@ -347,6 +536,21 @@ struct DiagnosticsSettingsView: View {
                     title: DiagnosticsStrings.localized("diagnostics.export.title", fallback: "Export Diagnostic Report"),
                     subtitle: DiagnosticsStrings.localized("diagnostics.export.inStreamHint", fallback: "Export current stream & diagnostic session")
                 )
+            }
+
+            if !viewModel.exportedArchives.isEmpty {
+                NavigationLink(destination: DiagnosticsExportedReportsView(
+                    viewModel: viewModel,
+                    onShareArchive: onShareArchive,
+                    onSaveArchive: onSaveArchive
+                )) {
+                    AboutMenuRow(
+                        iconName: "archivebox.fill",
+                        iconTint: .green,
+                        title: DiagnosticsStrings.localized("diagnostics.exportedReports.title", fallback: "Exported Diagnostic Reports"),
+                        subtitle: "\(viewModel.exportedArchives.count) " + DiagnosticsStrings.localized("diagnostics.files.unit", fallback: "files")
+                    )
+                }
             }
         }
     }
@@ -481,6 +685,21 @@ struct DiagnosticsSettingsView: View {
                     iconTint: .green,
                     title: DiagnosticsStrings.localized("diagnostics.export.title", fallback: "Export Diagnostic Report"),
                     subtitle: DiagnosticsStrings.localized("diagnostics.export.subtitle", fallback: "Bundle logs, metadata, markers, and redacted settings")
+                )
+            }
+
+            NavigationLink(destination: DiagnosticsExportedReportsView(
+                viewModel: viewModel,
+                onShareArchive: onShareArchive,
+                onSaveArchive: onSaveArchive
+            )) {
+                AboutMenuRow(
+                    iconName: "archivebox.fill",
+                    iconTint: .blue,
+                    title: DiagnosticsStrings.localized("diagnostics.exportedReports.title", fallback: "Exported Diagnostic Reports"),
+                    subtitle: viewModel.exportedArchives.isEmpty
+                        ? DiagnosticsStrings.localized("diagnostics.exportedReports.none", fallback: "No exported ZIP reports yet")
+                        : "\(viewModel.exportedArchives.count) " + DiagnosticsStrings.localized("diagnostics.files.unit", fallback: "files")
                 )
             }
         }
@@ -709,12 +928,120 @@ struct DiagnosticsAdvancedSettingsView: View {
     }
 }
 
+// MARK: - Historical Exported Reports View
+
+@available(iOS 14.0, tvOS 14.0, *)
+struct DiagnosticsExportedReportsView: View {
+    @ObservedObject var viewModel: DiagnosticsSettingsViewModel
+    let onShareArchive: (URL) -> Void
+    let onSaveArchive: (URL) -> Void
+
+    private static let dateFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.dateStyle = .medium
+        fmt.timeStyle = .medium
+        return fmt
+    }()
+
+    init(
+        viewModel: DiagnosticsSettingsViewModel,
+        onShareArchive: @escaping (URL) -> Void,
+        onSaveArchive: @escaping (URL) -> Void
+    ) {
+        self._viewModel = ObservedObject(wrappedValue: viewModel)
+        self.onShareArchive = onShareArchive
+        self.onSaveArchive = onSaveArchive
+    }
+
+    var body: some View {
+        List {
+            if viewModel.exportedArchives.isEmpty {
+                Text(DiagnosticsStrings.localized(
+                    "diagnostics.exportedReports.empty",
+                    fallback: "No exported diagnostic ZIP reports found in exports directory."
+                ))
+                .foregroundColor(.secondary)
+            } else {
+                Section(
+                    header: Text(DiagnosticsStrings.localized("diagnostics.exportedReports.sectionHeader", fallback: "Generated ZIP Reports")),
+                    footer: Text(DiagnosticsStrings.localized(
+                        "diagnostics.exportedReports.footer",
+                        fallback: "Previously generated ZIP archives remain here so you can re-share, save to Files, or delete them anytime."
+                    ))
+                ) {
+                    ForEach(viewModel.exportedArchives) { archive in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(archive.name)
+                                .font(.system(.subheadline, design: .monospaced))
+                                .foregroundColor(.primary)
+                            HStack(spacing: 10) {
+                                Text(archive.formattedSize)
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                Text(Self.dateFormatter.string(from: archive.modifiedAt))
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                            HStack(spacing: 16) {
+                                Button(action: { onShareArchive(archive.url) }) {
+                                    Label(
+                                        DiagnosticsStrings.localized("diagnostics.export.shareAction", fallback: "Share"),
+                                        systemImage: "square.and.arrow.up"
+                                    )
+                                    .font(.caption.weight(.semibold))
+                                }
+                                .buttonStyle(PlainButtonStyle())
+                                .foregroundColor(.accentColor)
+#if !os(tvOS)
+                                Button(action: { onSaveArchive(archive.url) }) {
+                                    Label(
+                                        DiagnosticsStrings.localized("diagnostics.export.saveAction", fallback: "Save"),
+                                        systemImage: "folder.badge.plus"
+                                    )
+                                    .font(.caption.weight(.semibold))
+                                }
+                                .buttonStyle(PlainButtonStyle())
+                                .foregroundColor(.accentColor)
+#endif
+                                Spacer()
+                                Button(action: { viewModel.deleteExportedArchive(archive) }) {
+                                    Label(
+                                        DiagnosticsStrings.localized("diagnostics.export.deleteAction", fallback: "Delete"),
+                                        systemImage: "trash"
+                                    )
+                                    .font(.caption.weight(.semibold))
+                                }
+                                .buttonStyle(PlainButtonStyle())
+                                .foregroundColor(.red)
+                            }
+                            .padding(.top, 2)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .onDelete { offsets in
+                        for index in offsets {
+                            let target = viewModel.exportedArchives[index]
+                            viewModel.deleteExportedArchive(target)
+                        }
+                    }
+                }
+            }
+        }
+        .aboutListStyle()
+        .aboutInlineNavigationTitle(DiagnosticsStrings.localized("diagnostics.exportedReports.title", fallback: "Exported Diagnostic Reports"))
+        .onAppear {
+            viewModel.refreshExportedArchives()
+        }
+    }
+}
+
 // MARK: - Export Confirmation Sheet
 
 @available(iOS 14.0, tvOS 14.0, *)
 struct DiagnosticsExportSheetView: View {
     @ObservedObject var viewModel: DiagnosticsSettingsViewModel
     let onComplete: (URL) -> Void
+    let onFailure: (String) -> Void
     let onCancel: () -> Void
 
     enum ExportOption: Int, CaseIterable, Identifiable {
@@ -747,10 +1074,12 @@ struct DiagnosticsExportSheetView: View {
     init(
         viewModel: DiagnosticsSettingsViewModel,
         onComplete: @escaping (URL) -> Void,
+        onFailure: @escaping (String) -> Void = { _ in },
         onCancel: @escaping () -> Void
     ) {
         self._viewModel = ObservedObject(wrappedValue: viewModel)
         self.onComplete = onComplete
+        self.onFailure = onFailure
         self.onCancel = onCancel
     }
 
@@ -855,7 +1184,9 @@ struct DiagnosticsExportSheetView: View {
             case .success(let url):
                 onComplete(url)
             case .failure(let error):
-                errorMessage = error.localizedDescription
+                let message = error.localizedDescription
+                errorMessage = message
+                onFailure(message)
             }
         }
     }

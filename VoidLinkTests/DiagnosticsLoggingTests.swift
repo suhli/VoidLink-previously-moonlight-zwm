@@ -19,6 +19,7 @@
 //  Licensed under GPL-3.0 (see LICENSE.txt).
 //
 
+import UIKit
 import XCTest
 @testable import VoidLink
 
@@ -778,5 +779,166 @@ final class DiagnosticsLoggingTests: XCTestCase {
         XCTAssertFalse(rawString.contains("tok_bearer_777"))
         XCTAssertFalse(rawString.contains("hunter2"))
         XCTAssertFalse(rawString.contains("tok_live_9999"))
+    }
+
+    // MARK: - 13. Exported Archive History, Sheet-Dismiss Share Sequencing & Presentation
+
+    func testExportedArchivesHistoryReadsExistingExportsPreservesZipsAndDeletesSafely() throws {
+        let (logger, rootDir) = try makeIsolatedLogger()
+        logger.info(.diagnostics, event: "test.export.history", "Seed event for exported ZIP history")
+        logger.flushSync()
+
+        // Plant a pre-existing historical ZIP (2 hours old) and a stale temp work dir (2 hours old)
+        let exportsDir = logger.storage.exportsDirectory
+        let existingZip = exportsDir.appendingPathComponent("voidlink-diagnostics-existing-older.zip")
+        try Data("PK\u{03}\u{04}historical-zip-payload".utf8).write(to: existingZip)
+        let twoHoursAgo = Date().addingTimeInterval(-7200)
+        try FileManager.default.setAttributes([.modificationDate: twoHoursAgo], ofItemAtPath: existingZip.path)
+
+        let staleWorkDir = exportsDir.appendingPathComponent("work-stale-temp", isDirectory: true)
+        try FileManager.default.createDirectory(at: staleWorkDir, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.modificationDate: twoHoursAgo], ofItemAtPath: staleWorkDir.path)
+
+        // Re-open storage on the same root to trigger startup cleanup
+        let reopenedStorage = LogStorageManager(
+            rootDirectory: rootDir,
+            policy: LogRetentionPolicy(maxSingleFileBytes: 16 * 1024, maxFileCount: 5, maxTotalBytes: 2 * 1024 * 1024, maxFileAgeDays: 7),
+            appInstanceId: "reopened-export-history-test"
+        )
+        let exp = expectation(description: "Drain startup export cleanup")
+        reopenedStorage.fetchStorageStatsAsync { _ in exp.fulfill() }
+        wait(for: [exp], timeout: 2.0)
+
+        // Stale work-* temp dir is cleaned, while existing 2-hour-old .zip report is preserved and readable!
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staleWorkDir.path))
+        XCTAssertTrue(FileManager.default.isReadableFile(atPath: existingZip.path))
+
+        // Generate a fresh ZIP via DiagnosticsExporter (unchanged archive format)
+        let exporter = DiagnosticsExporter(logger: logger, metrics: DiagnosticsMetricsCollector(logger: logger))
+        let newerZip = try exporter.exportArchiveSync(scope: .allRetainedLogs)
+
+        let archives = reopenedStorage.listExportedArchives()
+        XCTAssertEqual(archives.count, 2)
+        XCTAssertEqual(archives.first?.url.standardizedFileURL, newerZip.standardizedFileURL)
+        XCTAssertEqual(archives.last?.url.standardizedFileURL, existingZip.standardizedFileURL)
+        XCTAssertGreaterThan(archives[0].sizeBytes, 0)
+        XCTAssertGreaterThan(archives[1].sizeBytes, 0)
+
+        // Delete one archive cleanly
+        try reopenedStorage.deleteExportedArchive(existingZip)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: existingZip.path))
+        XCTAssertEqual(reopenedStorage.listExportedArchives().count, 1)
+
+        // Refuse deleting paths outside exportsDirectory
+        let outsideFile = rootDir.appendingPathComponent("outside.zip")
+        try Data("outside".utf8).write(to: outsideFile)
+        XCTAssertThrowsError(try reopenedStorage.deleteExportedArchive(outsideFile))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: outsideFile.path))
+    }
+
+    func testDiagnosticsExportShareWaitsForSheetDismissAndDisplaysFileNameSizeAndErrors() throws {
+        let (logger, _) = try makeIsolatedLogger()
+        logger.info(.diagnostics, event: "test.export.banner", "Seed event for share sequencing")
+        logger.flushSync()
+
+        let exporter = DiagnosticsExporter(logger: logger, metrics: DiagnosticsMetricsCollector(logger: logger))
+        let archiveURL = try exporter.exportArchiveSync(scope: .allRetainedLogs)
+
+        let viewModel = DiagnosticsSettingsViewModel(storage: logger.storage)
+        XCTAssertNil(viewModel.pendingShareArchiveURL)
+        XCTAssertNil(viewModel.exportStatusBanner)
+
+        // Completing export queues URL for sheet onDismiss and populates filename + size banner
+        viewModel.queueArchiveShareAfterSheetDismiss(archiveURL)
+        XCTAssertEqual(viewModel.pendingShareArchiveURL, archiveURL)
+        if case .generated(let name, let formattedSize, let bannerURL) = viewModel.exportStatusBanner?.kind {
+            XCTAssertEqual(name, archiveURL.lastPathComponent)
+            XCTAssertFalse(formattedSize.isEmpty)
+            XCTAssertEqual(bannerURL, archiveURL)
+        } else {
+            XCTFail("Expected .generated exportStatusBanner with file name and size")
+        }
+
+        // Sheet onDismiss consumes pending URL strictly once
+        XCTAssertEqual(viewModel.consumePendingShareArchiveURL(), archiveURL)
+        XCTAssertNil(viewModel.consumePendingShareArchiveURL())
+
+        // Cancel clears pending share URL without triggering share
+        viewModel.queueArchiveShareAfterSheetDismiss(archiveURL)
+        viewModel.cancelPendingShareArchive()
+        XCTAssertNil(viewModel.consumePendingShareArchiveURL())
+
+        // Failure banner surfaces exact error text
+        viewModel.recordExportFailure("Simulated disk full error")
+        XCTAssertEqual(viewModel.exportStatusBanner?.kind, .failure(message: "Simulated disk full error"))
+    }
+
+    func testDiagnosticsViewControllerPresentsShareSheetAndPopoverInBothGlobalAndInStreamModes() throws {
+        let (logger, _) = try makeIsolatedLogger()
+        logger.info(.diagnostics, event: "test.export.vc", "Seed event for VC presentation")
+        logger.flushSync()
+
+        let exporter = DiagnosticsExporter(logger: logger, metrics: DiagnosticsMetricsCollector(logger: logger))
+        let archiveURL = try exporter.exportArchiveSync(scope: .allRetainedLogs)
+
+        let activeScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+
+        for inStreamMode in [false, true] {
+            let window: UIWindow
+            if let activeScene {
+                window = UIWindow(windowScene: activeScene)
+            } else {
+                window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+            }
+            let vc = DiagnosticsViewController(inStreamMode: inStreamMode)
+            window.rootViewController = vc
+            window.makeKeyAndVisible()
+            vc.loadViewIfNeeded()
+            vc.view.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+            // Missing file must NOT present silently; must report explicit failure banner
+            let missingURL = logger.storage.exportsDirectory.appendingPathComponent("does-not-exist.zip")
+            vc.presentExportShare(for: missingURL)
+            if case .failure(let message) = vc.settingsViewModel?.exportStatusBanner?.kind {
+                XCTAssertTrue(message.contains("does-not-exist.zip"))
+            } else {
+                XCTFail("Expected failure banner for missing archive (inStreamMode=\(inStreamMode))")
+            }
+
+            // Valid ZIP must present UIActivityViewController with iPad popover anchor configured
+            let shareExp = expectation(description: "Share sheet presented (\(inStreamMode))")
+            var presentedShareVC: UIViewController?
+            vc.presentExportShare(for: archiveURL, animated: false) { presented in
+                presentedShareVC = presented
+                shareExp.fulfill()
+            }
+            wait(for: [shareExp], timeout: 5.0)
+            XCTAssertTrue(presentedShareVC is UIActivityViewController, "Expected UIActivityViewController (inStreamMode=\(inStreamMode), got=\(String(describing: presentedShareVC)))")
+            XCTAssertTrue(vc.presentedViewController === presentedShareVC)
+            if let popover = presentedShareVC?.popoverPresentationController {
+                XCTAssertNotNil(popover.sourceView)
+            }
+
+            let dismissExp = expectation(description: "Dismiss share sheet (\(inStreamMode))")
+            vc.dismiss(animated: false) { dismissExp.fulfill() }
+            wait(for: [dismissExp], timeout: 3.0)
+
+            // Save to Files must present UIDocumentPickerViewController
+            let saveExp = expectation(description: "Save picker presented (\(inStreamMode))")
+            var presentedSaveVC: UIViewController?
+            vc.presentSaveToFiles(for: archiveURL, animated: false) { presented in
+                presentedSaveVC = presented
+                saveExp.fulfill()
+            }
+            wait(for: [saveExp], timeout: 5.0)
+            XCTAssertTrue(presentedSaveVC is UIDocumentPickerViewController, "Expected UIDocumentPickerViewController (inStreamMode=\(inStreamMode), got=\(String(describing: presentedSaveVC)))")
+            XCTAssertTrue(vc.presentedViewController === presentedSaveVC)
+
+            let dismissSaveExp = expectation(description: "Dismiss save picker (\(inStreamMode))")
+            vc.dismiss(animated: false) { dismissSaveExp.fulfill() }
+            wait(for: [dismissSaveExp], timeout: 3.0)
+            window.isHidden = true
+        }
     }
 }
