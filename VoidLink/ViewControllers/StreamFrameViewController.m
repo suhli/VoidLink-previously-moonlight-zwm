@@ -1174,6 +1174,8 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     
     _oscProfile = [[OSCProfilesManager sharedManager:CGRectZero] getSelectedProfile];
     
+    OnScreenWidgetView.editMode = false;
+    [OnScreenControls advanceInputSessionGeneration];
     _controllerSupport = [[ControllerSupport alloc] initWithConfig:self.streamConfig delegate:self];
     _inactivityTimer = nil;
     
@@ -1629,6 +1631,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 - (void)gameProfileSelectorClosed{
     // Handle the callback
     _streamView.widgetToolOpened = false;
+    OnScreenWidgetView.editMode = false;
     [self->_streamView disableOnScreenControls]; // add this to get realtime back menu working.
     [self->_streamView reloadOnScreenControlsWith:(ControllerSupport*)_controllerSupport
                                         andConfig:(StreamConfiguration*)_streamConfig];
@@ -2234,6 +2237,9 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
         // [self->_streamView showOnScreenControls];
         
         [self->_controllerSupport connectionEstablished];
+        if (!self->_streamView.widgetToolOpened) {
+            OnScreenWidgetView.editMode = false;
+        }
 #if !TARGET_OS_TV
         [FoundationClipboardUI attachToStreamViewController:self];
         self->_streamConnected = YES;

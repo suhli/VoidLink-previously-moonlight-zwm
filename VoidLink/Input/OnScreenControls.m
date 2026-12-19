@@ -24,12 +24,15 @@
 #import "AppDelegate.h"
 #import "TemporaryHost.h"
 #import "TemporaryApp.h"
+#include <stdatomic.h>
 
 #define UPDATE_BUTTON(x, y) (buttonFlags = \
 (y) ? (buttonFlags | (x)) : (buttonFlags & ~(x)))
 
 static NSMutableSet* touchesCapturedByOnScreenControls;
 static OnScreenControls* sharedInstance;
+static _Atomic uint64_t sNextOscInstanceId = 1;
+static _Atomic uint64_t sInputSessionGeneration = 1;
 static CGRect standardRoundButtonBounds;
 static CGRect standardRectangleButtonBounds;
 static CGRect standardStickBounds;
@@ -79,6 +82,8 @@ static NSSet *validPositionButtonNames;
     
     ControllerSupport *_controllerSupport;
     VoidController *_controller;
+    uint64_t _instanceId;
+    uint64_t _sessionGeneration;
     NSMutableArray* _deadTouches;
     BOOL _swapABXY;
     BOOL _visualFeedbackEnabled;
@@ -168,30 +173,89 @@ static float L3_Y;
     sharedInstance = instance;
 }
 
++ (void)clearSharedIfMatching:(OnScreenControls *)instance {
+    if (instance != nil && sharedInstance == instance) {
+        VLLog(LOG_I, "input.gamepad", @"osc.session.unbound",
+              @"Unbound shared OnScreenControls: osc=%llu gen=%llu cs=%llu",
+              (unsigned long long)instance.instanceId,
+              (unsigned long long)instance.sessionGeneration,
+              (unsigned long long)instance.controllerSupport.instanceId);
+        sharedInstance = nil;
+    }
+}
+
++ (uint64_t)currentInputSessionGeneration {
+    return atomic_load_explicit(&sInputSessionGeneration, memory_order_acquire);
+}
+
++ (uint64_t)advanceInputSessionGeneration {
+    uint64_t nextGen = atomic_fetch_add_explicit(&sInputSessionGeneration, 1, memory_order_acq_rel) + 1;
+    VLLog(LOG_D, "input.gamepad", @"osc.session.generation_advanced",
+          @"Advanced virtual input session generation to %llu",
+          (unsigned long long)nextGen);
+    return nextGen;
+}
+
+- (uint64_t)instanceId {
+    return _instanceId;
+}
+
+- (uint64_t)sessionGeneration {
+    return _sessionGeneration;
+}
+
+- (ControllerSupport *)controllerSupport {
+    return _controllerSupport;
+}
+
+- (VoidController *)oscController {
+    return _controller;
+}
+
+- (BOOL)ensureControllerBackingForAction:(NSString *)action {
+    if (_controllerSupport && _controller) {
+        return YES;
+    }
+    VLLogRateLimited(LOG_W, "input.gamepad", @"osc.input.dropped_unbacked", @"osc.unbacked", 1.0,
+                     @"Dropped virtual gamepad %@: osc=%llu gen=%llu hasSupport=%d hasController=%d isShared=%d",
+                     action ?: @"event",
+                     (unsigned long long)_instanceId,
+                     (unsigned long long)_sessionGeneration,
+                     _controllerSupport != nil ? 1 : 0,
+                     _controller != nil ? 1 : 0,
+                     sharedInstance == self ? 1 : 0);
+    return NO;
+}
+
 - (void) sendRightStickTouchPadEvent:(CGFloat) stickX : (CGFloat) stickY{
+    if (![self ensureControllerBackingForAction:@"right_stick"]) return;
     [_controllerSupport updateRightStick:_controller x: stickX y: stickY]; // stick value populated to the controllerSupport here
     [_controllerSupport updateFinished:_controller];
 }
 
 - (void) sendLeftStickTouchPadEvent:(CGFloat) stickX : (CGFloat) stickY{
+    if (![self ensureControllerBackingForAction:@"left_stick"]) return;
     [_controllerSupport updateLeftStick:_controller x: stickX y: stickY]; // stick value populated to the controllerSupport here
     [_controllerSupport updateFinished:_controller];
 }
 
 
 - (void) clearRightStickTouchPadFlag{
+    if (![self ensureControllerBackingForAction:@"clear_right_stick"]) return;
     [_controllerSupport updateRightStick:_controller x:0 y:0];
     // [_controllerSupport clearButtonFlag:_controller flags:RS_CLK_FLAG];
     [_controllerSupport updateFinished:_controller];
 }
 
 - (void) clearLeftStickTouchPadFlag{
+    if (![self ensureControllerBackingForAction:@"clear_left_stick"]) return;
     [_controllerSupport updateLeftStick:_controller x:0 y:0];
     // [_controllerSupport clearButtonFlag:_controller flags:LS_CLK_FLAG];
     [_controllerSupport updateFinished:_controller];
 }
 
 - (void) pressDownControllerButton: (int)flag{
+    if (![self ensureControllerBackingForAction:@"button_down"]) return;
     [_controllerSupport setButtonFlag:_controller flags:flag];
     [_controllerSupport updateFinished:_controller];
     if(_firstTapFromOsc){
@@ -201,22 +265,27 @@ static float L3_Y;
 }
 
 - (void) releaseControllerButton: (int)flag{
+    if (![self ensureControllerBackingForAction:@"button_up"]) return;
     [_controllerSupport clearButtonFlag:_controller flags:flag];
     [_controllerSupport updateFinished:_controller];
 }
 
 - (void) updateLeftTrigger:(unsigned char)input{
+    if (![self ensureControllerBackingForAction:@"left_trigger"]) return;
     [_controllerSupport updateLeftTrigger:_controller left:input];
     [_controllerSupport updateFinished:_controller];
 }
 
 - (void) updateRightTrigger:(unsigned char)input{
+    if (![self ensureControllerBackingForAction:@"right_trigger"]) return;
     [_controllerSupport updateRightTrigger:_controller right:input];
     [_controllerSupport updateFinished:_controller];
 }
 
 - (id) initWithView:(UIView*)view controllerSup:(ControllerSupport*)controllerSupport streamConfig:(StreamConfiguration*)streamConfig {
     self = [self init];
+    _instanceId = atomic_fetch_add_explicit(&sNextOscInstanceId, 1, memory_order_relaxed);
+    _sessionGeneration = [OnScreenControls currentInputSessionGeneration];
     self.isLayingOut = false; // set false by default (play mode instead of layout mode)
     _view = view;
     
@@ -313,7 +382,26 @@ static float L3_Y;
     touchesCapturedByOnScreenControls = [[NSMutableSet alloc] init];
     _firstTapFromOsc = true;
     
-    if(![self isKindOfClass:[LayoutOnScreenControls class]]) OnScreenControls.shared = self;
+    if (![self isKindOfClass:[LayoutOnScreenControls class]]) {
+        if (_controllerSupport != nil) {
+            _sessionGeneration = [OnScreenControls advanceInputSessionGeneration];
+            OnScreenControls.shared = self;
+            VLLog(LOG_I, "input.gamepad", @"osc.session.bound",
+                  @"Bound shared OnScreenControls: osc=%llu gen=%llu cs=%llu vc=%llu player=%d oscEnabled=%d mask=0x%x",
+                  (unsigned long long)_instanceId,
+                  (unsigned long long)_sessionGeneration,
+                  (unsigned long long)_controllerSupport.instanceId,
+                  (unsigned long long)_controller.instanceId,
+                  _controller ? _controller.playerIndex : -1,
+                  _controllerSupport.oscEnabled ? 1 : 0,
+                  (unsigned int)[_controllerSupport getActiveGamepadMask]);
+        } else {
+            VLLog(LOG_W, "input.gamepad", @"osc.session.skip_unbacked_shared",
+                  @"Skipped binding unbacked OnScreenControls as shared (osc=%llu gen=%llu)",
+                  (unsigned long long)_instanceId,
+                  (unsigned long long)_sessionGeneration);
+        }
+    }
     
     return self;
 }

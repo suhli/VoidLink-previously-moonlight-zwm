@@ -102,9 +102,17 @@ typedef NS_ENUM(NSInteger, OnScreenControlsLevel) {
 
 
 
+@property (nonatomic, assign, readonly) uint64_t instanceId;
+@property (nonatomic, assign, readonly) uint64_t sessionGeneration;
+@property (nonatomic, strong, readonly, nullable) ControllerSupport *controllerSupport;
+@property (nonatomic, strong, readonly, nullable) VoidController *oscController;
+
 + (NSMutableSet* )touchesCapturedByOnScreenControls;
-+ (OnScreenControls* )shared;
-+ (void)setShared:(OnScreenControls*)instance;
++ (OnScreenControls* _Nullable)shared;
++ (void)setShared:(OnScreenControls* _Nullable)instance;
++ (void)clearSharedIfMatching:(OnScreenControls* _Nullable)instance;
++ (uint64_t)currentInputSessionGeneration;
++ (uint64_t)advanceInputSessionGeneration;
 
 - (void) sendRightStickTouchPadEvent:(CGFloat) stickX : (CGFloat) stickY;
 - (void) clearRightStickTouchPadFlag;

@@ -1014,7 +1014,10 @@ enum OnboardingTerminationUI {
     }
 
     func allowsOnboardingButtonAction(in widget: OnScreenWidgetView, isPress: Bool) -> Bool {
-        guard OnScreenWidgetView.onboardingProbe === self else { return true }
+        guard OnScreenWidgetView.onboardingProbe === self,
+              superview != nil,
+              window != nil,
+              step != .dismissed else { return true }
         if isHeldPadLesson {
             return widget === heldPadFolder || ((step == .usingHeldPad || step == .heldPadSucceeded) && widget === heldPad)
         }

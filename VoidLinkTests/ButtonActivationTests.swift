@@ -166,4 +166,232 @@ final class ButtonActivationTests: XCTestCase {
             XCTAssertLessThanOrEqual(t.center.y, container.height - safe.bottom)
         }
     }
+
+    // MARK: - Virtual Gamepad Input Lifecycle, Rebinding & Delayed Cleanup Regressions
+
+    private final class MockControllerSupportDelegate: NSObject, ControllerSupportDelegate {
+        func gamepadPresenceChanged() {}
+        func mousePresenceChanged() {}
+        func mouseConnected() {}
+        func keyboardConnected() {}
+        func streamExitRequested() {}
+        func controllerArrival(withPlayerIndex index: Int8) {}
+    }
+
+    private func makeTestProfile(name: String = "TestLifecycleProfile") -> OSCProfile {
+        return OSCProfile(name: name, buttonStates: NSMutableArray(), isSelected: true)
+    }
+
+    private func makeTestStreamConfig(multiController: Bool = true) -> StreamConfiguration {
+        let config = StreamConfiguration()
+        config.multiController = multiController
+        config.gamepadMask = 1
+        return config
+    }
+
+    func testWidgetInputOwnerIdDistinguishesInstancesAndSessionGenerations() throws {
+        let savedMapping = OnScreenWidgetView.mapping
+        let savedEditMode = OnScreenWidgetView.editMode
+        let savedSharedOSC = OnScreenControls.shared()
+        let hostView = UIView(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        let delegate = MockControllerSupportDelegate()
+        let cs1 = ControllerSupport(config: makeTestStreamConfig(), delegate: delegate)!
+        let cs2 = ControllerSupport(config: makeTestStreamConfig(), delegate: delegate)!
+        defer {
+            VirtualInputStateManager.shared.releaseAllVirtualInputs()
+            OnScreenWidgetView.mapping = savedMapping
+            OnScreenWidgetView.editMode = savedEditMode
+            OnScreenControls.setShared(savedSharedOSC)
+            cs1.cleanup()
+            cs2.cleanup()
+        }
+
+        OnScreenWidgetView.editMode = false
+        OnScreenWidgetView.mapping.removeAll()
+        VirtualInputStateManager.shared.releaseAllVirtualInputs()
+
+        let osc1 = OnScreenControls(view: hostView, controllerSup: cs1, streamConfig: makeTestStreamConfig())!
+        let profile = makeTestProfile()
+        let oldWidget = try XCTUnwrap(OnScreenWidgetView(cmdString: "OSCA", buttonLabel: "A", shape: "round", profile: profile))
+        oldWidget.sequence = 7
+        hostView.addSubview(oldWidget)
+        OnScreenWidgetView.mapping[7] = oldWidget
+
+        // Simulate a layout reload / new stream session creating a replacement widget with the same sequence
+        let osc2 = OnScreenControls(view: hostView, controllerSup: cs2, streamConfig: makeTestStreamConfig())!
+        XCTAssertGreaterThan(osc2.sessionGeneration, osc1.sessionGeneration)
+
+        let newWidget = try XCTUnwrap(OnScreenWidgetView(cmdString: "OSCA", buttonLabel: "A", shape: "round", profile: profile))
+        newWidget.sequence = 7
+        hostView.addSubview(newWidget)
+        OnScreenWidgetView.mapping[7] = newWidget
+
+        XCTAssertNotEqual(oldWidget.widgetInstanceId, newWidget.widgetInstanceId)
+        XCTAssertNotEqual(oldWidget.boundInputSessionGeneration, newWidget.boundInputSessionGeneration)
+        XCTAssertNotEqual(oldWidget.widgetInputOwnerId, newWidget.widgetInputOwnerId)
+
+        // Press A on the new widget; then tear down & release the old widget
+        let keyA = LogicalInputKey.gamepadButton(0x1000)
+        let newSource = InputSourceToken(kind: .normalTouch, ownerId: newWidget.widgetInputOwnerId)
+        VirtualInputStateManager.shared.press(keyA, source: newSource)
+        XCTAssertTrue(VirtualInputStateManager.shared.isPressed(keyA))
+
+        oldWidget.releaseActiveStreamingInputState()
+        oldWidget.removeFromSuperview()
+
+        // The old widget's teardown must NEVER release the replacement widget's active input
+        XCTAssertTrue(VirtualInputStateManager.shared.isPressed(keyA))
+        XCTAssertEqual(VirtualInputStateManager.shared.ownerCount(for: keyA), 1)
+    }
+
+    func testOnScreenControlsRebindAndTeardownLifecycle() throws {
+        let savedMapping = OnScreenWidgetView.mapping
+        let savedEditMode = OnScreenWidgetView.editMode
+        let savedSharedOSC = OnScreenControls.shared()
+        let hostView = UIView(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        let delegate = MockControllerSupportDelegate()
+        let cs1 = ControllerSupport(config: makeTestStreamConfig(), delegate: delegate)!
+        let cs2 = ControllerSupport(config: makeTestStreamConfig(), delegate: delegate)!
+        defer {
+            VirtualInputStateManager.shared.releaseAllVirtualInputs()
+            OnScreenWidgetView.mapping = savedMapping
+            OnScreenWidgetView.editMode = savedEditMode
+            OnScreenControls.setShared(savedSharedOSC)
+            cs1.cleanup()
+            cs2.cleanup()
+        }
+
+        OnScreenWidgetView.editMode = false
+        OnScreenWidgetView.mapping.removeAll()
+
+        let osc1 = OnScreenControls(view: hostView, controllerSup: cs1, streamConfig: makeTestStreamConfig())!
+        XCTAssertTrue(OnScreenControls.shared() === osc1)
+        XCTAssertTrue(osc1.controllerSupport === cs1)
+        XCTAssertNotNil(osc1.oscController)
+
+        let profile = makeTestProfile()
+        let widget = try XCTUnwrap(OnScreenWidgetView(cmdString: "OSCB", buttonLabel: "B", shape: "round", profile: profile))
+        widget.sequence = 11
+        hostView.addSubview(widget)
+        OnScreenWidgetView.mapping[11] = widget
+        XCTAssertTrue(widget.onScreenControls === osc1)
+        XCTAssertEqual(widget.boundInputSessionGeneration, osc1.sessionGeneration)
+
+        // An unbacked OnScreenControls (nil controllerSupport) must NOT clobber OnScreenControls.shared()
+        let unbackedOSC = OnScreenControls(view: hostView, controllerSup: nil, streamConfig: nil)!
+        XCTAssertTrue(OnScreenControls.shared() === osc1)
+        XCTAssertNil(unbackedOSC.controllerSupport)
+
+        // Recreating OnScreenControls on iPad resize/reload and rebinding updates existing widgets
+        let osc2 = OnScreenControls(view: hostView, controllerSup: cs2, streamConfig: makeTestStreamConfig())!
+        XCTAssertTrue(OnScreenControls.shared() === osc2)
+        OnScreenWidgetView.rebindActiveOnScreenControls(osc2)
+        XCTAssertTrue(widget.onScreenControls === osc2)
+        XCTAssertEqual(widget.boundInputSessionGeneration, osc2.sessionGeneration)
+
+        // Clearing stale osc1 must NOT clear active osc2; clearing osc2 clears shared cleanly
+        OnScreenControls.clearSharedIf(matching: osc1)
+        XCTAssertTrue(OnScreenControls.shared() === osc2)
+        OnScreenControls.clearSharedIf(matching: osc2)
+        XCTAssertNil(OnScreenControls.shared())
+    }
+
+    func testControllerSupportAutoEnablesOscMaskAndTracksArrivalFailure() throws {
+        let delegate = MockControllerSupportDelegate()
+        let config = makeTestStreamConfig(multiController: true)
+        let cs = try XCTUnwrap(ControllerSupport(config: config, delegate: delegate))
+        defer { cs.cleanup() }
+
+        let oscController = try XCTUnwrap(cs.getOscController())
+        // Simulate starting with OSC disabled (e.g. onscreenControls == Off / Floating Joystick / custom widgets only)
+        cs.cleanup()
+        XCTAssertFalse(cs.oscEnabled)
+        XCTAssertEqual(cs.getActiveGamepadMask(), 0)
+        XCTAssertFalse(oscController.reportedArrival)
+
+        // Sending virtual controller input must auto-enable oscEnabled so activeGamepadMask includes bit 0.
+        cs.setButtonFlag(oscController, flags: 0x1000)
+        cs.updateFinished(oscController)
+
+        XCTAssertTrue(cs.oscEnabled)
+        XCTAssertNotEqual(cs.getActiveGamepadMask() & 1, 0)
+        // Without an active Limelight connection, LiSendControllerArrivalEvent returns LI_ERR_UNSUPPORTED (-5501)
+        // or a negative error code; reportedArrival must stay false so arrival is retried once connected.
+        XCTAssertLessThan(cs.lastArrivalResult, 0)
+        XCTAssertFalse(oscController.reportedArrival)
+
+        // Cleanup must reset oscEnabled and reportedArrival for clean session teardown
+        oscController.reportedArrival = true
+        cs.cleanup()
+        XCTAssertFalse(cs.oscEnabled)
+        XCTAssertFalse(oscController.reportedArrival)
+    }
+
+    func testOldWidgetDelayedFoldCleanupDoesNotAffectReplacementWidget() throws {
+        let savedMapping = OnScreenWidgetView.mapping
+        let savedEditMode = OnScreenWidgetView.editMode
+        let savedSharedOSC = OnScreenControls.shared()
+        let savedFolderAnim = OnScreenWidgetView.enableFolderAnimation
+        let hostView = UIView(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        let delegate = MockControllerSupportDelegate()
+        let cs = try XCTUnwrap(ControllerSupport(config: makeTestStreamConfig(), delegate: delegate))
+        defer {
+            VirtualInputStateManager.shared.releaseAllVirtualInputs()
+            OnScreenWidgetView.mapping = savedMapping
+            OnScreenWidgetView.editMode = savedEditMode
+            OnScreenWidgetView.enableFolderAnimation = savedFolderAnim
+            OnScreenControls.setShared(savedSharedOSC)
+            cs.cleanup()
+        }
+
+        OnScreenWidgetView.editMode = false
+        OnScreenWidgetView.enableFolderAnimation = false
+        OnScreenWidgetView.mapping.removeAll()
+        VirtualInputStateManager.shared.releaseAllVirtualInputs()
+
+        _ = OnScreenControls(view: hostView, controllerSup: cs, streamConfig: makeTestStreamConfig())
+        let profile = makeTestProfile()
+
+        let folder = try XCTUnwrap(OnScreenWidgetView(cmdString: "FOLDER", buttonLabel: "F", shape: "round", profile: profile))
+        folder.sequence = 40
+        folder.isFolder = true
+        folder.folded = false
+        folder.sequenceSet = [42]
+        hostView.addSubview(folder)
+        OnScreenWidgetView.mapping[40] = folder
+
+        let oldChild = try XCTUnwrap(OnScreenWidgetView(cmdString: "OSCA", buttonLabel: "A", shape: "round", profile: profile))
+        oldChild.sequence = 42
+        oldChild.parentSequence = 40
+        hostView.addSubview(oldChild)
+        OnScreenWidgetView.mapping[42] = oldChild
+
+        // Enqueue asynchronous fold cleanup for oldChild
+        OnScreenWidgetView.setCollection(folded: true, for: folder)
+
+        // Before the queued main-queue block runs, simulate layout reload replacing widget 42
+        oldChild.removeFromSuperview()
+        let newChild = try XCTUnwrap(OnScreenWidgetView(cmdString: "OSCA", buttonLabel: "A", shape: "round", profile: profile))
+        newChild.sequence = 42
+        newChild.isHidden = false
+        newChild.isUserInteractionEnabled = true
+        hostView.addSubview(newChild)
+        OnScreenWidgetView.mapping[42] = newChild
+
+        let keyA = LogicalInputKey.gamepadButton(0x1000)
+        let newSource = InputSourceToken(kind: .normalTouch, ownerId: newChild.widgetInputOwnerId)
+        VirtualInputStateManager.shared.press(keyA, source: newSource)
+
+        // Drain the main queue so the queued fold block runs
+        let exp = expectation(description: "Drain main queue fold cleanup")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            exp.fulfill()
+        }
+        wait(for: [exp], timeout: 2.0)
+
+        // Replacement widget must remain interactive, visible, and holding its pressed button
+        XCTAssertTrue(newChild.isUserInteractionEnabled)
+        XCTAssertFalse(newChild.isHidden)
+        XCTAssertTrue(VirtualInputStateManager.shared.isPressed(keyA))
+    }
 }

@@ -360,21 +360,77 @@ private final class DefaultVoidLinkInputSink: LogicalInputSink {
     static let shared = DefaultVoidLinkInputSink()
 
     func setGamepadButton(_ flag: Int32, pressed: Bool) {
+        guard let osc = OnScreenControls.shared() else {
+            AppLogger.shared.warn(
+                .inputGamepad,
+                event: "virtual_input.sink.no_osc",
+                "Dropped virtual gamepad button because OnScreenControls.shared() is nil",
+                fields: [
+                    "flag": .int(Int64(flag)),
+                    "pressed": .bool(pressed),
+                    "session_gen": .int(Int64(OnScreenControls.currentInputSessionGeneration())),
+                ],
+                rateLimitKey: "vis.no_osc.btn",
+                minInterval: 1.0
+            )
+            return
+        }
+        AppLogger.shared.trace(
+            .inputGamepad,
+            event: "virtual_input.sink.gamepad_button",
+            "Dispatching virtual gamepad button via OnScreenControls",
+            fields: [
+                "flag": .int(Int64(flag)),
+                "pressed": .bool(pressed),
+                "osc_id": .int(Int64(osc.instanceId)),
+                "session_gen": .int(Int64(osc.sessionGeneration)),
+            ],
+            rateLimitKey: "vis.btn",
+            minInterval: 0.25
+        )
         if pressed {
-            OnScreenControls.shared()?.pressDownControllerButton(flag)
+            osc.pressDownControllerButton(flag)
             ControllerUtil.gamepadArrivalReported = true
         } else {
-            OnScreenControls.shared()?.releaseControllerButton(flag)
+            osc.releaseControllerButton(flag)
         }
     }
 
     func setLeftTrigger(_ value: UInt8) {
-        OnScreenControls.shared()?.updateLeftTrigger(value)
+        guard let osc = OnScreenControls.shared() else {
+            AppLogger.shared.warn(
+                .inputGamepad,
+                event: "virtual_input.sink.no_osc",
+                "Dropped virtual left trigger because OnScreenControls.shared() is nil",
+                fields: [
+                    "value": .int(Int64(value)),
+                    "session_gen": .int(Int64(OnScreenControls.currentInputSessionGeneration())),
+                ],
+                rateLimitKey: "vis.no_osc.lt",
+                minInterval: 1.0
+            )
+            return
+        }
+        osc.updateLeftTrigger(value)
         if value > 0 { ControllerUtil.gamepadArrivalReported = true }
     }
 
     func setRightTrigger(_ value: UInt8) {
-        OnScreenControls.shared()?.updateRightTrigger(value)
+        guard let osc = OnScreenControls.shared() else {
+            AppLogger.shared.warn(
+                .inputGamepad,
+                event: "virtual_input.sink.no_osc",
+                "Dropped virtual right trigger because OnScreenControls.shared() is nil",
+                fields: [
+                    "value": .int(Int64(value)),
+                    "session_gen": .int(Int64(OnScreenControls.currentInputSessionGeneration())),
+                ],
+                rateLimitKey: "vis.no_osc.rt",
+                minInterval: 1.0
+            )
+            return
+        }
+        osc.updateRightTrigger(value)
         if value > 0 { ControllerUtil.gamepadArrivalReported = true }
     }
 

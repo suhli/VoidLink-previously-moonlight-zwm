@@ -25,6 +25,12 @@
 @interface ControllerSupport : NSObject
 
 @property (readonly) bool shallDisableGyroHotSwitch;
+@property (nonatomic, assign, readonly) uint64_t instanceId;
+@property (nonatomic, assign, readonly) BOOL oscEnabled;
+@property (nonatomic, assign, readonly) int lastArrivalResult;
+@property (nonatomic, assign, readonly) int lastSendResult;
+@property (nonatomic, assign, readonly) uint16_t lastSentActiveGamepadMask;
+@property (nonatomic, assign, readonly) short lastSentPlayerIndex;
 
 +(nullable ControllerSupport*) sharedInstance;
 +(BOOL)hasKeyboardOrMouse;

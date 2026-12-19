@@ -216,6 +216,8 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     
     // we'll render on-screen controls on the toplayer too:
     _onScreenControls = [[OnScreenControls alloc] initWithView:self->_streamFrameTopLayerView controllerSup:controllerSupport streamConfig:streamConfig];  // don't delete, this is mandatory
+    [OnScreenWidgetView rebindActiveOnScreenControls:_onScreenControls];
+    [MotionHandler sharedWithProfile:nil].onScreenControls = _onScreenControls;
     // OnScreenControls.shared = _onScreenControls;
     /*
     // here we pass the tap recognizer to the onscreencontrols obj
@@ -920,6 +922,8 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
     
     // we'll render on-screen controllers on the toplayer too.
     _onScreenControls = [[OnScreenControls alloc] initWithView:self->_streamFrameTopLayerView controllerSup:controllerSupport streamConfig:streamConfig];
+    [OnScreenWidgetView rebindActiveOnScreenControls:_onScreenControls];
+    [MotionHandler sharedWithProfile:nil].onScreenControls = _onScreenControls;
     /*
     // pass mouseRightClickTapRecognizer to onScreenControls obj here:
     if([self isOscEnabled]){
@@ -2494,6 +2498,9 @@ static CGFloat previousRollAngle = 0;
 
 - (void)cleanUp{
     [self resetTouchAndVirtualInputState];
+    [OnScreenControls clearSharedIfMatching:self->_onScreenControls];
+    [OnScreenControls advanceInputSessionGeneration];
+    self->_onScreenControls = nil;
 #if TARGET_OS_TV
     tvOSRemoteTextInputLoopActive = NO;
     [GamepadNavigationIllustrationHud setTvOSSystemTextInputActive:NO];

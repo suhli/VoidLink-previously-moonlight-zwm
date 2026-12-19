@@ -851,11 +851,13 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         
         // if self.profileSelectorLoadingMode == .selectProfileFromMainFrame { return }
         guard self.profileSelectorLoadingMode == .selectProfileFromLayoutTool || self.profileSelectorLoadingMode == .selectProfileFromStreamView else { return }
+        guard isViewLoaded, view.window != nil, !isBeingDismissed else { return }
                 
         OnScreenWidgetView.isTweakingHighlight = false
         OnScreenWidgetView.editMode = true
 
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isViewLoaded, self.view.window != nil, !self.isBeingDismissed else { return }
             self.hideStickIndicators()
             self.clearOnScreenWidgets()
 

@@ -18,6 +18,7 @@
 #import "TemporaryHost.h"
 #import "TemporaryApp.h"
 #include "Limelight.h"
+#include <stdatomic.h>
 
 @import GameController;
 #if !TARGET_OS_TV
@@ -35,10 +36,16 @@
 
 static const double MOUSE_SPEED_DIVISOR = 1.25;
 static __weak ControllerSupport *VLSharedControllerSupport = nil;
+static _Atomic uint64_t sNextControllerSupportInstanceId = 1;
 
 @interface ControllerSupport()
 
 @property (assign,nonatomic) bool shallDisableGyroHotSwitch;
+@property (nonatomic, assign, readwrite) uint64_t instanceId;
+@property (nonatomic, assign, readwrite) int lastArrivalResult;
+@property (nonatomic, assign, readwrite) int lastSendResult;
+@property (nonatomic, assign, readwrite) uint16_t lastSentActiveGamepadMask;
+@property (nonatomic, assign, readwrite) short lastSentPlayerIndex;
 
 @end
 
@@ -882,6 +889,11 @@ static __weak ControllerSupport *VLSharedControllerSupport = nil;
     }
 }
 
+-(BOOL) oscEnabled
+{
+    return _oscEnabled ? YES : NO;
+}
+
 -(uint16_t) getActiveGamepadMask
 {
     return (_multiController ? _controllerNumbers : 1) | (_oscEnabled ? 1 : 0);
@@ -889,10 +901,27 @@ static __weak ControllerSupport *VLSharedControllerSupport = nil;
 
 -(void) updateFinished:(VoidController*)controller
 {
+    if (!controller) {
+        VLLogRateLimited(LOG_W, "input.gamepad", @"gamepad.update.nil_controller", @"gamepad.nil_ctrl", 1.0,
+                         @"Dropped gamepad update because VoidController is nil (cs=%llu)",
+                         (unsigned long long)_instanceId);
+        return;
+    }
+
     BOOL exitRequested = NO;
+    BOOL isVirtual = (controller == _oscController);
     
     [_controllerStreamLock lock];
     @synchronized(controller) {
+        if (isVirtual && !_oscEnabled) {
+            _oscEnabled = true;
+            VLLog(LOG_D, "input.gamepad", @"gamepad.osc.auto_enabled",
+                  @"Auto-enabled virtual OSC mask on active virtual input (cs=%llu vc=%llu multi=%d)",
+                  (unsigned long long)_instanceId,
+                  (unsigned long long)controller.instanceId,
+                  _multiController ? 1 : 0);
+        }
+
         // Handle Start+Select+L1+R1 gamepad quit combo
         if (controller.lastButtonFlags == (PLAY_FLAG | BACK_FLAG | LB_FLAG | RB_FLAG)) {
             controller.lastButtonFlags = 0;
@@ -920,18 +949,73 @@ static __weak ControllerSupport *VLSharedControllerSupport = nil;
                 rightStickY = MAX_MAGNITUDE(rightStickY, controller.mergedWithController.lastRightStickY);
             }
             
-            //NSLog(@"gamepadMask: %@", [self binaryRepresentationOfInteger:buttonFlags]); // we got the pressed OSC buttons here.
-            
+            short targetPlayerIndex = _multiController ? (short)controller.playerIndex : 0;
+            uint16_t activeMask = [self getActiveGamepadMask];
+            int sendResult = 0;
+            BOOL didSend = NO;
+
             // Player 0 is always present for OSC
 #if TARGET_OS_TV
-            if(!PublicUtils.tvOSSoftkeyboardIsWorking) LiSendMultiControllerEvent(_multiController ? controller.playerIndex : 0, [self getActiveGamepadMask],
-                                       buttonFlags, leftTrigger, rightTrigger,
-                                       leftStickX, leftStickY, rightStickX, rightStickY);
+            if(!PublicUtils.tvOSSoftkeyboardIsWorking) {
+                sendResult = LiSendMultiControllerEvent(targetPlayerIndex, activeMask,
+                                           buttonFlags, leftTrigger, rightTrigger,
+                                           leftStickX, leftStickY, rightStickX, rightStickY);
+                didSend = YES;
+            }
 #else
-            LiSendMultiControllerEvent(_multiController ? controller.playerIndex : 0, [self getActiveGamepadMask],
+            sendResult = LiSendMultiControllerEvent(targetPlayerIndex, activeMask,
                                        buttonFlags, leftTrigger, rightTrigger,
                                        leftStickX, leftStickY, rightStickX, rightStickY);
+            didSend = YES;
 #endif
+            if (didSend) {
+                _lastSendResult = sendResult;
+                _lastSentActiveGamepadMask = activeMask;
+                _lastSentPlayerIndex = targetPlayerIndex;
+                if (sendResult != 0) {
+                    VLLogRateLimited(LOG_W, "input.gamepad", @"gamepad.event.send_failed", @"gamepad.send_err", 1.0,
+                                     @"LiSendMultiControllerEvent failed: result=%d cs=%llu vc=%llu virtual=%d player=%d mask=0x%x buttons=0x%x lt=%u rt=%u ls=(%d,%d) rs=(%d,%d)",
+                                     sendResult,
+                                     (unsigned long long)_instanceId,
+                                     (unsigned long long)controller.instanceId,
+                                     isVirtual ? 1 : 0,
+                                     (int)targetPlayerIndex,
+                                     (unsigned int)activeMask,
+                                     (unsigned int)buttonFlags,
+                                     (unsigned int)leftTrigger,
+                                     (unsigned int)rightTrigger,
+                                     (int)leftStickX,
+                                     (int)leftStickY,
+                                     (int)rightStickX,
+                                     (int)rightStickY);
+                } else {
+                    VLLogRateLimited(LOG_T, "input.gamepad", @"gamepad.event.sent",
+                                     isVirtual ? @"gamepad.sent.virtual" : @"gamepad.sent.physical", 0.25,
+                                     @"Gamepad event sent: cs=%llu vc=%llu virtual=%d player=%d mask=0x%x buttons=0x%x lt=%u rt=%u ls=(%d,%d) rs=(%d,%d) result=%d",
+                                     (unsigned long long)_instanceId,
+                                     (unsigned long long)controller.instanceId,
+                                     isVirtual ? 1 : 0,
+                                     (int)targetPlayerIndex,
+                                     (unsigned int)activeMask,
+                                     (unsigned int)buttonFlags,
+                                     (unsigned int)leftTrigger,
+                                     (unsigned int)rightTrigger,
+                                     (int)leftStickX,
+                                     (int)leftStickY,
+                                     (int)rightStickX,
+                                     (int)rightStickY,
+                                     sendResult);
+                }
+            }
+        } else {
+            VLLogRateLimited(LOG_W, "input.gamepad", @"gamepad.event.arrival_blocked", @"gamepad.arrival_blk", 1.0,
+                             @"Skipped gamepad event because controller arrival was not reported: cs=%llu vc=%llu virtual=%d player=%d mask=0x%x arrivalResult=%d",
+                             (unsigned long long)_instanceId,
+                             (unsigned long long)controller.instanceId,
+                             isVirtual ? 1 : 0,
+                             controller.playerIndex,
+                             (unsigned int)[self getActiveGamepadMask],
+                             _lastArrivalResult);
         }
     }
     [_controllerStreamLock unlock];
@@ -1263,14 +1347,33 @@ static __weak ControllerSupport *VLSharedControllerSupport = nil;
             LB_FLAG | RB_FLAG | LS_CLK_FLAG | RS_CLK_FLAG | A_FLAG | B_FLAG | X_FLAG | Y_FLAG;
     }
 
+    if (voidController == _oscController && !_oscEnabled) {
+        _oscEnabled = true;
+    }
+
+    uint8_t playerIndex = (uint8_t)(controller ? controller.playerIndex : voidController.playerIndex);
+    uint16_t activeMask = [self getActiveGamepadMask];
+
     // Report the new controller to the host
     // NB: This will fail if the connection hasn't been fully established yet
     // and we will try again later.
-    if (LiSendControllerArrivalEvent(controller.playerIndex,
-                                     [self getActiveGamepadMask],
-                                     type,
-                                     supportedButtonFlags,
-                                     capabilities) != 0) {
+    int arrivalResult = LiSendControllerArrivalEvent(playerIndex,
+                                                     activeMask,
+                                                     type,
+                                                     supportedButtonFlags,
+                                                     capabilities);
+    _lastArrivalResult = arrivalResult;
+    if (arrivalResult != 0) {
+        VLLogRateLimited(LOG_W, "input.gamepad", @"gamepad.arrival.failed", @"gamepad.arrival_err", 1.0,
+                         @"LiSendControllerArrivalEvent failed: result=%d cs=%llu vc=%llu virtual=%d player=%u mask=0x%x type=%u caps=0x%x",
+                         arrivalResult,
+                         (unsigned long long)_instanceId,
+                         (unsigned long long)voidController.instanceId,
+                         controller == nil ? 1 : 0,
+                         (unsigned int)playerIndex,
+                         (unsigned int)activeMask,
+                         (unsigned int)type,
+                         (unsigned int)capabilities);
         return NO;
     }
     
@@ -1279,6 +1382,16 @@ static __weak ControllerSupport *VLSharedControllerSupport = nil;
     
     // Remember that we've reported arrival already
     voidController.reportedArrival = YES;
+    VLLog(LOG_I, "input.gamepad", @"gamepad.arrival.reported",
+          @"Reported controller arrival: cs=%llu vc=%llu virtual=%d player=%u mask=0x%x type=%u caps=0x%x buttons=0x%x",
+          (unsigned long long)_instanceId,
+          (unsigned long long)voidController.instanceId,
+          controller == nil ? 1 : 0,
+          (unsigned int)playerIndex,
+          (unsigned int)activeMask,
+          (unsigned int)type,
+          (unsigned int)capabilities,
+          (unsigned int)supportedButtonFlags);
     return YES;
 }
 
@@ -2030,6 +2143,7 @@ double rc_expo(double x, double expo) {
 {
     self = [super init];
     if (self) {
+        _instanceId = atomic_fetch_add_explicit(&sNextControllerSupportInstanceId, 1, memory_order_relaxed);
         VLSharedControllerSupport = self;
     }
     
@@ -2043,6 +2157,7 @@ double rc_expo(double x, double expo) {
     _voidControllers = [[NSMutableDictionary alloc] init];
     [ControllerUtil.activeStreamingGCControllers removeAllObjects];
     _controllerNumbers = 0;
+    _oscEnabled = false;
 #if !TARGET_OS_TV
     _gameSirG8MFiRumbler = [[GameSirG8MFiRumbler alloc] init];
     _kishiRumbler = [[KishiV3ProXLRumbler alloc] init];
@@ -2353,6 +2468,12 @@ double rc_expo(double x, double expo) {
     _keyboardDisconnectObserver = nil;
     
     _controllerNumbers = 0;
+    _oscEnabled = false;
+    _oscController.reportedArrival = NO;
+    VLLog(LOG_D, "input.gamepad", @"gamepad.support.cleanup",
+          @"Cleaned up ControllerSupport (cs=%llu oscVc=%llu)",
+          (unsigned long long)_instanceId,
+          (unsigned long long)_oscController.instanceId);
     
     [self stopTimerForController:_oscController];
     for (VoidController* controller in [_voidControllers allValues]) {

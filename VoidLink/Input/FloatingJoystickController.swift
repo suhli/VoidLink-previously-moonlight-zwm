@@ -671,17 +671,31 @@ final class FloatingJoystickController: NSObject {
         let dx = CGFloat(output.stickX)
         let dy = CGFloat(output.stickY)
         let profile = oscProfile
+        let sharedOSC = OnScreenControls.shared()
+        if sharedOSC == nil {
+            AppLogger.shared.warn(
+                .inputJoystick,
+                event: "joystick.stick.no_osc",
+                "Floating joystick dropped output because OnScreenControls.shared() is nil",
+                fields: [
+                    "side": .string(side == .left ? "left" : "right"),
+                    "session_gen": .int(Int64(OnScreenControls.currentInputSessionGeneration())),
+                ],
+                rateLimitKey: side == .left ? "joystick.no_osc.left" : "joystick.no_osc.right",
+                minInterval: 1.0
+            )
+        }
 
         if side == .left {
             let mixToGyro = (profile?.mapGyroTo == .mapGyroToControllerStick && profile?.rollToLeftStick == true)
             if !mixToGyro || motionHandler?.gyroMixInputStarted() != true {
-                OnScreenControls.shared()?.sendLeftStickTouchPadEvent(dx, dy)
+                sharedOSC?.sendLeftStickTouchPadEvent(dx, dy)
             }
             motionHandler?.mixOnScreenLeftStickAndGyroInput(x: dx, y: dy)
         } else {
             let mixToGyro = (profile?.mapGyroTo == .mapGyroToControllerStick && profile?.yawPitchToRightStick == true)
             if !mixToGyro || motionHandler?.gyroMixInputStarted() != true {
-                OnScreenControls.shared()?.sendRightStickTouchPadEvent(dx, dy)
+                sharedOSC?.sendRightStickTouchPadEvent(dx, dy)
             }
             motionHandler?.mixOnScreenRightStickAndGyroInput(x: dx, y: dy)
         }
@@ -690,16 +704,17 @@ final class FloatingJoystickController: NSObject {
 
     private func sendClearStick(isLeft: Bool) {
         let profile = oscProfile
+        let sharedOSC = OnScreenControls.shared()
         if isLeft {
             let mixToGyro = (profile?.mapGyroTo == .mapGyroToControllerStick && profile?.rollToLeftStick == true)
             if !mixToGyro || motionHandler?.gyroMixInputStarted() != true {
-                OnScreenControls.shared()?.clearLeftStickTouchPadFlag()
+                sharedOSC?.clearLeftStickTouchPadFlag()
             }
             motionHandler?.mixOnScreenLeftStickAndGyroInput(x: 0, y: 0)
         } else {
             let mixToGyro = (profile?.mapGyroTo == .mapGyroToControllerStick && profile?.yawPitchToRightStick == true)
             if !mixToGyro || motionHandler?.gyroMixInputStarted() != true {
-                OnScreenControls.shared()?.clearRightStickTouchPadFlag()
+                sharedOSC?.clearRightStickTouchPadFlag()
             }
             motionHandler?.mixOnScreenRightStickAndGyroInput(x: 0, y: 0)
         }

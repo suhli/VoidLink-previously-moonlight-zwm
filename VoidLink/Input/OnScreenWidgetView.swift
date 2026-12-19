@@ -663,8 +663,66 @@ protocol MagnifierOnboardingProbe: AnyObject {
         comboButtonStrings.compactMap { VirtualInputStateManager.logicalKey(forCommandToken: $0) }
     }
 
-    private var widgetInputOwnerId: String {
-        "widget:\(sequence)"
+    private static let instanceIdLock = NSLock()
+    private static var nextWidgetInstanceId: UInt64 = 0
+
+    private static func allocateWidgetInstanceId() -> UInt64 {
+        instanceIdLock.lock()
+        defer { instanceIdLock.unlock() }
+        nextWidgetInstanceId &+= 1
+        return nextWidgetInstanceId
+    }
+
+    let widgetInstanceId: UInt64
+    private(set) var boundInputSessionGeneration: UInt64
+
+    var widgetInputOwnerId: String {
+        "widget:g\(boundInputSessionGeneration):i\(widgetInstanceId):s\(sequence)"
+    }
+
+    private var activeOnScreenControls: OnScreenControls? {
+        if let shared = OnScreenControls.shared(), shared.controllerSupport != nil {
+            if self.onScreenControls !== shared {
+                self.onScreenControls = shared
+                self.boundInputSessionGeneration = shared.sessionGeneration
+            }
+            return shared
+        }
+        if let local = self.onScreenControls, local.controllerSupport != nil {
+            return local
+        }
+        return OnScreenControls.shared() ?? self.onScreenControls
+    }
+
+    private func isActiveInputWidget(expectedGeneration: UInt64) -> Bool {
+        guard expectedGeneration == OnScreenControls.currentInputSessionGeneration() else { return false }
+        guard !OnScreenWidgetView.editMode else { return false }
+        if let mapped = OnScreenWidgetView.mapping[self.sequence], mapped !== self {
+            return false
+        }
+        return true
+    }
+
+    @objc(rebindActiveOnScreenControls:)
+    static func rebindActiveOnScreenControls(_ osc: OnScreenControls?) {
+        let targetGen = osc?.sessionGeneration ?? OnScreenControls.currentInputSessionGeneration()
+        var reboundCount: Int64 = 0
+        for widget in OnScreenWidgetView.mapping.values {
+            widget.onScreenControls = osc
+            widget.boundInputSessionGeneration = targetGen
+            reboundCount += 1
+        }
+        AppLogger.shared.debug(
+            .inputGamepad,
+            event: "widget.osc.rebound",
+            "Rebound active widgets to OnScreenControls",
+            fields: [
+                "rebound_count": .int(reboundCount),
+                "has_osc": .bool(osc != nil),
+                "osc_id": .int(Int64(osc?.instanceId ?? 0)),
+                "session_gen": .int(Int64(targetGen)),
+            ]
+        )
     }
 
     private var buttonActivationController: ButtonActivationController?
@@ -687,12 +745,17 @@ protocol MagnifierOnboardingProbe: AnyObject {
     }
 
     private func ensureActivationController() -> ButtonActivationController {
+        let currentOwnerId = widgetInputOwnerId
         if let existing = buttonActivationController {
-            existing.config = currentActivationConfig()
-            return existing
+            if existing.ownerId == currentOwnerId {
+                existing.config = currentActivationConfig()
+                return existing
+            }
+            existing.stopAllActiveModes(releaseInputs: true)
+            buttonActivationController = nil
         }
         let ctrl = ButtonActivationController(
-            ownerId: widgetInputOwnerId,
+            ownerId: currentOwnerId,
             hostWidget: self,
             config: currentActivationConfig()
         )
@@ -773,7 +836,9 @@ protocol MagnifierOnboardingProbe: AnyObject {
 
         self.buttonUpVisualEffect()
         if !OnScreenWidgetView.editMode {
-            if self.widgetType == .button && !self.comboButtonStrings.isEmpty && ControllerUtil.gamepadArrivalReported {
+            let canEmitCleanupToActiveSession = self.boundInputSessionGeneration == OnScreenControls.currentInputSessionGeneration()
+                && (OnScreenWidgetView.mapping[self.sequence] == nil || OnScreenWidgetView.mapping[self.sequence] === self)
+            if self.widgetType == .button && !self.comboButtonStrings.isEmpty && ControllerUtil.gamepadArrivalReported && canEmitCleanupToActiveSession {
                 self.sendComboButtonsUpEvent(comboStrings: self.comboButtonStrings)
             }
             if self.functionalButtonString == "PUSHTOTALK" && wasLogicallyDown {
@@ -783,37 +848,46 @@ protocol MagnifierOnboardingProbe: AnyObject {
 #endif
             }
             if !self.touchPadString.isEmpty {
+                let osc = canEmitCleanupToActiveSession ? self.activeOnScreenControls : nil
                 switch self.touchPadString {
                 case "LSWHEEL", "LSPAD", "LSVPAD":
-                    self.clearLeftStickTouchPadFlag(delay: 0)
+                    if canEmitCleanupToActiveSession {
+                        self.clearLeftStickTouchPadFlagImmediate()
+                    }
                     self.setHiddenForStickWheelLayer(hidden: true)
                     if self.widgetType == .touchPad { self.resetStickIndicator() }
                 case "RSWHEEL", "RSPAD", "RSVPAD":
-                    self.clearRightStickTouchPadFlag(delay: 0)
+                    if canEmitCleanupToActiveSession {
+                        self.clearRightStickTouchPadFlagImmediate()
+                    }
                     self.setHiddenForStickWheelLayer(hidden: true)
                     if self.widgetType == .touchPad { self.resetStickIndicator() }
                 case "LTPAD":
-                    self.onScreenControls?.updateLeftTrigger(0x00)
+                    osc?.updateLeftTrigger(0x00)
                 case "RTPAD":
-                    self.onScreenControls?.updateRightTrigger(0x00)
+                    osc?.updateRightTrigger(0x00)
                 case "WASDPAD":
                     self.stickWheelAxis.isHidden = usesStyledDirectionPad || touchPointAnchored
-                    LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["W"]!, Int8(KEY_ACTION_UP), 0)
-                    LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["A"]!, Int8(KEY_ACTION_UP), 0)
-                    LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["S"]!, Int8(KEY_ACTION_UP), 0)
-                    LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["D"]!, Int8(KEY_ACTION_UP), 0)
+                    if canEmitCleanupToActiveSession {
+                        LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["W"]!, Int8(KEY_ACTION_UP), 0)
+                        LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["A"]!, Int8(KEY_ACTION_UP), 0)
+                        LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["S"]!, Int8(KEY_ACTION_UP), 0)
+                        LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["D"]!, Int8(KEY_ACTION_UP), 0)
+                    }
                 case "ARROWPAD":
                     self.stickWheelAxis.isHidden = usesStyledDirectionPad || touchPointAnchored
-                    LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["LEFT_ARROW"]!, Int8(KEY_ACTION_UP), 0)
-                    LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["RIGHT_ARROW"]!, Int8(KEY_ACTION_UP), 0)
-                    LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["UP_ARROW"]!, Int8(KEY_ACTION_UP), 0)
-                    LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["DOWN_ARROW"]!, Int8(KEY_ACTION_UP), 0)
+                    if canEmitCleanupToActiveSession {
+                        LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["LEFT_ARROW"]!, Int8(KEY_ACTION_UP), 0)
+                        LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["RIGHT_ARROW"]!, Int8(KEY_ACTION_UP), 0)
+                        LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["UP_ARROW"]!, Int8(KEY_ACTION_UP), 0)
+                        LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["DOWN_ARROW"]!, Int8(KEY_ACTION_UP), 0)
+                    }
                 case "DPAD":
                     self.stickWheelAxis.isHidden = usesStyledDirectionPad || touchPointAnchored
-                    self.onScreenControls?.releaseControllerButton(LEFT_FLAG)
-                    self.onScreenControls?.releaseControllerButton(RIGHT_FLAG)
-                    self.onScreenControls?.releaseControllerButton(UP_FLAG)
-                    self.onScreenControls?.releaseControllerButton(DOWN_FLAG)
+                    osc?.releaseControllerButton(LEFT_FLAG)
+                    osc?.releaseControllerButton(RIGHT_FLAG)
+                    osc?.releaseControllerButton(UP_FLAG)
+                    osc?.releaseControllerButton(DOWN_FLAG)
                 case "MAGNIFIER":
                     self.functionalWidgetDelegate?.setMagnifierViewportInteractionEnabled(false)
                 default:
@@ -1223,12 +1297,15 @@ protocol MagnifierOnboardingProbe: AnyObject {
         // self.backgroundAlpha = 0.5
         // self.velocityFactor = 1.0
         
+        self.widgetInstanceId = Self.allocateWidgetInstanceId()
+        let sharedOSC = OnScreenControls.shared()
+        self.boundInputSessionGeneration = sharedOSC?.sessionGeneration ?? OnScreenControls.currentInputSessionGeneration()
         self.latestTouchLocation = CGPoint(x: 0, y: 0)
         self.deltaX = 0
         self.deltaY = 0
         self.offsetX = 0
         self.offsetY = 0
-        self.onScreenControls = OnScreenControls()
+        self.onScreenControls = sharedOSC
         self.appWindow = UIApplication.shared.windows.first!
         self.quickDoubleTapDetected = false
         self.touchTapTimeInterval = 100
@@ -1325,7 +1402,10 @@ protocol MagnifierOnboardingProbe: AnyObject {
         
         self.tweakBorderAlpha(alpha: self.borderAlpha) // fix default borderAlpha offset
         
-        self.onScreenControls = OnScreenControls.shared()
+        if let sharedOSC = OnScreenControls.shared() {
+            self.onScreenControls = sharedOSC
+            self.boundInputSessionGeneration = sharedOSC.sessionGeneration
+        }
 
         setupView()
     }
@@ -2769,12 +2849,28 @@ protocol MagnifierOnboardingProbe: AnyObject {
         
         if pressedButtonMask != previousButtonMask || directionPadTouchBegan {
             directionPadTouchBegan = false
+            let dpadOSC = (touchPadString == "DPAD") ? self.activeOnScreenControls : nil
+            if touchPadString == "DPAD" && dpadOSC == nil {
+                AppLogger.shared.warn(
+                    .inputGamepad,
+                    event: "widget.input.no_osc_target",
+                    "Fixed DPAD widget has no active OnScreenControls target",
+                    fields: [
+                        "source": .string("dpad"),
+                        "widget_seq": .int(Int64(sequence)),
+                        "owner_id": .string(widgetInputOwnerId),
+                        "session_gen": .int(Int64(boundInputSessionGeneration)),
+                    ],
+                    rateLimitKey: "widget.no_osc.dpad",
+                    minInterval: 1.0
+                )
+            }
             if(pressedButtonMask & Direction.up.rawValue == Direction.up.rawValue) {
                 showLrudDirectionIndicator(with: upIndicator)
                 switch touchPadString {
                 case "WASDPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["W"]!,Int8(KEY_ACTION_DOWN), 0)
                 case "ARROWPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["UP_ARROW"]!,Int8(KEY_ACTION_DOWN), 0)
-                case "DPAD": self.onScreenControls?.pressDownControllerButton(UP_FLAG)
+                case "DPAD": dpadOSC?.pressDownControllerButton(UP_FLAG)
                 default: break
                 }
             }
@@ -2783,7 +2879,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
                 switch touchPadString {
                 case "WASDPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["W"]!,Int8(KEY_ACTION_UP), 0)
                 case "ARROWPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["UP_ARROW"]!,Int8(KEY_ACTION_UP), 0)
-                case "DPAD": self.onScreenControls?.releaseControllerButton(UP_FLAG)
+                case "DPAD": dpadOSC?.releaseControllerButton(UP_FLAG)
                 default: break
                 }
             }
@@ -2792,7 +2888,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
                 switch touchPadString {
                 case "WASDPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["S"]!,Int8(KEY_ACTION_DOWN), 0)
                 case "ARROWPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["DOWN_ARROW"]!,Int8(KEY_ACTION_DOWN), 0)
-                case "DPAD": self.onScreenControls?.pressDownControllerButton(DOWN_FLAG)
+                case "DPAD": dpadOSC?.pressDownControllerButton(DOWN_FLAG)
                 default: break
                 }
             }
@@ -2801,7 +2897,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
                 switch touchPadString {
                 case "WASDPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["S"]!,Int8(KEY_ACTION_UP), 0)
                 case "ARROWPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["DOWN_ARROW"]!,Int8(KEY_ACTION_UP), 0)
-                case "DPAD": self.onScreenControls?.releaseControllerButton(DOWN_FLAG)
+                case "DPAD": dpadOSC?.releaseControllerButton(DOWN_FLAG)
                 default: break
                 }
             }
@@ -2810,7 +2906,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
                 switch touchPadString {
                 case "WASDPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["A"]!,Int8(KEY_ACTION_DOWN), 0)
                 case "ARROWPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["LEFT_ARROW"]!,Int8(KEY_ACTION_DOWN), 0)
-                case "DPAD": self.onScreenControls?.pressDownControllerButton(LEFT_FLAG)
+                case "DPAD": dpadOSC?.pressDownControllerButton(LEFT_FLAG)
                 default: break
                 }
             }
@@ -2819,7 +2915,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
                 switch touchPadString {
                 case "WASDPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["A"]!,Int8(KEY_ACTION_UP), 0)
                 case "ARROWPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["LEFT_ARROW"]!,Int8(KEY_ACTION_UP), 0)
-                case "DPAD": self.onScreenControls?.releaseControllerButton(LEFT_FLAG)
+                case "DPAD": dpadOSC?.releaseControllerButton(LEFT_FLAG)
                 default: break
                 }
             }
@@ -2828,7 +2924,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
                 switch touchPadString {
                 case "WASDPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["D"]!,Int8(KEY_ACTION_DOWN), 0)
                 case "ARROWPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["RIGHT_ARROW"]!,Int8(KEY_ACTION_DOWN), 0)
-                case "DPAD": self.onScreenControls?.pressDownControllerButton(RIGHT_FLAG)
+                case "DPAD": dpadOSC?.pressDownControllerButton(RIGHT_FLAG)
                 default: break
                 }
             }
@@ -2837,7 +2933,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
                 switch touchPadString {
                 case "WASDPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["D"]!,Int8(KEY_ACTION_UP), 0)
                 case "ARROWPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["RIGHT_ARROW"]!,Int8(KEY_ACTION_UP), 0)
-                case "DPAD": self.onScreenControls?.releaseControllerButton(RIGHT_FLAG)
+                case "DPAD": dpadOSC?.releaseControllerButton(RIGHT_FLAG)
                 default: break
                 }
             }
@@ -2957,8 +3053,34 @@ protocol MagnifierOnboardingProbe: AnyObject {
     private func handleButtonDown() {
         if !self.isUserInteractionEnabled {return}
         if Self.onboardingProbe?.allowsOnboardingButtonAction(in: self, isPress: true) == false {
+            AppLogger.shared.debug(
+                .inputGamepad,
+                event: "widget.input.blocked_onboarding",
+                "Widget button press blocked by active onboarding probe",
+                fields: [
+                    "widget_seq": .int(Int64(sequence)),
+                    "owner_id": .string(widgetInputOwnerId),
+                    "session_gen": .int(Int64(boundInputSessionGeneration)),
+                ],
+                rateLimitKey: "widget.blocked.onboarding",
+                minInterval: 0.5
+            )
             buttonDownVisualEffect()
             return
+        }
+
+        if OnScreenWidgetView.editMode {
+            AppLogger.shared.debug(
+                .inputGamepad,
+                event: "widget.input.blocked_edit_mode",
+                "Widget button press skipped because editMode is true",
+                fields: [
+                    "widget_seq": .int(Int64(sequence)),
+                    "owner_id": .string(widgetInputOwnerId),
+                ],
+                rateLimitKey: "widget.blocked.edit",
+                minInterval: 0.5
+            )
         }
 
         if !OnScreenWidgetView.editMode, !self.functionalButtonString.isEmpty {self.handleFunctionalButtonDown()}
@@ -3336,7 +3458,40 @@ protocol MagnifierOnboardingProbe: AnyObject {
         stickOffsetVector = ControllerUtil.compensated(offsetVector: CGVector(dx: targetX, dy: targetY), minOffset: minStickOffset, circulate: circulate)
         
         if !mixRightStickInputToGyro || (self.motionHandler?.gyroMixInputStarted() != true) {
-            self.onScreenControls?.sendRightStickTouchPadEvent(stickOffsetVector.dx, stickOffsetVector.dy)
+            if let osc = self.activeOnScreenControls {
+                osc.sendRightStickTouchPadEvent(stickOffsetVector.dx, stickOffsetVector.dy)
+                if AppLogger.shared.configurationStore.snapshot.includeDetailedInputCoordinates {
+                    AppLogger.shared.trace(
+                        .inputGamepad,
+                        event: "widget.stick.sent",
+                        "Fixed right stick widget sent input",
+                        fields: [
+                            "side": .string("right"),
+                            "widget_seq": .int(Int64(sequence)),
+                            "osc_id": .int(Int64(osc.instanceId)),
+                            "session_gen": .int(Int64(osc.sessionGeneration)),
+                            "stick_x": .int(Int64(stickOffsetVector.dx)),
+                            "stick_y": .int(Int64(stickOffsetVector.dy)),
+                        ],
+                        rateLimitKey: "widget.stick.right",
+                        minInterval: 0.25
+                    )
+                }
+            } else {
+                AppLogger.shared.warn(
+                    .inputGamepad,
+                    event: "widget.input.no_osc_target",
+                    "Fixed right stick widget has no active OnScreenControls target",
+                    fields: [
+                        "source": .string("right_stick"),
+                        "widget_seq": .int(Int64(sequence)),
+                        "owner_id": .string(widgetInputOwnerId),
+                        "session_gen": .int(Int64(boundInputSessionGeneration)),
+                    ],
+                    rateLimitKey: "widget.no_osc.rstick",
+                    minInterval: 1.0
+                )
+            }
         }
         self.motionHandler?.mixOnScreenRightStickAndGyroInput(x: stickOffsetVector.dx, y: stickOffsetVector.dy)
         if !ControllerUtil.gamepadArrivalReported {ControllerUtil.gamepadArrivalReported = true}
@@ -3352,42 +3507,92 @@ protocol MagnifierOnboardingProbe: AnyObject {
         stickOffsetVector = ControllerUtil.compensated(offsetVector: CGVector(dx: targetX, dy: targetY), minOffset: minStickOffset, circulate: circulate)
 
         if !mixLeftStickInputToGyro || (self.motionHandler?.gyroMixInputStarted() != true) {
-            self.onScreenControls?.sendLeftStickTouchPadEvent(stickOffsetVector.dx, stickOffsetVector.dy)
+            if let osc = self.activeOnScreenControls {
+                osc.sendLeftStickTouchPadEvent(stickOffsetVector.dx, stickOffsetVector.dy)
+                if AppLogger.shared.configurationStore.snapshot.includeDetailedInputCoordinates {
+                    AppLogger.shared.trace(
+                        .inputGamepad,
+                        event: "widget.stick.sent",
+                        "Fixed left stick widget sent input",
+                        fields: [
+                            "side": .string("left"),
+                            "widget_seq": .int(Int64(sequence)),
+                            "osc_id": .int(Int64(osc.instanceId)),
+                            "session_gen": .int(Int64(osc.sessionGeneration)),
+                            "stick_x": .int(Int64(stickOffsetVector.dx)),
+                            "stick_y": .int(Int64(stickOffsetVector.dy)),
+                        ],
+                        rateLimitKey: "widget.stick.left",
+                        minInterval: 0.25
+                    )
+                }
+            } else {
+                AppLogger.shared.warn(
+                    .inputGamepad,
+                    event: "widget.input.no_osc_target",
+                    "Fixed left stick widget has no active OnScreenControls target",
+                    fields: [
+                        "source": .string("left_stick"),
+                        "widget_seq": .int(Int64(sequence)),
+                        "owner_id": .string(widgetInputOwnerId),
+                        "session_gen": .int(Int64(boundInputSessionGeneration)),
+                    ],
+                    rateLimitKey: "widget.no_osc.lstick",
+                    minInterval: 1.0
+                )
+            }
         }
         self.motionHandler?.mixOnScreenLeftStickAndGyroInput(x: stickOffsetVector.dx, y: stickOffsetVector.dy)
         if !ControllerUtil.gamepadArrivalReported {ControllerUtil.gamepadArrivalReported = true}
     }
      
     private func sendLeftTriggerTouchPadEvent(inputY: CGFloat){
-        self.onScreenControls?.updateLeftTrigger(UInt8(max(min(inputY,255),0)))
+        self.activeOnScreenControls?.updateLeftTrigger(UInt8(max(min(inputY,255),0)))
     }
     
     private func sendRightTriggerTouchPadEvent(inputY: CGFloat){
-        self.onScreenControls?.updateRightTrigger(UInt8(max(min(inputY,255),0)))
+        self.activeOnScreenControls?.updateRightTrigger(UInt8(max(min(inputY,255),0)))
     }
 
     //==========================================================================================================
     
     private func sendOscButtonDownEvent(oscString: String){
+        guard let osc = self.activeOnScreenControls else {
+            AppLogger.shared.warn(
+                .inputGamepad,
+                event: "widget.input.no_osc_target",
+                "Widget button down has no active OnScreenControls target",
+                fields: [
+                    "source": .string("osc_button_down"),
+                    "widget_seq": .int(Int64(sequence)),
+                    "owner_id": .string(widgetInputOwnerId),
+                    "session_gen": .int(Int64(boundInputSessionGeneration)),
+                ],
+                rateLimitKey: "widget.no_osc.btn",
+                minInterval: 1.0
+            )
+            return
+        }
         let buttonFlag = CommandManager.oscButtonMappings[oscString]
-        if buttonFlag != 0 {self.onScreenControls?.pressDownControllerButton(buttonFlag!)}
+        if buttonFlag != 0 {osc.pressDownControllerButton(buttonFlag!)}
         else {switch oscString {
         case "OSCL2", "L2", "LT":
-            self.onScreenControls?.updateLeftTrigger(0xFF)
+            osc.updateLeftTrigger(0xFF)
         case "OSCR2", "R2", "RT":
-            self.onScreenControls?.updateRightTrigger(0xFF)
+            osc.updateRightTrigger(0xFF)
         default:break
         }}
     }
     
     private func sendOscButtonUpEvent(oscString: String){
+        guard let osc = self.activeOnScreenControls else { return }
         let buttonFlag = CommandManager.oscButtonMappings[oscString]
-        if buttonFlag != 0 {self.onScreenControls?.releaseControllerButton(buttonFlag!)}
+        if buttonFlag != 0 {osc.releaseControllerButton(buttonFlag!)}
         else {switch oscString {
         case "OSCL2", "L2", "LT":
-            self.onScreenControls?.updateLeftTrigger(0x00)
+            osc.updateLeftTrigger(0x00)
         case "OSCR2", "R2", "RT":
-            self.onScreenControls?.updateRightTrigger(0x00)
+            osc.updateRightTrigger(0x00)
         default:break
         }}
     }
@@ -3417,16 +3622,20 @@ protocol MagnifierOnboardingProbe: AnyObject {
         else {return 0}
     }
     
-    private func handleButtonStringDown(_ buttonString: String) {
+    private func handleButtonStringDown(_ buttonString: String, expectedGeneration: UInt64? = nil) {
+        let targetGeneration = expectedGeneration ?? self.boundInputSessionGeneration
         let realButtonString: String
         if buttonString.contains(".") {
             realButtonString = buttonString.split(separator: ".").first.map { String($0) }!
             DispatchQueue.global().asyncAfter(deadline: .now() + Double(getMilliSecIntervalFrom(cmdString: buttonString))/1000) {
-                self.handleButtonStringUp(realButtonString)
+                self.handleButtonStringUp(realButtonString, expectedGeneration: targetGeneration)
             }
         }
         else {realButtonString = buttonString}
-        DispatchQueue.global(qos: .userInteractive).async { self.performButtonStringDown(realButtonString) }
+        DispatchQueue.global(qos: .userInteractive).async {
+            guard targetGeneration == OnScreenControls.currentInputSessionGeneration() else { return }
+            self.performButtonStringDown(realButtonString)
+        }
     }
 
     private func performButtonStringDown(_ realButtonString: String) {
@@ -3454,6 +3663,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
     
 
     private func sendComboButtonsDownEvent(comboStrings: [String]) {
+        let targetGeneration = self.boundInputSessionGeneration
         let hasUnifiedTriggerInterval = self.hasUnifiedTriggerInterval
         if hasUnifiedTriggerInterval {
             self.comboKeyTimeIntervalMs = self.getMilliSecIntervalFrom(intervalString: comboStrings.last!)
@@ -3461,13 +3671,14 @@ protocol MagnifierOnboardingProbe: AnyObject {
         if #available(iOS 13.0, *) {
             Task {
                 for cmdString in comboStrings {
+                    guard targetGeneration == OnScreenControls.currentInputSessionGeneration() else { return }
                     let isIntervalCmd = cmdString.contains("MS")
                     let triggerDelay = hasUnifiedTriggerInterval
                     ? self.comboKeyTimeIntervalMs :
                     ( isIntervalCmd ? self.getMilliSecIntervalFrom(intervalString: cmdString) : 0)
                     
                     if hasUnifiedTriggerInterval || !isIntervalCmd {
-                        self.handleButtonStringDown(cmdString)
+                        self.handleButtonStringDown(cmdString, expectedGeneration: targetGeneration)
                     }
                     
                     if cmdString != comboStrings.last {
@@ -3478,7 +3689,8 @@ protocol MagnifierOnboardingProbe: AnyObject {
         } else {
             DispatchQueue.global(qos: .userInteractive).async {
                 for comboString in comboStrings {
-                    self.handleButtonStringDown(comboString)
+                    guard targetGeneration == OnScreenControls.currentInputSessionGeneration() else { return }
+                    self.handleButtonStringDown(comboString, expectedGeneration: targetGeneration)
                     if comboString != comboStrings.last {
                         usleep(hasUnifiedTriggerInterval ? self.comboKeyTimeIntervalMs*1000 : 0) // delay xxx ms
                     }
@@ -3487,9 +3699,13 @@ protocol MagnifierOnboardingProbe: AnyObject {
         }
     }
     
-    private func handleButtonStringUp(_ buttonString: String) {
+    private func handleButtonStringUp(_ buttonString: String, expectedGeneration: UInt64? = nil) {
         if buttonString.contains(".") {return}
-        DispatchQueue.global(qos: .userInteractive).async { self.performButtonStringUp(buttonString) }
+        let targetGeneration = expectedGeneration ?? self.boundInputSessionGeneration
+        DispatchQueue.global(qos: .userInteractive).async {
+            guard targetGeneration == OnScreenControls.currentInputSessionGeneration() else { return }
+            self.performButtonStringUp(buttonString)
+        }
     }
 
     private func performButtonStringUp(_ buttonString: String) {
@@ -3506,6 +3722,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
     
 
     private func sendComboButtonsUpEvent(comboStrings: [String]) {
+        let targetGeneration = self.boundInputSessionGeneration
         let hasUnifiedTriggerInterval = self.hasUnifiedTriggerInterval
         if hasUnifiedTriggerInterval {
             self.comboKeyTimeIntervalMs = self.getMilliSecIntervalFrom(intervalString: comboStrings.last!)
@@ -3513,13 +3730,14 @@ protocol MagnifierOnboardingProbe: AnyObject {
         if #available(iOS 13.0, *) {
             Task {
                 for cmdString in comboStrings {
+                    guard targetGeneration == OnScreenControls.currentInputSessionGeneration() else { return }
                     let isIntervalCmd = cmdString.contains("MS")
                     let triggerDelay = hasUnifiedTriggerInterval
                     ? self.comboKeyTimeIntervalMs :
                     ( isIntervalCmd ? self.getMilliSecIntervalFrom(intervalString: cmdString) : 0)
                     
                     if hasUnifiedTriggerInterval || !isIntervalCmd {
-                        self.handleButtonStringUp(cmdString)
+                        self.handleButtonStringUp(cmdString, expectedGeneration: targetGeneration)
                     }
                     
                     if cmdString != comboStrings.last {
@@ -3530,9 +3748,10 @@ protocol MagnifierOnboardingProbe: AnyObject {
         } else {
             DispatchQueue.global(qos: .userInteractive).async {
                 for comboString in comboStrings {
-                    self.handleButtonStringUp(comboString)
+                    guard targetGeneration == OnScreenControls.currentInputSessionGeneration() else { return }
+                    self.handleButtonStringUp(comboString, expectedGeneration: targetGeneration)
                     if comboString != comboStrings.last {
-                        self.handleButtonStringUp(comboString)
+                        self.handleButtonStringUp(comboString, expectedGeneration: targetGeneration)
                         usleep(self.comboKeyTimeIntervalMs*1000) // delay xxx ms
                     }
                 }
@@ -4838,27 +5057,39 @@ protocol MagnifierOnboardingProbe: AnyObject {
         }
     }
     
+    private func clearRightStickTouchPadFlagImmediate() {
+        if !hasInertia {stickOffsetVector = .zero}
+        let mixRightStickInputToGyro = (oscProfile.mapGyroTo == .mapGyroToControllerStick
+                                        && oscProfile.yawPitchToRightStick)
+        if !mixRightStickInputToGyro || self.motionHandler?.gyroMixInputStarted() != true {
+            self.activeOnScreenControls?.clearRightStickTouchPadFlag()
+        }
+        self.motionHandler?.mixOnScreenRightStickAndGyroInput(x: 0, y: 0)
+    }
+
+    private func clearLeftStickTouchPadFlagImmediate() {
+        if !hasInertia {stickOffsetVector = .zero}
+        let mixLeftStickInputToGyro = (oscProfile.mapGyroTo == .mapGyroToControllerStick
+                                       && oscProfile.rollToLeftStick)
+        if !mixLeftStickInputToGyro || self.motionHandler?.gyroMixInputStarted() != true {
+            self.activeOnScreenControls?.clearLeftStickTouchPadFlag()
+        }
+        self.motionHandler?.mixOnScreenLeftStickAndGyroInput(x: 0, y: 0)
+    }
+
     private func clearRightStickTouchPadFlag(delay:TimeInterval = 0){
-        DispatchQueue.global().asyncAfter(deadline: .now() + delay){ [self] in
-            if !hasInertia {stickOffsetVector = .zero}
-            let mixRightStickInputToGyro = (oscProfile.mapGyroTo == .mapGyroToControllerStick
-                                            && oscProfile.yawPitchToRightStick)
-            if !mixRightStickInputToGyro || self.motionHandler?.gyroMixInputStarted() != true {
-                self.onScreenControls?.clearRightStickTouchPadFlag()
-            }
-            self.motionHandler?.mixOnScreenRightStickAndGyroInput(x: 0, y: 0)
+        let expectedGen = self.boundInputSessionGeneration
+        DispatchQueue.global().asyncAfter(deadline: .now() + delay){ [weak self] in
+            guard let self, self.isActiveInputWidget(expectedGeneration: expectedGen) else { return }
+            self.clearRightStickTouchPadFlagImmediate()
         }
     }
     
     private func clearLeftStickTouchPadFlag(delay:TimeInterval = 0){
-        DispatchQueue.global().asyncAfter(deadline: .now() + delay){ [self] in
-            if !hasInertia {stickOffsetVector = .zero}
-            let mixLeftStickInputToGyro = (oscProfile.mapGyroTo == .mapGyroToControllerStick
-                                           && oscProfile.rollToLeftStick)
-            if !mixLeftStickInputToGyro || self.motionHandler?.gyroMixInputStarted() != true {
-                self.onScreenControls?.clearLeftStickTouchPadFlag()
-            }
-            self.motionHandler?.mixOnScreenLeftStickAndGyroInput(x: 0, y: 0)
+        let expectedGen = self.boundInputSessionGeneration
+        DispatchQueue.global().asyncAfter(deadline: .now() + delay){ [weak self] in
+            guard let self, self.isActiveInputWidget(expectedGeneration: expectedGen) else { return }
+            self.clearLeftStickTouchPadFlagImmediate()
         }
     }
     
@@ -5017,9 +5248,9 @@ protocol MagnifierOnboardingProbe: AnyObject {
                     }
                 }
             case "LTPAD":
-                self.onScreenControls?.updateLeftTrigger(0x00)
+                self.activeOnScreenControls?.updateLeftTrigger(0x00)
             case "RTPAD":
-                self.onScreenControls?.updateRightTrigger(0x00)
+                self.activeOnScreenControls?.updateRightTrigger(0x00)
             case "WASDPAD":
                 self.stickWheelAxis.isHidden = usesStyledDirectionPad || touchPointAnchored
                 LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["W"]!,Int8(KEY_ACTION_UP), 0)
@@ -5034,11 +5265,13 @@ protocol MagnifierOnboardingProbe: AnyObject {
                 LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["DOWN_ARROW"]!,Int8(KEY_ACTION_UP), 0)
             case "DPAD":
                 self.stickWheelAxis.isHidden = usesStyledDirectionPad || touchPointAnchored
-                DispatchQueue.global().asyncAfter(deadline: .now() + 0){
-                    self.onScreenControls?.releaseControllerButton(LEFT_FLAG)
-                    self.onScreenControls?.releaseControllerButton(RIGHT_FLAG)
-                    self.onScreenControls?.releaseControllerButton(UP_FLAG)
-                    self.onScreenControls?.releaseControllerButton(DOWN_FLAG)
+                let expectedGen = self.boundInputSessionGeneration
+                DispatchQueue.global().asyncAfter(deadline: .now() + 0){ [weak self] in
+                    guard let self, self.isActiveInputWidget(expectedGeneration: expectedGen) else { return }
+                    self.activeOnScreenControls?.releaseControllerButton(LEFT_FLAG)
+                    self.activeOnScreenControls?.releaseControllerButton(RIGHT_FLAG)
+                    self.activeOnScreenControls?.releaseControllerButton(UP_FLAG)
+                    self.activeOnScreenControls?.releaseControllerButton(DOWN_FLAG)
                 }
             case "DS4TOUCH":
                 self.handleControllerTouchesUp(touches: touches)
@@ -5701,7 +5934,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
     }
     
     @objc static var enableFolderAnimation:Bool = true
-    private static func setCollection(folded:Bool, for folder:OnScreenWidgetView, exception:OnScreenWidgetView? = nil, recursive:Bool = false, isExclusiveFolderAction:Bool = false) {
+    static func setCollection(folded:Bool, for folder:OnScreenWidgetView, exception:OnScreenWidgetView? = nil, recursive:Bool = false, isExclusiveFolderAction:Bool = false) {
         guard folder.isFolder else {return}
         
         if !OnScreenWidgetView.enableFolderAnimation, folder.parentSequence == -1 {
@@ -5724,6 +5957,9 @@ protocol MagnifierOnboardingProbe: AnyObject {
                     continue
                 }
                 DispatchQueue.main.async {
+                    guard OnScreenWidgetView.mapping[widget.sequence] === widget, widget.superview != nil else {
+                        return
+                    }
                     if !OnScreenWidgetView.editMode {
                         widget.releaseActiveStreamingInputState()
                     }
@@ -5739,6 +5975,9 @@ protocol MagnifierOnboardingProbe: AnyObject {
                     UIView.animate(withDuration: duration, animations: {
                         widget.center = folder.center
                     },completion: { finished in
+                        guard OnScreenWidgetView.mapping[widget.sequence] === widget, widget.superview != nil else {
+                            return
+                        }
                         widget.isUserInteractionEnabled = FoldedWidgetInteractionPolicy.resolvedInteractionEnabled(
                             isEditMode: OnScreenWidgetView.editMode,
                             requestedFolded: folded,
@@ -5764,6 +6003,9 @@ protocol MagnifierOnboardingProbe: AnyObject {
             for sequence in folder.sequenceSet {
                 guard let widget = OnScreenWidgetView.mapping[sequence], widget != exception else {continue}
                 DispatchQueue.main.async {
+                    guard OnScreenWidgetView.mapping[widget.sequence] === widget, widget.superview != nil else {
+                        return
+                    }
                     widget.isUserInteractionEnabled = false
                     widget.capturedTouches.removeAllObjects()
                     widget.center = folder.storedCenter
@@ -6376,10 +6618,6 @@ protocol MagnifierOnboardingProbe: AnyObject {
             stickWheelLayer.removeFromSuperlayer()
             stickWheelLayerSmall.removeFromSuperlayer()
             self.inertialScroller.timer?.clean()
-            if ControllerUtil.gamepadArrivalReported {
-                self.clearLeftStickTouchPadFlag()
-                self.clearRightStickTouchPadFlag()
-            }
             self.autoTapTimer?.clean()
             self.onScreenControls = nil
         }

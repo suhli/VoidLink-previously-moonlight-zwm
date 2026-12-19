@@ -75,6 +75,7 @@ typedef NS_ENUM(NSInteger, ControllerDeviceBatteryState) {
 @property(nonatomic, assign) ControllerHardware hardware;
 @property(nonatomic, assign) BOOL hasAccelerometer;
 @property(nonatomic, assign) BOOL hasGyroscope;
+@property(nonatomic, assign, readonly) uint64_t instanceId;
 
 
 @end
