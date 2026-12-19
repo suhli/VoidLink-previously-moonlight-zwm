@@ -19,6 +19,15 @@ on:
         required: false
         default: true
         type: boolean
+      runner:
+        description: 'macOS test runner (macos-latest: GitHub public, getmac: GetMac on-demand, self-hosted: self-hosted macOS runner)'
+        required: false
+        default: 'macos-latest'
+        type: choice
+        options:
+          - macos-latest
+          - getmac
+          - self-hosted
 
 permissions:
   contents: read
@@ -103,6 +112,8 @@ jobs:
         run: |
           set -euo pipefail
           bash -n BuildScripts/build-ios-deps.sh
+          bash -n BuildScripts/check-macos-env.sh
+          bash -n BuildScripts/bootstrap-macos.sh
 
           python3 - <<'PY'
           import json
@@ -138,7 +149,7 @@ jobs:
     name: iOS Simulator XCTest & Release Build (arm64)
     needs: static-and-python-checks
     if: ${{ needs.static-and-python-checks.outputs.run_ios_tests == 'true' }}
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner == 'self-hosted' && fromJSON('["self-hosted", "macOS"]') || inputs.runner || 'macos-26' }}
     timeout-minutes: 60
 
     steps:
@@ -148,7 +159,38 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
-      - name: Select compatible Xcode 26.x
+      - name: Prepare macOS runner environment and PATH
+        shell: bash
+        env:
+          SELECTED_RUNNER: ${{ inputs.runner || 'macos-26' }}
+        run: |
+          set -euo pipefail
+
+          # Ensure Homebrew tools (cmake, python3) on Apple Silicon ARM64 runners
+          # (GitHub public, GetMac, and self-hosted macOS LaunchAgent runners) are on PATH.
+          for brew_bin in /opt/homebrew/bin /opt/homebrew/sbin; do
+            if [[ -d "$brew_bin" ]]; then
+              echo "$brew_bin" >> "$GITHUB_PATH"
+              export PATH="${brew_bin}:${PATH}"
+            fi
+          done
+
+          echo "Runner label:   ${SELECTED_RUNNER}"
+          echo "Runner name:    ${RUNNER_NAME:-unknown}"
+          echo "Host arch:      $(uname -m)"
+          echo "macOS version:  $(sw_vers -productVersion)"
+
+          if ! command -v cmake >/dev/null 2>&1; then
+            if command -v brew >/dev/null 2>&1; then
+              echo "Installing missing required tool via Homebrew: cmake"
+              HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake
+            else
+              echo "::error::Missing required tool 'cmake' and Homebrew is unavailable."
+              exit 1
+            fi
+          fi
+
+      - name: Select compatible Xcode 26+
         id: xcode
         shell: bash
         run: |
@@ -163,7 +205,8 @@ jobs:
             plist="${app}/Contents/Info.plist"
             [[ -f "$plist" ]] || continue
             ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist" 2>/dev/null || true)"
-            [[ "$ver" =~ ^26(\.|$) ]] || continue
+            ver_major="${ver%%.*}"
+            [[ "$ver_major" =~ ^[0-9]+$ && "$ver_major" -ge 26 ]] || continue
 
             is_beta=0
             app_lower="$(printf '%s' "$app" | tr '[:upper:]' '[:lower:]')"
@@ -190,13 +233,106 @@ jobs:
           shopt -u nullglob
 
           if [[ -n "$selected_xcode" ]]; then
-            sudo xcode-select -s "${selected_xcode}/Contents/Developer"
+            target_dev_dir="${selected_xcode}/Contents/Developer"
+            current_dev_dir="$(xcode-select -p 2>/dev/null || true)"
+            if [[ "$current_dev_dir" != "$target_dev_dir" ]]; then
+              if sudo -n true 2>/dev/null; then
+                sudo -n xcode-select -s "$target_dev_dir"
+              else
+                echo "Passwordless sudo unavailable; selecting Xcode via DEVELOPER_DIR=${target_dev_dir}"
+              fi
+            fi
+            export DEVELOPER_DIR="$target_dev_dir"
+            echo "DEVELOPER_DIR=${target_dev_dir}" >> "$GITHUB_ENV"
           fi
 
-          xcodebuild -version
+          xcode_version_output="$(xcodebuild -version)"
+          echo "$xcode_version_output"
+          xcode_ver_line="$(echo "$xcode_version_output" | sed -n '1p')"
+          xcode_major="$(echo "$xcode_ver_line" | sed -E 's/^Xcode ([0-9]+).*/\1/')"
+          if [[ -z "$xcode_major" || "$xcode_major" -lt 26 ]]; then
+            echo "::error::VoidLink requires Xcode 26+ (iOS 26+ SDK), found '${xcode_ver_line}'."
+            ls -ld /Applications/Xcode*.app || true
+            exit 1
+          fi
+
           sim_sdk_version="$(xcrun --sdk iphonesimulator --show-sdk-version)"
           echo "iOS Simulator SDK version: ${sim_sdk_version}"
           echo "sim_sdk_version=${sim_sdk_version}" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure Metal Toolchain is installed
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          metal_available() {
+            xcrun --sdk iphoneos metal --version >/dev/null 2>&1 || xcrun metal --version >/dev/null 2>&1
+          }
+
+          print_metal_version() {
+            xcrun --sdk iphoneos metal --version 2>/dev/null || xcrun metal --version
+          }
+
+          if metal_available; then
+            echo "Metal Toolchain already available:"
+            print_metal_version
+            exit 0
+          fi
+
+          echo "Metal Toolchain missing for selected Xcode; initializing Xcode and installing MetalToolchain..."
+          if sudo -n true 2>/dev/null; then
+            sudo -n xcodebuild -runFirstLaunch || true
+          else
+            xcodebuild -runFirstLaunch || true
+          fi
+
+          if ! metal_available; then
+            xcodebuild -downloadComponent MetalToolchain
+            xcodebuild -showComponent MetalToolchain || true
+          fi
+
+          if ! metal_available; then
+            echo "metal tool still unavailable after download; mounting downloaded MetalToolchain DMG..."
+            metal_dmg="$(ls -t /System/Library/AssetsV2/com_apple_MobileAsset_MetalToolchain/*/AssetData/Restore/*.dmg 2>/dev/null | head -n 1 || true)"
+            if [[ -n "$metal_dmg" ]]; then
+              echo "Found MetalToolchain DMG: ${metal_dmg}"
+              if sudo -n true 2>/dev/null; then
+                sudo -n mkdir -p /Library/Developer/MetalToolchain /Library/Developer/Toolchains
+                sudo -n hdiutil attach -nobrowse -readonly -mountpoint /Library/Developer/MetalToolchain "$metal_dmg" || true
+                toolchain_dir="$(find /Library/Developer/MetalToolchain -maxdepth 3 -name 'Metal.xctoolchain' -type d 2>/dev/null | head -n 1 || true)"
+                if [[ -n "$toolchain_dir" ]]; then
+                  sudo -n ln -sfn "$toolchain_dir" /Library/Developer/Toolchains/Metal.xctoolchain
+                  echo "Linked ${toolchain_dir} -> /Library/Developer/Toolchains/Metal.xctoolchain"
+                fi
+              else
+                hdiutil attach -nobrowse -readonly "$metal_dmg" || true
+              fi
+            fi
+            xcodebuild -showComponent MetalToolchain || true
+          fi
+
+          if ! metal_available; then
+            echo "Attempting export/import fallback for MetalToolchain..."
+            export_dir="$(mktemp -d)"
+            xcodebuild -downloadComponent MetalToolchain -exportPath "$export_dir" || true
+            exported_bundle="$(find "$export_dir" -maxdepth 2 -name '*.exportedBundle' -type d 2>/dev/null | head -n 1 || true)"
+            if [[ -n "$exported_bundle" ]]; then
+              if sudo -n true 2>/dev/null; then
+                sudo -n xcodebuild -importComponent MetalToolchain -importPath "$exported_bundle" || true
+              else
+                xcodebuild -importComponent MetalToolchain -importPath "$exported_bundle" || true
+              fi
+            fi
+            rm -rf "$export_dir"
+            xcodebuild -showComponent MetalToolchain || true
+          fi
+
+          if ! metal_available; then
+            echo "::error::Metal Toolchain is still unavailable after runFirstLaunch, download, DMG mount, and import fallback."
+            ls -la /Library/Developer/Toolchains /Library/Developer/MetalToolchain 2>/dev/null || true
+            exit 1
+          fi
+          print_metal_version
 
       - name: Compute iOS Simulator native dependency cache key
         id: sim_deps_key
@@ -245,7 +381,14 @@ jobs:
           xcodebuild -resolvePackageDependencies \
             -project VoidLink.xcodeproj \
             -scheme VoidLink \
-            -onlyUsePackageVersionsFromResolvedFile
+            -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
+            -onlyUsePackageVersionsFromResolvedFile || \
+          xcodebuild -resolvePackageDependencies \
+            -project VoidLink.xcodeproj \
+            -scheme VoidLink \
+            -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            -scmProvider system
 
       - name: Select available iPhone Simulator destination
         id: sim
@@ -298,6 +441,8 @@ jobs:
             -scheme VoidLink \
             -configuration Debug \
             -destination "id=${SIM_UDID}" \
+            -derivedDataPath "$PWD/build/DerivedData" \
+            -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
             -resultBundlePath build/VoidLinkTests.xcresult \
             -onlyUsePackageVersionsFromResolvedFile \
             CODE_SIGNING_ALLOWED=NO
@@ -328,6 +473,8 @@ jobs:
             -scheme VoidLink \
             -configuration Release \
             -sdk iphonesimulator \
+            -derivedDataPath "$PWD/build/DerivedData" \
+            -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
             ARCHS=arm64 \
             ONLY_ACTIVE_ARCH=YES \
             -onlyUsePackageVersionsFromResolvedFile \

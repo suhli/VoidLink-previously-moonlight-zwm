@@ -10,8 +10,8 @@
 
 | 工具 / 环境 | 要求说明 |
 | --- | --- |
-| **操作系统** | macOS（IPA 构建 CI 默认使用 GitHub-hosted `macos-latest`，并可通过 `runner` 参数切换至 GetMac 按需 Runner `getmac`；其他触发方式回退至原 `macos-26`；自动化测试 CI 使用 `macos-26`） |
-| **Xcode / iOS SDK** | **Xcode 26+** / iOS 26 SDK（`.github/workflows/build.yml` 强制校验主版本 `>= 26`；最低部署目标 `IPHONEOS_DEPLOYMENT_TARGET=14.0`） |
+| **操作系统** | macOS（IPA 构建 CI 与自动化测试 CI 均支持 GitHub Public `macos-latest`、GetMac 按需 Runner `getmac` 与自托管 `self-hosted`（路由至 `["self-hosted", "macOS"]`）；自动触发的 push/PR 测试与其他未指定 `runner` 场景默认回退至 GitHub Public `macos-26`） |
+| **Xcode / iOS SDK** | **Xcode 26+** / iOS 26+ SDK（`.github/workflows/build.yml` 与 `.github/workflows/test.yml` 均强制校验主版本 `>= 26`，兼容 Xcode 26.x / 27.x+；最低部署目标 `IPHONEOS_DEPLOYMENT_TARGET=14.0`） |
 | **CMake** | 用于编译 `SDL2` 与 `Opus`（`BuildScripts/build-ios-deps.sh` 启动时校验 `cmake` 可用） |
 | **标准命令行工具** | `bash`（兼容 macOS Bash 3.2+）、`git`、`curl`、`tar`、`shasum`、`lipo`、`nm`、`strings`、`xcrun`、`xcodebuild`、`ditto`、`zip`、`unzip` |
 | **Python 3** | 仅依赖标准库；用于 `BuildScripts/generate-app-metadata.py` 生成应用内 `BuildMetadata/` 及打包许可证。若本地缺少 `python3`，Xcode Build Phase 会打印警告并跳过生成，应用运行时回退至内置静态元数据（CI 要求 `python3` 可用并强制校验产物） |
@@ -136,7 +136,7 @@ xcodebuild -resolvePackageDependencies \
 
 ## 四、GitHub Actions CI 构建与发布流程
 
-工作流定义位于 [`.github/workflows/build.yml`](../.github/workflows/build.yml)（**Build & Release Unsigned IPA**），通过手动 `workflow_dispatch` 触发，默认运行于 GitHub 官方 `macos-latest`（可选切换至 GetMac 按需 Runner `getmac`；其他触发方式默认回退至原有 `macos-26`，超时 60 分钟，按 `inputs.version` 做并发隔离，不自动取消进行中的任务）。
+工作流定义位于 [`.github/workflows/build.yml`](../.github/workflows/build.yml)（**Build & Release Unsigned IPA**），通过手动 `workflow_dispatch` 触发，支持在 GitHub Public（`macos-latest`，默认）、GetMac 按需 Runner（`getmac`）与自托管 macOS Runner（`self-hosted`，自动路由至 `["self-hosted", "macOS"]`）之间切换（未指定时回退至 `macos-26`，超时 60 分钟，按 `inputs.version` 做并发隔离，不自动取消进行中的任务）。
 
 ### 1. 触发参数与版本号映射规则
 
@@ -144,7 +144,7 @@ xcodebuild -resolvePackageDependencies \
 | --- | --- | --- |
 | `version` | `string`（必填） | 发布版本号，不含前导 `v`（最大 64 字符），支持 2/3/4 段数字核心及可选 SemVer prerelease 后缀（如 `3.5.23`、`3.5.23.1`、`3.5.23-cus.rc1`；第 4 段数字须为 `0–999`）。 |
 | `discard_cache` | `boolean`（默认 `false`） | 设为 `true` 时丢弃/绕过原生依赖 `actions/cache`，强制重新从官方源码全量编译 4 项原生库且不写回缓存。 |
-| `runner` | `choice`（默认 `macos-latest`） | 选择 macOS 构建 Runner：`macos-latest`（GitHub 官方 Runner）或 `getmac`（GetMac Apple Silicon ARM64 按需 Runner）。工作流会自动补齐 `/opt/homebrew/bin` 到 `PATH`、按需检测 `cmake`/`gh`、通过 `DEVELOPER_DIR`（在支持免密 `sudo` 时同步 `xcode-select`）选择 Xcode 26.x，并在检测到缺失 Metal Toolchain 时自动执行 `xcodebuild -downloadComponent MetalToolchain`，无硬编码 Runner 路径。 |
+| `runner` | `choice`（默认 `macos-latest`） | 选择 macOS 构建 Runner：`macos-latest`（GitHub Public Runner）、`getmac`（GetMac Apple Silicon ARM64 按需 Runner）或 `self-hosted`（自托管 macOS Runner，工作流自动附加 `macOS` 标签路由为 `["self-hosted", "macOS"]`）。工作流会自动补齐 `/opt/homebrew/bin` 到 `PATH`、清理自托管工作区残留归档目录、按需检测 `cmake`/`gh`、通过 `DEVELOPER_DIR`（仅在支持免密 `sudo -n` 时同步 `xcode-select`）选择最高可用稳定版 Xcode `>= 26`（兼容 26.x / 27.x+），并兼容 Xcode 26/27+ Metal Toolchain 检测与自动下载，无硬编码 Runner 路径。 |
 
 iOS `Info.plist` 版本映射与 Release 规则（不修改仓库 `project.pbxproj`）：
 
@@ -167,7 +167,7 @@ iOS `Info.plist` 版本映射与 Release 规则（不修改仓库 `project.pbxpr
 
 CI 按顺序执行以下阶段：
 
-1. **检出与环境锁定**：`actions/checkout@v4`（`submodules: recursive`、`fetch-depth: 1`）→ 校验 `git submodule status --recursive` 无异常 → 解析记录 `Package.resolved` → 选取最高可用稳定版 Xcode 26.x。
+1. **检出与环境锁定**：`actions/checkout@v4`（`submodules: recursive`、`fetch-depth: 1`）→ 校验 `git submodule status --recursive` 无异常 → 解析记录 `Package.resolved` → 选取最高可用稳定版 Xcode `>= 26`（兼容 26.x / 27.x+）。
 2. **原生依赖准备与安装**：按缓存策略准备 `build/deps-ios-arm64/` → `bash BuildScripts/build-ios-deps.sh --install-only` 覆盖 `libs/` 并校验 7 个 `.a` SHA256。
 3. **脚本单测、日志策略检查与包解析**：执行 `python3 -m unittest discover -s BuildScripts/tests -p 'test_*.py' -v` 与 `python3 BuildScripts/check-logging-policy.py` → 确认 `VoidLink.xcscheme` 存在 → `-onlyUsePackageVersionsFromResolvedFile` 解析 SwiftPM。
 4. **Unsigned Archive 与完整版本注入**：执行 `xcodebuild archive`（`Release` / `iphoneos` / `arm64` / 全部签名开关禁用），注入 `MARKETING_VERSION`、`CURRENT_PROJECT_VERSION`、`VOIDLINK_RELEASE_VERSION`、`VOIDLINK_RELEASE_TAG`、`VOIDLINK_DEPS_MANIFEST`、`VOIDLINK_DEPS_SOURCE_MODE`、`VOIDLINK_XCODE_*`、`VOIDLINK_SDK_VERSION`、`GITHUB_*`。

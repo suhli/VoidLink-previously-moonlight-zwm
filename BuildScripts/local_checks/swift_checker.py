@@ -53,7 +53,7 @@ def _resolve_swift_frontend(swiftc_path: str) -> str:
     except OSError:
         pass
 
-    if is_macos():
+    if is_macos() and p.is_file() and p.name in ("swiftc", "swift"):
         xcrun_fe = _xcrun_find("swift-frontend")
         if xcrun_fe is not None:
             return str(xcrun_fe)
@@ -63,9 +63,10 @@ def _resolve_swift_frontend(swiftc_path: str) -> str:
             if dev_fe.is_file():
                 return str(dev_fe)
 
-    on_path = shutil.which(frontend_name)
-    if on_path:
-        return on_path
+    if p.is_file() and p.name in ("swiftc", "swiftc.exe", "swift", "swift.exe"):
+        on_path = shutil.which(frontend_name)
+        if on_path:
+            return on_path
 
     return swiftc_path
 

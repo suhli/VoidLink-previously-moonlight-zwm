@@ -361,11 +361,19 @@ else
   if [[ "${SKIP_SPM}" -eq 1 ]]; then
     echo "Skipped (--skip-spm)."
   else
-    run_cmd xcodebuild -resolvePackageDependencies \
+    if ! run_cmd xcodebuild -resolvePackageDependencies \
       -project "${REPO_ROOT}/VoidLink.xcodeproj" \
       -scheme VoidLink \
       -clonedSourcePackagesDirPath "${REPO_ROOT}/build/SourcePackages" \
-      -onlyUsePackageVersionsFromResolvedFile
+      -onlyUsePackageVersionsFromResolvedFile; then
+      echo "Retrying SwiftPM package resolution with -scmProvider system..."
+      run_cmd xcodebuild -resolvePackageDependencies \
+        -project "${REPO_ROOT}/VoidLink.xcodeproj" \
+        -scheme VoidLink \
+        -clonedSourcePackagesDirPath "${REPO_ROOT}/build/SourcePackages" \
+        -onlyUsePackageVersionsFromResolvedFile \
+        -scmProvider system
+    fi
   fi
 fi
 

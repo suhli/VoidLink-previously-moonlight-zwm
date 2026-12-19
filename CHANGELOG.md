@@ -11,6 +11,9 @@ Release sections below are organized by actual Git Release Tags verified on `ori
 Commits on `dev` after tag `v3.5.23-cus.rc2` (`88cf2bee`).
 
 ### Added
+- **2026-12-19 — Multi-Runner CI Support (`macos-latest` / `getmac` / `self-hosted`), Xcode 27+ & Simulator Test Fixes**:
+  - Updated `.github/workflows/build.yml` and `.github/workflows/test.yml` to support GitHub Public (`macos-latest`, fallback `macos-26`), GetMac (`getmac`), and self-hosted macOS runners (`self-hosted` routed to `["self-hosted", "macOS"]`) with `/opt/homebrew/bin` PATH setup, non-sudo `DEVELOPER_DIR` fallback, Xcode `>= 26` (including 27.x+) selection, Xcode 27+ Metal Toolchain detection, workspace-isolated `DerivedData`/`SourcePackages`, stale archive cleanup, and `-scmProvider system` SwiftPM fallback.
+  - Added missing `../libs/opus/include-iOS-Sim/opus` to `moonlight-common.xcodeproj` Simulator `HEADER_SEARCH_PATHS[sdk=iphonesimulator*]` so iOS Simulator builds and `VoidLinkTests` compile cleanly; fixed macOS `_resolve_swift_frontend` mock isolation in `BuildScripts/local_checks/swift_checker.py`, added CI runner regression tests in `BuildScripts/tests/test_build_ios_deps_script.py`, and synced `docs/BUILD.md`, `docs/DEPENDENCIES.md`, and `docs/TESTING.md`.
 - **2026-12-19 — Reusable macOS Environment Check & Idempotent Bootstrap Scripts**:
   - Added Apple Silicon-aware, Bash 3.2-compatible `BuildScripts/check-macos-env.sh` and `BuildScripts/bootstrap-macos.sh` reusing CI's Xcode 26+ detection, locked recursive submodule initialization, pinned `ast-grep` local setup, `BuildScripts/build-ios-deps.sh`, and `-onlyUsePackageVersionsFromResolvedFile` SwiftPM resolution without running blind `brew upgrade` or mutating system proxy/Keychain/Shell config.
   - Updated `docs/BUILD.md` with macOS one-step audit/bootstrap usage and added script safety regression tests in `BuildScripts/tests/test_build_ios_deps_script.py`.

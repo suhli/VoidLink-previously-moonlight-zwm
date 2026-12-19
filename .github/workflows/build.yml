@@ -13,13 +13,14 @@ on:
         default: false
         type: boolean
       runner:
-        description: 'macOS build runner (macos-latest: GitHub-hosted, getmac: GetMac on-demand)'
+        description: 'macOS build runner (macos-latest: GitHub public, getmac: GetMac on-demand, self-hosted: self-hosted macOS runner)'
         required: false
         default: 'macos-latest'
         type: choice
         options:
           - macos-latest
           - getmac
+          - self-hosted
 
 permissions:
   contents: write
@@ -31,7 +32,7 @@ concurrency:
 jobs:
   build-and-release:
     name: Build & Release Unsigned IPA
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+    runs-on: ${{ inputs.runner == 'self-hosted' && fromJSON('["self-hosted", "macOS"]') || inputs.runner || 'macos-26' }}
     timeout-minutes: 60
 
     steps:
@@ -128,7 +129,7 @@ jobs:
           set -euo pipefail
 
           # Ensure Homebrew tools (cmake, gh, python3) on Apple Silicon ARM64 runners
-          # (e.g. GetMac / GitHub macOS ARM64) are on PATH for non-login shells.
+          # (GitHub public, GetMac, and self-hosted macOS LaunchAgent runners) are on PATH.
           for brew_bin in /opt/homebrew/bin /opt/homebrew/sbin; do
             if [[ -d "$brew_bin" ]]; then
               echo "$brew_bin" >> "$GITHUB_PATH"
@@ -137,8 +138,13 @@ jobs:
           done
 
           echo "Runner label:   ${SELECTED_RUNNER}"
+          echo "Runner name:    ${RUNNER_NAME:-unknown}"
           echo "Host arch:      $(uname -m)"
           echo "macOS version:  $(sw_vers -productVersion)"
+
+          # Remove stale build outputs that may persist across runs on self-hosted runners
+          # (preserve build/deps-ios-arm64 cache directory managed by actions/cache below).
+          rm -rf "$PWD/build/VoidLink.xcarchive" "$PWD/build/ipa-staging" "$PWD/build/release" "$PWD/build/xcodebuild-archive.log"
 
           missing_tools=()
           command -v cmake >/dev/null 2>&1 || missing_tools+=(cmake)
@@ -235,7 +241,7 @@ jobs:
 
           echo "Confirmed tag and release '${RELEASE_TAG}' do not exist."
 
-      - name: Select compatible Xcode 26.x
+      - name: Select compatible Xcode 26+
         id: xcode
         shell: bash
         run: |
@@ -250,7 +256,8 @@ jobs:
             plist="${app}/Contents/Info.plist"
             [[ -f "$plist" ]] || continue
             ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist" 2>/dev/null || true)"
-            [[ "$ver" =~ ^26(\.|$) ]] || continue
+            ver_major="${ver%%.*}"
+            [[ "$ver_major" =~ ^[0-9]+$ && "$ver_major" -ge 26 ]] || continue
 
             is_beta=0
             app_lower="$(printf '%s' "$app" | tr '[:upper:]' '[:lower:]')"
@@ -299,7 +306,7 @@ jobs:
 
           xcode_major="$(echo "$xcode_ver_line" | sed -E 's/^Xcode ([0-9]+).*/\1/')"
           if [[ -z "$xcode_major" || "$xcode_major" -lt 26 ]]; then
-            echo "::error::VoidLink requires Xcode 26+ (iOS 26 SDK), found '${xcode_ver_line}'."
+            echo "::error::VoidLink requires Xcode 26+ (iOS 26+ SDK), found '${xcode_ver_line}'."
             ls -ld /Applications/Xcode*.app || true
             exit 1
           fi
@@ -318,9 +325,17 @@ jobs:
         run: |
           set -euo pipefail
 
-          if xcrun --sdk iphoneos metal --version >/dev/null 2>&1; then
+          metal_available() {
+            xcrun --sdk iphoneos metal --version >/dev/null 2>&1 || xcrun metal --version >/dev/null 2>&1
+          }
+
+          print_metal_version() {
+            xcrun --sdk iphoneos metal --version 2>/dev/null || xcrun metal --version
+          }
+
+          if metal_available; then
             echo "Metal Toolchain already available:"
-            xcrun --sdk iphoneos metal --version
+            print_metal_version
             exit 0
           fi
 
@@ -331,14 +346,14 @@ jobs:
             xcodebuild -runFirstLaunch || true
           fi
 
-          if ! xcrun --sdk iphoneos metal --version >/dev/null 2>&1; then
+          if ! metal_available; then
             xcodebuild -downloadComponent MetalToolchain
             xcodebuild -showComponent MetalToolchain || true
           fi
 
-          # Workaround for Xcode 26 headless CI runners where -downloadComponent downloads
+          # Workaround for Xcode 26+ headless CI runners where -downloadComponent downloads
           # the MobileAsset DMG without mounting/registering Metal.xctoolchain automatically.
-          if ! xcrun --sdk iphoneos metal --version >/dev/null 2>&1; then
+          if ! metal_available; then
             echo "metal tool still unavailable after download; mounting downloaded MetalToolchain DMG..."
             metal_dmg="$(ls -t /System/Library/AssetsV2/com_apple_MobileAsset_MetalToolchain/*/AssetData/Restore/*.dmg 2>/dev/null | head -n 1 || true)"
             if [[ -n "$metal_dmg" ]]; then
@@ -359,7 +374,7 @@ jobs:
           fi
 
           # Final fallback: export & import MetalToolchain bundle to register with Xcode.
-          if ! xcrun --sdk iphoneos metal --version >/dev/null 2>&1; then
+          if ! metal_available; then
             echo "Attempting export/import fallback for MetalToolchain..."
             export_dir="$(mktemp -d)"
             xcodebuild -downloadComponent MetalToolchain -exportPath "$export_dir" || true
@@ -375,11 +390,12 @@ jobs:
             xcodebuild -showComponent MetalToolchain || true
           fi
 
-          if ! xcrun --sdk iphoneos metal --version; then
+          if ! metal_available; then
             echo "::error::Metal Toolchain is still unavailable after runFirstLaunch, download, DMG mount, and import fallback."
             ls -la /Library/Developer/Toolchains /Library/Developer/MetalToolchain 2>/dev/null || true
             exit 1
           fi
+          print_metal_version
 
       - name: Compute native dependency cache key
         id: deps_key
@@ -466,13 +482,23 @@ jobs:
             exit 1
           fi
 
-          xcodebuild -list -project VoidLink.xcodeproj
-
           xcodebuild -resolvePackageDependencies \
             -project VoidLink.xcodeproj \
             -scheme VoidLink \
             -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
-            -onlyUsePackageVersionsFromResolvedFile
+            -onlyUsePackageVersionsFromResolvedFile || \
+          xcodebuild -resolvePackageDependencies \
+            -project VoidLink.xcodeproj \
+            -scheme VoidLink \
+            -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            -scmProvider system
+
+          xcodebuild -list \
+            -project VoidLink.xcodeproj \
+            -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            -disableAutomaticPackageResolution
 
       - name: Build Unsigned Release Archive (iOS arm64)
         shell: bash

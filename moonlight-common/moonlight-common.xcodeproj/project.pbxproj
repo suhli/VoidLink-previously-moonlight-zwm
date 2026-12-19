@@ -531,6 +531,7 @@
 					"moonlight-common-c/nanors/deps",
 					"moonlight-common-c/nanors/deps/obl",
 					"../libs/OpenSSL/include-iOS-Sim",
+					"../libs/opus/include-iOS-Sim/opus",
 				);
 				MACOSX_DEPLOYMENT_TARGET = "$(RECOMMENDED_MACOSX_DEPLOYMENT_TARGET)";
 				MTL_ENABLE_DEBUG_INFO = YES;
@@ -572,6 +573,7 @@
 					"moonlight-common-c/nanors/deps",
 					"moonlight-common-c/nanors/deps/obl",
 					"../libs/OpenSSL/include-iOS-Sim",
+					"../libs/opus/include-iOS-Sim/opus",
 				);
 				MACOSX_DEPLOYMENT_TARGET = "$(RECOMMENDED_MACOSX_DEPLOYMENT_TARGET)";
 				MTL_ENABLE_DEBUG_INFO = NO;
@@ -731,6 +733,7 @@
 					"moonlight-common-c/nanors/deps",
 					"moonlight-common-c/nanors/deps/obl",
 					"../libs/OpenSSL/include-iOS-Sim",
+					"../libs/opus/include-iOS-Sim/opus",
 				);
 				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
 				MACOSX_DEPLOYMENT_TARGET = "$(RECOMMENDED_MACOSX_DEPLOYMENT_TARGET)";
@@ -761,6 +764,7 @@
 					"moonlight-common-c/nanors/deps",
 					"moonlight-common-c/nanors/deps/obl",
 					"../libs/OpenSSL/include-iOS-Sim",
+					"../libs/opus/include-iOS-Sim/opus",
 				);
 				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
 				MACOSX_DEPLOYMENT_TARGET = "$(RECOMMENDED_MACOSX_DEPLOYMENT_TARGET)";

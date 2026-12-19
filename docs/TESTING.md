@@ -84,7 +84,7 @@ python3 BuildScripts/check-logging-policy.py
    ```
 3. CI 自动化分层（`.github/workflows/test.yml`）：
    - **Linux 快速检查 Job（`ubuntu-latest`）**：每次 push / PR 到 `dev` 均运行 Python 单测、`check-logging-policy.py`、`bash -n`、JSON/XML 及 EasyTier/ICP 防回退检查；
-   - **macOS Simulator XCTest Job（`macos-26`）**：按代码/测试/构建文件路径过滤触发（纯文档修改自动跳过以节省 Runner 耗时），使用独立缓存 `ios-sim-arm64-deps-v1-sdk-*`，执行全部 `VoidLinkTests`、上传 `.xcresult` 产物，并验证 iOS Simulator `Release` 编译通过。
+   - **macOS Simulator XCTest Job（默认 `macos-26`，手动 `workflow_dispatch` 可选 `macos-latest` / `getmac` / `self-hosted`）**：按代码/测试/构建文件路径过滤触发（纯文档修改自动跳过以节省 Runner 耗时），自动补齐 `/opt/homebrew/bin`、`DEVELOPER_DIR`（不强制免密 `sudo`）、Xcode `>= 26` 与 Metal Toolchain，工作区隔离 `DerivedData` / `SourcePackages` 并使用独立缓存 `ios-sim-arm64-deps-v1-sdk-*`，执行全部 `VoidLinkTests`、上传 `.xcresult` 产物，并验证 iOS Simulator `Release` 编译通过。
 
 ---
 

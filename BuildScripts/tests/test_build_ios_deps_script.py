@@ -64,6 +64,7 @@ class NativeDepsAndXCTestWiringTests(unittest.TestCase):
         self.assertEqual(text.count("("), text.count(")"))
         self.assertIn('"HEADER_SEARCH_PATHS[sdk=iphonesimulator*]"', text)
         self.assertIn("../libs/OpenSSL/include-iOS-Sim", text)
+        self.assertIn("../libs/opus/include-iOS-Sim/opus", text)
 
     def test_shared_scheme_registers_voidlink_tests_in_testables(self) -> None:
         scheme_path = REPO_ROOT / "VoidLink.xcodeproj" / "xcshareddata" / "xcschemes" / "VoidLink.xcscheme"
@@ -86,6 +87,22 @@ class NativeDepsAndXCTestWiringTests(unittest.TestCase):
         self.assertIn("xcodebuild test", text)
         self.assertIn("check-logging-policy.py", text)
         self.assertTrue(re.search(r"build/deps-ios-sim-arm64", text))
+
+    def test_ci_workflows_support_public_getmac_and_self_hosted_macos_runners(self) -> None:
+        for rel in (".github/workflows/build.yml", ".github/workflows/test.yml"):
+            text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("- macos-latest", text, f"{rel} missing macos-latest runner option")
+            self.assertIn("- getmac", text, f"{rel} missing getmac runner option")
+            self.assertIn("- self-hosted", text, f"{rel} missing self-hosted runner option")
+            self.assertIn('fromJSON(\'["self-hosted", "macOS"]\')', text, f"{rel} must scope self-hosted to macOS")
+            self.assertIn("/opt/homebrew/bin", text, f"{rel} must add /opt/homebrew/bin to PATH")
+            self.assertIn("DEVELOPER_DIR=", text, f"{rel} must fall back to DEVELOPER_DIR without passwordless sudo")
+            self.assertNotIn("sudo xcode-select -s", text, f"{rel} must guard xcode-select with sudo -n")
+            self.assertNotIn('[[ "$ver" =~ ^26', text, f"{rel} must accept Xcode 26+ (not only 26.x)")
+            self.assertIn('"$ver_major" -ge 26', text, f"{rel} must compare Xcode major version >= 26")
+            self.assertIn("xcrun metal --version", text, f"{rel} must support Xcode 27+ MetalToolchain check")
+            self.assertIn('-derivedDataPath "$PWD/build/DerivedData"', text, f"{rel} must isolate DerivedData")
+            self.assertIn('-clonedSourcePackagesDirPath "$PWD/build/SourcePackages"', text, f"{rel} must isolate SourcePackages")
 
     def test_macos_env_and_bootstrap_scripts_are_safe_and_lf(self) -> None:
         for name in ("check-macos-env.sh", "bootstrap-macos.sh"):

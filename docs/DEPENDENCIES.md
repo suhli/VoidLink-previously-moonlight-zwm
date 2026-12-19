@@ -68,7 +68,7 @@
 
 ## 二、CI 源码构建的原生依赖
 
-当前 GitHub Actions 工作流 [`.github/workflows/build.yml`](../.github/workflows/build.yml)（可选 `macos-latest` / `getmac`，其他触发方式回退 `macos-26`，均强制校验 Xcode 26.x）已通过 [`BuildScripts/build-ios-deps.sh`](../BuildScripts/build-ios-deps.sh) 将 **iOS `arm64` Release** 所需的全部 4 项原生 C/C++ 依赖改为从官方源码包构建，**最低部署目标为 `MIN_IOS_VERSION=14.0`，输出架构为单一 `arm64`（`iphoneos`）**：
+当前 GitHub Actions 工作流 [`.github/workflows/build.yml`](../.github/workflows/build.yml)（支持 GitHub Public `macos-latest` / `getmac` / `self-hosted` (`["self-hosted", "macOS"]`)，未指定时回退 `macos-26`，均强制校验 Xcode `>= 26`）已通过 [`BuildScripts/build-ios-deps.sh`](../BuildScripts/build-ios-deps.sh) 将 **iOS `arm64` Release** 所需的全部 4 项原生 C/C++ 依赖改为从官方源码包构建，**最低部署目标为 `MIN_IOS_VERSION=14.0`，输出架构为单一 `arm64`（`iphoneos`）**：
 
 | 依赖 | 固定版本 | 官方源码下载地址 | 源码归档 SHA256 | 静态库产物 | SPDX 许可证 |
 | --- | --- | --- | --- | --- | --- |

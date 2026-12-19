@@ -2807,6 +2807,32 @@
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = FRL23UV4N9;
 				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/third_party/moonlight-audio-haptics/include",
+					"$(TOOLCHAIN_DIR)/usr/include",
+					"$(PROJECT_DIR)/moonlight-common/moonlight-common-c/src",
+					"$(SDKROOT)/usr/include/libxml2/**",
+					"$(PROJECT_DIR)/libs/FFmpeg/include",
+					"$(PROJECT_DIR)/libs/SDL2/include",
+					"$(PROJECT_DIR)/libs/opus/include/opus",
+					"$(PROJECT_DIR)/libs/OpenSSL/include",
+					"$(PROJECT_DIR)/third_party/imgui",
+					"$(CONFIGURATION_TEMP_DIR)/VoidLink.build/DerivedSources/CoreDataGenerated/Limelight",
+				);
+				"HEADER_SEARCH_PATHS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/third_party/moonlight-audio-haptics/include",
+					"$(TOOLCHAIN_DIR)/usr/include",
+					"$(PROJECT_DIR)/moonlight-common/moonlight-common-c/src",
+					"$(SDKROOT)/usr/include/libxml2/**",
+					"$(PROJECT_DIR)/libs/FFmpeg/include-iOS-Sim",
+					"$(PROJECT_DIR)/libs/SDL2/include-iOS-Sim",
+					"$(PROJECT_DIR)/libs/opus/include-iOS-Sim/opus",
+					"$(PROJECT_DIR)/libs/OpenSSL/include-iOS-Sim",
+					"$(PROJECT_DIR)/third_party/imgui",
+					"$(CONFIGURATION_TEMP_DIR)/VoidLink.build/DerivedSources/CoreDataGenerated/Limelight",
+				);
 				IPHONEOS_DEPLOYMENT_TARGET = 14.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -2834,6 +2860,32 @@
 				CODE_SIGN_STYLE = Automatic;
 				DEVELOPMENT_TEAM = FRL23UV4N9;
 				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/third_party/moonlight-audio-haptics/include",
+					"$(TOOLCHAIN_DIR)/usr/include",
+					"$(PROJECT_DIR)/moonlight-common/moonlight-common-c/src",
+					"$(SDKROOT)/usr/include/libxml2/**",
+					"$(PROJECT_DIR)/libs/FFmpeg/include",
+					"$(PROJECT_DIR)/libs/SDL2/include",
+					"$(PROJECT_DIR)/libs/opus/include/opus",
+					"$(PROJECT_DIR)/libs/OpenSSL/include",
+					"$(PROJECT_DIR)/third_party/imgui",
+					"$(CONFIGURATION_TEMP_DIR)/VoidLink.build/DerivedSources/CoreDataGenerated/Limelight",
+				);
+				"HEADER_SEARCH_PATHS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/third_party/moonlight-audio-haptics/include",
+					"$(TOOLCHAIN_DIR)/usr/include",
+					"$(PROJECT_DIR)/moonlight-common/moonlight-common-c/src",
+					"$(SDKROOT)/usr/include/libxml2/**",
+					"$(PROJECT_DIR)/libs/FFmpeg/include-iOS-Sim",
+					"$(PROJECT_DIR)/libs/SDL2/include-iOS-Sim",
+					"$(PROJECT_DIR)/libs/opus/include-iOS-Sim/opus",
+					"$(PROJECT_DIR)/libs/OpenSSL/include-iOS-Sim",
+					"$(PROJECT_DIR)/third_party/imgui",
+					"$(CONFIGURATION_TEMP_DIR)/VoidLink.build/DerivedSources/CoreDataGenerated/Limelight",
+				);
 				IPHONEOS_DEPLOYMENT_TARGET = 14.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
