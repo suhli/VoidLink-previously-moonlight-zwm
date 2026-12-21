@@ -1537,22 +1537,12 @@ static NSMutableSet* hostList;
     
     LayoutOnScreenControlsViewController* layoutToolVC;
     BOOL isIPhone = ([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPhone);
-    if (isIPhone) {
-        UIStoryboard *storyboard = [UIStoryboard storyboardWithName:@"iPhone" bundle:nil];
-        layoutToolVC = [storyboard instantiateViewControllerWithIdentifier:@"LayoutOnScreenControlsViewController"];
-    }
-    else {
-        UIStoryboard *storyboard = [UIStoryboard storyboardWithName:@"iPad" bundle:nil];
-        layoutToolVC = [storyboard instantiateViewControllerWithIdentifier:@"LayoutOnScreenControlsViewController"];
-        layoutToolVC.modalPresentationStyle = UIModalPresentationFullScreen;
-    }
-    layoutToolVC.view.backgroundColor = UIColor.clearColor;
+    UIStoryboard *storyboard = [UIStoryboard storyboardWithName:(isIPhone ? @"iPhone" : @"iPad") bundle:nil];
+    layoutToolVC = [storyboard instantiateViewControllerWithIdentifier:@"LayoutOnScreenControlsViewController"];
+    layoutToolVC.preferredCanvasBackgroundColor = UIColor.clearColor;
     layoutToolVC.modalPresentationStyle = UIModalPresentationOverCurrentContext;
-    
-    
-    layoutToolVC.profileSelectorLoadingMode = ProfileSelectorLoadingModeSelectProfileFromMainFrame;
-    layoutToolVC.toolbarStackView.hidden = true;
-    layoutToolVC.toolbarRootView.hidden = true;
+    [layoutToolVC configureForPresentationMode:LayoutEditorPresentationModeMainFrameProfileSelector
+                                   loadingMode:ProfileSelectorLoadingModeSelectProfileFromMainFrame];
     
     self.gameProfileSelectorVC = layoutToolVC;
     [self presentViewController:layoutToolVC animated:false completion:^{

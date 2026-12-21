@@ -936,6 +936,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
 
 
 - (void) clearOnScreenWidgets{
+    [OnScreenWidgetView releaseAllActiveStreamingInputStates];
     [VirtualInputCleanupBridge releaseAllVirtualInputs];
     OnScreenWidgetView.isTweakingHighlight = false;
     [OnScreenWidgetView clearMappings];

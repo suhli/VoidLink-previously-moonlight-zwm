@@ -335,29 +335,23 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     VLLog(LOG_D, "ui.presentation", @"toolbox.entries.configured", @"Toolbox special entries count=%lu", (unsigned long)toolBoxViewController.specialEntries.count);
 }
 
-- (void)prepareGameProfileSelector{
+- (LayoutOnScreenControlsViewController *)instantiateLayoutControllerForPresentationMode:(LayoutEditorPresentationMode)presentationMode
+                                                                            loadingMode:(ProfileSelectorLoadingMode)loadingMode {
 #if TARGET_OS_TV
-    return;
+    return nil;
 #else
-    if(true){
-        /* sets a reference to the correct 'LayoutOnScreenControlsViewController' depending on whether the user is on an iPhone or iPad */
-        // _layoutOnScreenControlsVC = [[LayoutOnScreenControlsViewController alloc] init];
-        BOOL isIPhone = ([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPhone);
-        if (isIPhone) {
-            UIStoryboard *storyboard = [UIStoryboard storyboardWithName:@"iPhone" bundle:nil];
-            _layoutOnScreenControlsVC = [storyboard instantiateViewControllerWithIdentifier:@"LayoutOnScreenControlsViewController"];
-        }
-        else {
-            UIStoryboard *storyboard = [UIStoryboard storyboardWithName:@"iPad" bundle:nil];
-            _layoutOnScreenControlsVC = [storyboard instantiateViewControllerWithIdentifier:@"LayoutOnScreenControlsViewController"];
-            _layoutOnScreenControlsVC.modalPresentationStyle = UIModalPresentationFullScreen;
-        }
-        _layoutOnScreenControlsVC.view.backgroundColor = UIColor.clearColor;
-        _layoutOnScreenControlsVC.modalPresentationStyle = UIModalPresentationOverCurrentContext;
-    }
+    BOOL isIPhone = ([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPhone);
+    UIStoryboard *storyboard = [UIStoryboard storyboardWithName:(isIPhone ? @"iPhone" : @"iPad") bundle:nil];
+    LayoutOnScreenControlsViewController *controller =
+        [storyboard instantiateViewControllerWithIdentifier:@"LayoutOnScreenControlsViewController"];
+    // Configure presentation mode and preferred background BEFORE the controller's view ever loads
+    // so viewDidLoad never flashes editor chrome (grid, joystick divider, toolbar) during quick switch.
+    controller.preferredCanvasBackgroundColor = UIColor.clearColor;
+    controller.modalPresentationStyle = UIModalPresentationOverCurrentContext;
+    [controller configureForPresentationMode:presentationMode loadingMode:loadingMode];
+    _layoutOnScreenControlsVC = controller;
+    return controller;
 #endif
-    //NSLog(@"in osc frameview gestures: %d", (uint32_t)[self.view.gestureRecognizers count]);
-    //NSLog(@"in osc streamview gestures: %d", (uint32_t)[_streamView.gestureRecognizers count]);
 }
 
 - (void)bringUpToolboxMenu{
@@ -370,7 +364,6 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 }
 
 - (void)bringUpToolboxMenuWithoutWidgetLayoutTool:(BOOL)hideWidgetLayoutToolEntry{
-    [self prepareGameProfileSelector];
     ToolboxViewController* oldToolboxVC = toolBoxViewController;
     toolBoxViewController = [[ToolboxViewController alloc] init];
     toolBoxViewController.specialEntryDelegate = self;
@@ -823,7 +816,6 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     [self setupOverlayView];
     
     if(viewIsBeingResized) viewIsBeingResized = false;
-    else [self prepareGameProfileSelector];
     [self updateToolboxSpecialEntries];
     [self configGestures];
     [self configZoomGestureAndAddStreamView];
@@ -1416,16 +1408,14 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     [_streamView saveStreamingGameProfileChanges];
     [self->_streamView disableOnScreenControls];
     [self->_streamView clearOnScreenWidgets]; // clear all onScreenKeyboardButtons before entering edit mode
-    // Create a fresh editor for every entry, including the on-screen widget action.
-    [self prepareGameProfileSelector];
-    LayoutOnScreenControlsViewController *controller = _layoutOnScreenControlsVC;
+    // Create a fresh editor configured for editor mode BEFORE its view loads.
+    LayoutOnScreenControlsViewController *controller =
+        [self instantiateLayoutControllerForPresentationMode:LayoutEditorPresentationModeEditor
+                                                 loadingMode:ProfileSelectorLoadingModeSelectProfileFromLayoutTool];
     if (!controller) {
         [self gameProfileSelectorClosed];
         return;
     }
-    controller.quickSwitchEnabled = false;
-    controller.toolbarStackView.hidden = false;
-    controller.toolbarRootView.hidden = false;
     __weak typeof(self) weakSelf = self;
     [self presentViewController:controller animated:YES completion:^{
         typeof(self) strongSelf = weakSelf;
@@ -1439,6 +1429,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 
 - (void)openWidgetProfileTableWithPickProfile:(BOOL)pickProfile{
     ProfileSelectorLoadingMode loadingMode = pickProfile ? ProfileSelectorLoadingModePickProfile : ProfileSelectorLoadingModeSelectProfileFromStreamView;
+    LayoutEditorPresentationMode presentationMode = pickProfile ? LayoutEditorPresentationModePickProfile : LayoutEditorPresentationModeQuickProfileSwitch;
 #if TARGET_OS_TV
     ProfileSelectorViewController *controller = [[ProfileSelectorViewController alloc] init];
     controller.loadingMode = loadingMode;
@@ -1455,17 +1446,14 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     [_streamView resetTouchAndVirtualInputState];
     [_streamView saveStreamingGameProfileChanges];
     [self->_streamView disableOnScreenControls];
-    [self->_streamView clearOnScreenWidgets]; // clear all onScreenKeyboardButtons before entering edit mode
-    [self prepareGameProfileSelector];
-    LayoutOnScreenControlsViewController *controller = _layoutOnScreenControlsVC;
+    [self->_streamView clearOnScreenWidgets]; // clear all onScreenKeyboardButtons before entering preview switch
+    LayoutOnScreenControlsViewController *controller =
+        [self instantiateLayoutControllerForPresentationMode:presentationMode
+                                                 loadingMode:loadingMode];
     if (!controller) {
         [self gameProfileSelectorClosed];
         return;
     }
-    controller.quickSwitchEnabled = true;
-    controller.toolbarStackView.hidden = true;
-    controller.toolbarRootView.hidden = true;
-    controller.profileSelectorLoadingMode = loadingMode;
     __weak typeof(self) weakSelf = self;
     [self presentViewController:controller animated:NO completion:^{
         typeof(self) strongSelf = weakSelf;
@@ -1669,6 +1657,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 
 - (void)gameProfileSelectorClosed{
     // Handle the callback
+    _layoutOnScreenControlsVC = nil;
     _streamView.widgetToolOpened = false;
     OnScreenWidgetView.editMode = false;
     [self->_streamView disableOnScreenControls]; // add this to get realtime back menu working.

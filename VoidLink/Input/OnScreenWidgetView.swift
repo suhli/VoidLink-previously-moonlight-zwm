@@ -430,7 +430,31 @@ protocol MagnifierOnboardingProbe: AnyObject {
         return OnScreenWidgetView(cmdString: cmdString, buttonLabel: buttonLabel, shape: shape, profile: profile)
     }
 
-    @objc public static var mapping: [Int16:OnScreenWidgetView] = [:]
+    @objc public static var mapping: [Int16:OnScreenWidgetView] = [:] {
+        didSet {
+            for (seq, oldWidget) in oldValue where mapping[seq] !== oldWidget {
+                WidgetInputLifecycleRegistry.shared.unregisterWidget(
+                    instanceId: oldWidget.widgetInstanceId,
+                    sequence: seq
+                )
+                WidgetDelayedInputCoordinator.shared.cancelAndRelease(
+                    forWidgetInstanceId: oldWidget.widgetInstanceId,
+                    sessionGeneration: oldWidget.boundInputSessionGeneration,
+                    releaseOwnedInputs: true
+                )
+                oldWidget.stopLongPressAndAutoTapModes()
+            }
+            for (seq, newWidget) in mapping where oldValue[seq] !== newWidget {
+                WidgetInputLifecycleRegistry.shared.registerWidget(
+                    instanceId: newWidget.widgetInstanceId,
+                    sequence: seq,
+                    sessionGeneration: newWidget.boundInputSessionGeneration,
+                    isAttached: newWidget.superview != nil,
+                    isInteractive: newWidget.isEligibleForLifecycleInput
+                )
+            }
+        }
+    }
     @objc public static var isRestoringFolderStates: Bool = false
     @objc public static var deferSlideGestureDueToAutoDockRestore: Bool = false
     @objc public static var deferScreenEdgeSysGesturesDueToOnScreenWidgets: Bool = false
@@ -447,7 +471,17 @@ protocol MagnifierOnboardingProbe: AnyObject {
     }
     @objc public static func clearMappings() {
         visibilityHelperStop()
+        let previousWidgets = Array(mapping.values)
+        for widget in previousWidgets {
+            widget.stopLongPressAndAutoTapModes()
+            WidgetDelayedInputCoordinator.shared.cancelAndRelease(
+                forWidgetInstanceId: widget.widgetInstanceId,
+                sessionGeneration: widget.boundInputSessionGeneration,
+                releaseOwnedInputs: true
+            )
+        }
         mapping.removeAll()
+        WidgetInputLifecycleRegistry.shared.clearAllWidgets()
     }
     @objc public static var unfoldedExclusiveFolderSequence:Int16 = -1
     @objc public static var postExclusiveUnfoldedSequences:Set<Int16> = Set()
@@ -517,7 +551,11 @@ protocol MagnifierOnboardingProbe: AnyObject {
     
     @objc static public var editMode: Bool = false {
         didSet {
+            WidgetInputLifecycleRegistry.shared.setEditMode(editMode)
             guard oldValue != editMode else { return }
+            if editMode {
+                WidgetDelayedInputCoordinator.shared.cancelAllPendingTasks(releaseActiveSessionInputs: true)
+            }
             visibilityHelperStop(removeMaterials: false)
             refreshVisibilityMaterials()
             visibilityHelperStartIfNeeded()
@@ -544,8 +582,8 @@ protocol MagnifierOnboardingProbe: AnyObject {
     @objc public var comboButtonStrings: [String] = []
     @objc public var comboButtonStringsAfterRelease: [String] = []
     private var pressCmdString: String { String(cmdString.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)[0]) }
-    private let afterReleaseQueue = DispatchQueue(label: "VoidLink.widget.afterRelease", qos: .userInteractive)
     private var comboKeyTimeIntervalMs: UInt32 = 0
+    private var activePressContext: WidgetInputContext?
     
     @objc public var temporarilyStoredHidden: Bool = false
     
@@ -675,41 +713,152 @@ protocol MagnifierOnboardingProbe: AnyObject {
 
     let widgetInstanceId: UInt64
     private(set) var boundInputSessionGeneration: UInt64
+    private var isLifecycleInvalidated: Bool = false
 
     var widgetInputOwnerId: String {
-        "widget:g\(boundInputSessionGeneration):i\(widgetInstanceId):s\(sequence)"
+        WidgetInputContext.baseOwnerId(
+            sessionGeneration: boundInputSessionGeneration,
+            widgetInstanceId: widgetInstanceId,
+            sequence: sequence
+        )
     }
 
+    var isEligibleForLifecycleInput: Bool {
+        !isHidden && isUserInteractionEnabled && !isSuppressedByFloatingJoystick && !isLifecycleInvalidated
+    }
+
+    override var isHidden: Bool {
+        didSet {
+            WidgetInputLifecycleRegistry.shared.updateWidgetState(
+                instanceId: widgetInstanceId,
+                isInteractive: isEligibleForLifecycleInput
+            )
+        }
+    }
+
+    override var isUserInteractionEnabled: Bool {
+        didSet {
+            WidgetInputLifecycleRegistry.shared.updateWidgetState(
+                instanceId: widgetInstanceId,
+                isInteractive: isEligibleForLifecycleInput
+            )
+        }
+    }
+
+    override func willMove(toSuperview newSuperview: UIView?) {
+        super.willMove(toSuperview: newSuperview)
+        if newSuperview == nil {
+            isLifecycleInvalidated = true
+            WidgetInputLifecycleRegistry.shared.unregisterWidget(
+                instanceId: widgetInstanceId,
+                sequence: sequence
+            )
+            WidgetDelayedInputCoordinator.shared.cancelAndRelease(
+                forWidgetInstanceId: widgetInstanceId,
+                sessionGeneration: boundInputSessionGeneration,
+                releaseOwnedInputs: true
+            )
+            stopLongPressAndAutoTapModes()
+            autoTapTimer?.pause()
+            inertialScroller.timer?.pause()
+        }
+    }
+
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        if superview != nil {
+            isLifecycleInvalidated = false
+            WidgetInputLifecycleRegistry.shared.updateWidgetState(
+                instanceId: widgetInstanceId,
+                isAttached: true,
+                isInteractive: isEligibleForLifecycleInput
+            )
+        }
+    }
+
+    func captureInputContext(sourceKind: InputSourceKind? = nil) -> WidgetInputContext {
+        let resolvedKind = sourceKind ?? (comboButtonStrings.count > 1 ? .comboWidget : .normalTouch)
+        let opGen = WidgetInputLifecycleRegistry.shared.currentOperationGeneration(forWidget: widgetInstanceId)
+        return WidgetInputContext(
+            sessionGeneration: boundInputSessionGeneration,
+            widgetInstanceId: widgetInstanceId,
+            sequence: sequence,
+            operationGeneration: opGen,
+            sourceKind: resolvedKind
+        )
+    }
+
+    /// Returns the active `OnScreenControls` bound to this widget ONLY if the widget is live,
+    /// still mapped, and matches the active session generation. Never silently rebinds a stale
+    /// or detached widget onto a newer stream session.
     private var activeOnScreenControls: OnScreenControls? {
-        if let shared = OnScreenControls.shared(), shared.controllerSupport != nil {
+        guard !isLifecycleInvalidated else { return nil }
+        let currentGen = OnScreenControls.currentInputSessionGeneration()
+        guard boundInputSessionGeneration == currentGen else { return nil }
+        guard WidgetInputLifecycleRegistry.shared.activeInstanceId(forSequence: sequence) == widgetInstanceId else {
+            return nil
+        }
+        if let shared = OnScreenControls.shared(),
+           shared.controllerSupport != nil,
+           shared.sessionGeneration == currentGen {
             if self.onScreenControls !== shared {
                 self.onScreenControls = shared
-                self.boundInputSessionGeneration = shared.sessionGeneration
             }
             return shared
         }
-        if let local = self.onScreenControls, local.controllerSupport != nil {
+        if let local = self.onScreenControls,
+           local.controllerSupport != nil,
+           local.sessionGeneration == currentGen {
             return local
         }
-        return OnScreenControls.shared() ?? self.onScreenControls
+        return nil
     }
 
     private func isActiveInputWidget(expectedGeneration: UInt64) -> Bool {
-        guard expectedGeneration == OnScreenControls.currentInputSessionGeneration() else { return false }
-        guard !OnScreenWidgetView.editMode else { return false }
-        if let mapped = OnScreenWidgetView.mapping[self.sequence], mapped !== self {
-            return false
-        }
-        return true
+        let ctx = WidgetInputContext(
+            sessionGeneration: expectedGeneration,
+            widgetInstanceId: widgetInstanceId,
+            sequence: sequence,
+            operationGeneration: WidgetInputLifecycleRegistry.shared.currentOperationGeneration(forWidget: widgetInstanceId)
+        )
+        return WidgetInputLifecycleRegistry.shared.isValid(
+            context: ctx,
+            requireMatchingOperationGeneration: false
+        )
     }
 
     @objc(rebindActiveOnScreenControls:)
     static func rebindActiveOnScreenControls(_ osc: OnScreenControls?) {
         let targetGen = osc?.sessionGeneration ?? OnScreenControls.currentInputSessionGeneration()
         var reboundCount: Int64 = 0
-        for widget in OnScreenWidgetView.mapping.values {
+        for (seq, widget) in OnScreenWidgetView.mapping {
+            guard widget.superview != nil, !widget.isLifecycleInvalidated else { continue }
+            let previousGen = widget.boundInputSessionGeneration
+            if widget.onScreenControls !== osc || previousGen != targetGen {
+                // Cancel pending delayed tasks and release previous-generation owner holds before switching generation.
+                widget.stopLongPressAndAutoTapModes()
+                WidgetDelayedInputCoordinator.shared.cancelAndRelease(
+                    forWidgetInstanceId: widget.widgetInstanceId,
+                    sessionGeneration: previousGen,
+                    releaseOwnedInputs: true
+                )
+                widget.activePressContext = nil
+            }
             widget.onScreenControls = osc
             widget.boundInputSessionGeneration = targetGen
+            if WidgetInputLifecycleRegistry.shared.rebindWidget(
+                instanceId: widget.widgetInstanceId,
+                sequence: seq,
+                toSessionGeneration: targetGen
+            ) == nil {
+                WidgetInputLifecycleRegistry.shared.registerWidget(
+                    instanceId: widget.widgetInstanceId,
+                    sequence: seq,
+                    sessionGeneration: targetGen,
+                    isAttached: widget.superview != nil,
+                    isInteractive: widget.isEligibleForLifecycleInput
+                )
+            }
             reboundCount += 1
         }
         AppLogger.shared.debug(
@@ -759,6 +908,13 @@ protocol MagnifierOnboardingProbe: AnyObject {
             hostWidget: self,
             config: currentActivationConfig()
         )
+        let capturedContext = captureInputContext(sourceKind: .continuousAutoTap)
+        ctrl.isLifecycleValid = {
+            WidgetInputLifecycleRegistry.shared.isValid(
+                context: capturedContext,
+                requireMatchingOperationGeneration: false
+            )
+        }
         ctrl.onVisualStateChanged = { [weak self] mode in
             guard let self else { return }
             if mode == .locked {
@@ -777,7 +933,14 @@ protocol MagnifierOnboardingProbe: AnyObject {
         activationTouchInProgress = false
     }
 
-    @objc var isSuppressedByFloatingJoystick: Bool = false
+    @objc var isSuppressedByFloatingJoystick: Bool = false {
+        didSet {
+            WidgetInputLifecycleRegistry.shared.updateWidgetState(
+                instanceId: widgetInstanceId,
+                isInteractive: isEligibleForLifecycleInput
+            )
+        }
+    }
 
     @objc static func releaseAllActiveStreamingInputStates() {
         for widget in OnScreenWidgetView.mapping.values {
@@ -795,7 +958,21 @@ protocol MagnifierOnboardingProbe: AnyObject {
             || self.activationConsumedCurrentTouch
             || (self.buttonActivationController?.activeMode ?? .idle) != .idle
         self.stopLongPressAndAutoTapModes()
+        self.autoTapTimer?.pause()
+
+        // Always cancel this widget's own delayed tasks and release ONLY its own owned logical inputs.
+        // Never affects keys held by other widgets or replacement widgets with the same sequence.
+        WidgetInputLifecycleRegistry.shared.bumpOperationGeneration(forWidget: self.widgetInstanceId)
+        WidgetDelayedInputCoordinator.shared.cancelAndRelease(
+            forWidgetInstanceId: self.widgetInstanceId,
+            sessionGeneration: self.boundInputSessionGeneration,
+            releaseOwnedInputs: true
+        )
         VirtualInputStateManager.shared.releaseAll(forOwnerId: self.widgetInputOwnerId)
+        if let pressCtx = self.activePressContext {
+            VirtualInputStateManager.shared.releaseAll(forOwnerId: pressCtx.ownerId)
+            self.activePressContext = nil
+        }
 
         if !self.touchPadString.isEmpty {
             self.inertialScroller.timer?.pause()
@@ -836,11 +1013,12 @@ protocol MagnifierOnboardingProbe: AnyObject {
 
         self.buttonUpVisualEffect()
         if !OnScreenWidgetView.editMode {
-            let canEmitCleanupToActiveSession = self.boundInputSessionGeneration == OnScreenControls.currentInputSessionGeneration()
-                && (OnScreenWidgetView.mapping[self.sequence] == nil || OnScreenWidgetView.mapping[self.sequence] === self)
-            if self.widgetType == .button && !self.comboButtonStrings.isEmpty && ControllerUtil.gamepadArrivalReported && canEmitCleanupToActiveSession {
-                self.sendComboButtonsUpEvent(comboStrings: self.comboButtonStrings)
-            }
+            // Only the currently mapped, active widget in the current session may emit direct
+            // unscoped stick/hardware cleanup events; detached/replaced widgets must never clear
+            // inputs held by a replacement widget or newer session.
+            let canEmitCleanupToActiveSession = !self.isLifecycleInvalidated
+                && self.boundInputSessionGeneration == OnScreenControls.currentInputSessionGeneration()
+                && OnScreenWidgetView.mapping[self.sequence] === self
             if self.functionalButtonString == "PUSHTOTALK" && wasLogicallyDown {
                 MicHandler.sharedInstance?.setMicMuted(true)
 #if !os(tvOS)
@@ -862,32 +1040,14 @@ protocol MagnifierOnboardingProbe: AnyObject {
                     }
                     self.setHiddenForStickWheelLayer(hidden: true)
                     if self.widgetType == .touchPad { self.resetStickIndicator() }
-                case "LTPAD":
-                    osc?.updateLeftTrigger(0x00)
-                case "RTPAD":
-                    osc?.updateRightTrigger(0x00)
+                case "LTPAD", "RTPAD":
+                    break
                 case "WASDPAD":
                     self.stickWheelAxis.isHidden = usesStyledDirectionPad || touchPointAnchored
-                    if canEmitCleanupToActiveSession {
-                        LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["W"]!, Int8(KEY_ACTION_UP), 0)
-                        LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["A"]!, Int8(KEY_ACTION_UP), 0)
-                        LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["S"]!, Int8(KEY_ACTION_UP), 0)
-                        LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["D"]!, Int8(KEY_ACTION_UP), 0)
-                    }
                 case "ARROWPAD":
                     self.stickWheelAxis.isHidden = usesStyledDirectionPad || touchPointAnchored
-                    if canEmitCleanupToActiveSession {
-                        LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["LEFT_ARROW"]!, Int8(KEY_ACTION_UP), 0)
-                        LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["RIGHT_ARROW"]!, Int8(KEY_ACTION_UP), 0)
-                        LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["UP_ARROW"]!, Int8(KEY_ACTION_UP), 0)
-                        LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["DOWN_ARROW"]!, Int8(KEY_ACTION_UP), 0)
-                    }
                 case "DPAD":
                     self.stickWheelAxis.isHidden = usesStyledDirectionPad || touchPointAnchored
-                    osc?.releaseControllerButton(LEFT_FLAG)
-                    osc?.releaseControllerButton(RIGHT_FLAG)
-                    osc?.releaseControllerButton(UP_FLAG)
-                    osc?.releaseControllerButton(DOWN_FLAG)
                 case "MAGNIFIER":
                     self.functionalWidgetDelegate?.setMagnifierViewportInteractionEnabled(false)
                 default:
@@ -1507,20 +1667,33 @@ protocol MagnifierOnboardingProbe: AnyObject {
     // ======================================================================================================
     @objc public func setupAutoTapTimer() {
         if self.widgetType == WidgetTypeEnum.button, autoTapInterval >= OnScreenWidgetView.MinAutotapInterval {
-            self.autoTapTimer = SafeTimer(interval:0.001 * Double(autoTapInterval)) {
-                // print("timer instance \(Unmanaged.passUnretained(self.autoTapTimer!).toOpaque()), \(CACurrentMediaTime())")
-                if self.autoTapRepeats > 0 {
-                    self.autoTapCount += 1
-                    if self.autoTapCount >= self.autoTapRepeats {
+            self.autoTapTimer = SafeTimer(interval:0.001 * Double(autoTapInterval)) { [weak self] in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    let ctx = self.captureInputContext()
+                    guard WidgetInputLifecycleRegistry.shared.isValid(context: ctx, requireMatchingOperationGeneration: false) else {
                         self.autoTapTimer?.pause()
-                        if self.buttonMode == .tapToToggle {
-                            self.tapToToggleFlag = !self.tapToToggleFlag
+                        return
+                    }
+                    if self.autoTapRepeats > 0 {
+                        self.autoTapCount += 1
+                        if self.autoTapCount >= self.autoTapRepeats {
+                            self.autoTapTimer?.pause()
+                            if self.buttonMode == .tapToToggle {
+                                self.tapToToggleFlag = !self.tapToToggleFlag
+                            }
                         }
                     }
-                }
-                self.handleButtonDown()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) {
-                    self.handleButtonUp()
+                    self.handleButtonDown()
+                    let pressCtx = self.activePressContext ?? ctx
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) { [weak self] in
+                        guard let self else { return }
+                        if WidgetInputLifecycleRegistry.shared.isValid(context: pressCtx, requireMatchingOperationGeneration: false) {
+                            self.handleButtonUp()
+                        } else {
+                            WidgetDelayedInputCoordinator.shared.scheduleComboUp(commands: self.comboButtonStrings, context: pressCtx)
+                        }
+                    }
                 }
             }
         }
@@ -2785,10 +2958,13 @@ protocol MagnifierOnboardingProbe: AnyObject {
                     else {sendComboButtonsUpEvent(comboStrings: [comboButtonStrings[0]])}
                 case .toggle :
                     if directionPadTouchBegan {break}
-                    sendComboButtonsDownEvent(comboStrings: [comboButtonStrings[0]])
-                    DispatchQueue.global().asyncAfter(deadline: .now() + 0.025) {
-                        self.sendComboButtonsUpEvent(comboStrings: [self.comboButtonStrings[0]])
-                    }
+                    let toggleCtx = self.captureInputContext()
+                    WidgetDelayedInputCoordinator.shared.scheduleTimedPulse(
+                        commands: [self.comboButtonStrings[0]],
+                        holdDuration: 0.025,
+                        context: toggleCtx,
+                        excludeMouseButtons: self.functionalButtonString == "ABSTCHDRAG"
+                    )
                 }
                 self.sprintSign.isHidden = usesStyledDirectionPad || !isInSprintMode
                 if !directionPadTouchBegan, isInSprintMode, vibrationOn {
@@ -2804,10 +2980,13 @@ protocol MagnifierOnboardingProbe: AnyObject {
                     else {sendComboButtonsUpEvent(comboStrings: [comboButtonStrings[1]])}
                 case .toggle :
                     if directionPadTouchBegan {break}
-                    sendComboButtonsDownEvent(comboStrings: [comboButtonStrings[1]])
-                    DispatchQueue.global().asyncAfter(deadline: .now() + 0.025) {
-                        self.sendComboButtonsUpEvent(comboStrings: [self.comboButtonStrings[1]])
-                    }
+                    let toggleCtx = self.captureInputContext()
+                    WidgetDelayedInputCoordinator.shared.scheduleTimedPulse(
+                        commands: [self.comboButtonStrings[1]],
+                        holdDuration: 0.025,
+                        context: toggleCtx,
+                        excludeMouseButtons: self.functionalButtonString == "ABSTCHDRAG"
+                    )
                 }
                 self.walkSign.isHidden = usesStyledDirectionPad || !isInWalkMode
                 if !directionPadTouchBegan, isInWalkMode, vibrationOn {
@@ -2849,6 +3028,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
         
         if pressedButtonMask != previousButtonMask || directionPadTouchBegan {
             directionPadTouchBegan = false
+            let padSource = self.captureInputContext(sourceKind: .normalTouch).inputSourceToken
             let dpadOSC = (touchPadString == "DPAD") ? self.activeOnScreenControls : nil
             if touchPadString == "DPAD" && dpadOSC == nil {
                 AppLogger.shared.warn(
@@ -2858,84 +3038,54 @@ protocol MagnifierOnboardingProbe: AnyObject {
                     fields: [
                         "source": .string("dpad"),
                         "widget_seq": .int(Int64(sequence)),
-                        "owner_id": .string(widgetInputOwnerId),
+                        "owner_id": .string(padSource.ownerId),
                         "session_gen": .int(Int64(boundInputSessionGeneration)),
                     ],
                     rateLimitKey: "widget.no_osc.dpad",
                     minInterval: 1.0
                 )
             }
-            if(pressedButtonMask & Direction.up.rawValue == Direction.up.rawValue) {
-                showLrudDirectionIndicator(with: upIndicator)
-                switch touchPadString {
-                case "WASDPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["W"]!,Int8(KEY_ACTION_DOWN), 0)
-                case "ARROWPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["UP_ARROW"]!,Int8(KEY_ACTION_DOWN), 0)
-                case "DPAD": dpadOSC?.pressDownControllerButton(UP_FLAG)
-                default: break
+            let setDirection: (LogicalInputKey, Bool) -> Void = { key, down in
+                if down {
+                    VirtualInputStateManager.shared.press(key, source: padSource)
+                } else {
+                    VirtualInputStateManager.shared.release(key, source: padSource)
                 }
             }
-            else{
-                self.upIndicator.isHidden = true
-                switch touchPadString {
-                case "WASDPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["W"]!,Int8(KEY_ACTION_UP), 0)
-                case "ARROWPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["UP_ARROW"]!,Int8(KEY_ACTION_UP), 0)
-                case "DPAD": dpadOSC?.releaseControllerButton(UP_FLAG)
-                default: break
-                }
+            let upDown = (pressedButtonMask & Direction.up.rawValue) == Direction.up.rawValue
+            if upDown { showLrudDirectionIndicator(with: upIndicator) } else { self.upIndicator.isHidden = true }
+            switch touchPadString {
+            case "WASDPAD": setDirection(.keyboardKey(Int16(CommandManager.keyboardButtonMappings["W"]!)), upDown)
+            case "ARROWPAD": setDirection(.keyboardKey(Int16(CommandManager.keyboardButtonMappings["UP_ARROW"]!)), upDown)
+            case "DPAD": if dpadOSC != nil || !upDown { setDirection(.gamepadButton(Int32(UP_FLAG)), upDown) }
+            default: break
             }
-            if(pressedButtonMask & Direction.down.rawValue == Direction.down.rawValue){
-                showLrudDirectionIndicator(with: downIndicator)
-                switch touchPadString {
-                case "WASDPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["S"]!,Int8(KEY_ACTION_DOWN), 0)
-                case "ARROWPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["DOWN_ARROW"]!,Int8(KEY_ACTION_DOWN), 0)
-                case "DPAD": dpadOSC?.pressDownControllerButton(DOWN_FLAG)
-                default: break
-                }
+
+            let downDown = (pressedButtonMask & Direction.down.rawValue) == Direction.down.rawValue
+            if downDown { showLrudDirectionIndicator(with: downIndicator) } else { self.downIndicator.isHidden = true }
+            switch touchPadString {
+            case "WASDPAD": setDirection(.keyboardKey(Int16(CommandManager.keyboardButtonMappings["S"]!)), downDown)
+            case "ARROWPAD": setDirection(.keyboardKey(Int16(CommandManager.keyboardButtonMappings["DOWN_ARROW"]!)), downDown)
+            case "DPAD": if dpadOSC != nil || !downDown { setDirection(.gamepadButton(Int32(DOWN_FLAG)), downDown) }
+            default: break
             }
-            else{
-                self.downIndicator.isHidden = true
-                switch touchPadString {
-                case "WASDPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["S"]!,Int8(KEY_ACTION_UP), 0)
-                case "ARROWPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["DOWN_ARROW"]!,Int8(KEY_ACTION_UP), 0)
-                case "DPAD": dpadOSC?.releaseControllerButton(DOWN_FLAG)
-                default: break
-                }
+
+            let leftDown = (pressedButtonMask & Direction.left.rawValue) == Direction.left.rawValue
+            if leftDown { showLrudDirectionIndicator(with: leftIndicator) } else { self.leftIndicator.isHidden = true }
+            switch touchPadString {
+            case "WASDPAD": setDirection(.keyboardKey(Int16(CommandManager.keyboardButtonMappings["A"]!)), leftDown)
+            case "ARROWPAD": setDirection(.keyboardKey(Int16(CommandManager.keyboardButtonMappings["LEFT_ARROW"]!)), leftDown)
+            case "DPAD": if dpadOSC != nil || !leftDown { setDirection(.gamepadButton(Int32(LEFT_FLAG)), leftDown) }
+            default: break
             }
-            if(pressedButtonMask & Direction.left.rawValue == Direction.left.rawValue){
-                showLrudDirectionIndicator(with: leftIndicator)
-                switch touchPadString {
-                case "WASDPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["A"]!,Int8(KEY_ACTION_DOWN), 0)
-                case "ARROWPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["LEFT_ARROW"]!,Int8(KEY_ACTION_DOWN), 0)
-                case "DPAD": dpadOSC?.pressDownControllerButton(LEFT_FLAG)
-                default: break
-                }
-            }
-            else{
-                self.leftIndicator.isHidden = true
-                switch touchPadString {
-                case "WASDPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["A"]!,Int8(KEY_ACTION_UP), 0)
-                case "ARROWPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["LEFT_ARROW"]!,Int8(KEY_ACTION_UP), 0)
-                case "DPAD": dpadOSC?.releaseControllerButton(LEFT_FLAG)
-                default: break
-                }
-            }
-            if(pressedButtonMask & Direction.right.rawValue == Direction.right.rawValue){
-                showLrudDirectionIndicator(with: rightIndicator)
-                switch touchPadString {
-                case "WASDPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["D"]!,Int8(KEY_ACTION_DOWN), 0)
-                case "ARROWPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["RIGHT_ARROW"]!,Int8(KEY_ACTION_DOWN), 0)
-                case "DPAD": dpadOSC?.pressDownControllerButton(RIGHT_FLAG)
-                default: break
-                }
-            }
-            else{
-                self.rightIndicator.isHidden = true
-                switch touchPadString {
-                case "WASDPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["D"]!,Int8(KEY_ACTION_UP), 0)
-                case "ARROWPAD": LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["RIGHT_ARROW"]!,Int8(KEY_ACTION_UP), 0)
-                case "DPAD": dpadOSC?.releaseControllerButton(RIGHT_FLAG)
-                default: break
-                }
+
+            let rightDown = (pressedButtonMask & Direction.right.rawValue) == Direction.right.rawValue
+            if rightDown { showLrudDirectionIndicator(with: rightIndicator) } else { self.rightIndicator.isHidden = true }
+            switch touchPadString {
+            case "WASDPAD": setDirection(.keyboardKey(Int16(CommandManager.keyboardButtonMappings["D"]!)), rightDown)
+            case "ARROWPAD": setDirection(.keyboardKey(Int16(CommandManager.keyboardButtonMappings["RIGHT_ARROW"]!)), rightDown)
+            case "DPAD": if dpadOSC != nil || !rightDown { setDirection(.gamepadButton(Int32(RIGHT_FLAG)), rightDown) }
+            default: break
             }
         }
         
@@ -3007,9 +3157,14 @@ protocol MagnifierOnboardingProbe: AnyObject {
     //mousepad-trackball behavior========================================================
     private func startTrackballMomentum() {
         // stopTrackballMomentum()
-        
+        let inertiaCtx = self.captureInputContext()
         if self.inertialScroller.handler == nil {
-            self.inertialScroller.handler = {
+            self.inertialScroller.handler = { [weak self] in
+                guard let self else { return }
+                guard WidgetInputLifecycleRegistry.shared.isValid(context: inertiaCtx, requireMatchingOperationGeneration: false) else {
+                    self.inertialScroller.timer?.pause()
+                    return
+                }
                 LiSendMouseMoveEvent(
                     Int16(self.inertialScroller.vector.dx*1.7),
                     Int16(self.inertialScroller.vector.dy*1.7)
@@ -3238,13 +3393,27 @@ protocol MagnifierOnboardingProbe: AnyObject {
         }
         if !OnScreenWidgetView.editMode {
             let doubleTapButtonState = self.doubleTapButtonDown
-            DispatchQueue.main.asyncAfter(deadline: .now() + (self.hasDisplacementBasedStickPad ? 0.02 : 0)) {
+            let capturedUpContext = self.activePressContext ?? self.captureInputContext()
+            self.activePressContext = nil
+            let releaseDelay = self.hasDisplacementBasedStickPad ? 0.02 : 0
+            if releaseDelay > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + releaseDelay) { [weak self] in
+                    guard let self else { return }
+                    if self.widgetType == .touchPad, self.hasUnifiedDoubleTapButton {
+                        self.handleTouchpadDoubleTapButtonUpEvent(state: doubleTapButtonState)
+                    } else {
+                        self.sendComboButtonsUpEvent(comboStrings: self.comboButtonStrings, context: capturedUpContext)
+                        if WidgetInputLifecycleRegistry.shared.isValid(context: capturedUpContext, requireMatchingOperationGeneration: false) {
+                            self.sendButtonActionsAfterRelease(context: capturedUpContext)
+                        }
+                    }
+                }
+            } else {
                 if self.widgetType == .touchPad, self.hasUnifiedDoubleTapButton {
                     self.handleTouchpadDoubleTapButtonUpEvent(state: doubleTapButtonState)
-                }
-                else {
-                    self.sendComboButtonsUpEvent(comboStrings: self.comboButtonStrings)
-                    self.sendButtonActionsAfterRelease()
+                } else {
+                    self.sendComboButtonsUpEvent(comboStrings: self.comboButtonStrings, context: capturedUpContext)
+                    self.sendButtonActionsAfterRelease(context: capturedUpContext)
                 }
             }
         }
@@ -3448,6 +3617,63 @@ protocol MagnifierOnboardingProbe: AnyObject {
     
     
     //=========================================send on screen controller stick/trigger events
+    private func dispatchSerialStickMove(
+        isLeft: Bool,
+        weightedX: CGFloat,
+        weightedY: CGFloat,
+        circulate: Bool
+    ) {
+        let targetX = self.weightedTouchInputToStickOffset(input: weightedX)
+        let targetY = -self.weightedTouchInputToStickOffset(input: weightedY)
+        let compensated = ControllerUtil.compensated(
+            offsetVector: CGVector(dx: targetX, dy: targetY),
+            minOffset: self.minStickOffset,
+            circulate: circulate
+        )
+        self.stickOffsetVector = compensated
+
+        let ctx = self.captureInputContext(sourceKind: .normalTouch)
+        let capturedOSC = self.activeOnScreenControls
+        let capturedMotion = self.motionHandler
+        let mixToGyro = isLeft
+            ? (oscProfile.mapGyroTo == .mapGyroToControllerStick && oscProfile.rollToLeftStick)
+            : (oscProfile.mapGyroTo == .mapGyroToControllerStick && oscProfile.yawPitchToRightStick)
+
+        WidgetDelayedInputCoordinator.shared.scheduleGuardedAction(after: 0, context: ctx) {
+            if !mixToGyro || capturedMotion?.gyroMixInputStarted() != true {
+                if let osc = capturedOSC {
+                    if isLeft {
+                        osc.sendLeftStickTouchPadEvent(compensated.dx, compensated.dy)
+                    } else {
+                        osc.sendRightStickTouchPadEvent(compensated.dx, compensated.dy)
+                    }
+                } else {
+                    AppLogger.shared.warn(
+                        .inputGamepad,
+                        event: "widget.input.no_osc_target",
+                        isLeft ? "Fixed left stick widget has no active OnScreenControls target" : "Fixed right stick widget has no active OnScreenControls target",
+                        fields: [
+                            "source": .string(isLeft ? "left_stick" : "right_stick"),
+                            "widget_seq": .int(Int64(ctx.sequence)),
+                            "owner_id": .string(ctx.ownerId),
+                            "session_gen": .int(Int64(ctx.sessionGeneration)),
+                        ],
+                        rateLimitKey: isLeft ? "widget.no_osc.lstick" : "widget.no_osc.rstick",
+                        minInterval: 1.0
+                    )
+                }
+            }
+            if isLeft {
+                capturedMotion?.mixOnScreenLeftStickAndGyroInput(x: compensated.dx, y: compensated.dy)
+            } else {
+                capturedMotion?.mixOnScreenRightStickAndGyroInput(x: compensated.dx, y: compensated.dy)
+            }
+            if !ControllerUtil.gamepadArrivalReported {
+                ControllerUtil.gamepadArrivalReported = true
+            }
+        }
+    }
+
     private func sendRightStickTouchPadEvent(weightedTouchX: CGFloat, weightedTouchY: CGFloat, circulate: Bool=false){
         let targetX = self.weightedTouchInputToStickOffset(input: weightedTouchX)
         let targetY = -self.weightedTouchInputToStickOffset(input: weightedTouchY)
@@ -3547,11 +3773,15 @@ protocol MagnifierOnboardingProbe: AnyObject {
     }
      
     private func sendLeftTriggerTouchPadEvent(inputY: CGFloat){
-        self.activeOnScreenControls?.updateLeftTrigger(UInt8(max(min(inputY,255),0)))
+        let value = UInt8(max(min(inputY, 255), 0))
+        let source = self.captureInputContext(sourceKind: .normalTouch).inputSourceToken
+        VirtualInputStateManager.shared.setAnalogTrigger(value, isLeft: true, source: source)
     }
     
     private func sendRightTriggerTouchPadEvent(inputY: CGFloat){
-        self.activeOnScreenControls?.updateRightTrigger(UInt8(max(min(inputY,255),0)))
+        let value = UInt8(max(min(inputY, 255), 0))
+        let source = self.captureInputContext(sourceKind: .normalTouch).inputSourceToken
+        VirtualInputStateManager.shared.setAnalogTrigger(value, isLeft: false, source: source)
     }
 
     //==========================================================================================================
@@ -3622,172 +3852,51 @@ protocol MagnifierOnboardingProbe: AnyObject {
         else {return 0}
     }
     
-    private func handleButtonStringDown(_ buttonString: String, expectedGeneration: UInt64? = nil) {
-        let targetGeneration = expectedGeneration ?? self.boundInputSessionGeneration
-        let realButtonString: String
-        if buttonString.contains(".") {
-            realButtonString = buttonString.split(separator: ".").first.map { String($0) }!
-            DispatchQueue.global().asyncAfter(deadline: .now() + Double(getMilliSecIntervalFrom(cmdString: buttonString))/1000) {
-                self.handleButtonStringUp(realButtonString, expectedGeneration: targetGeneration)
-            }
-        }
-        else {realButtonString = buttonString}
-        DispatchQueue.global(qos: .userInteractive).async {
-            guard targetGeneration == OnScreenControls.currentInputSessionGeneration() else { return }
-            self.performButtonStringDown(realButtonString)
-        }
-    }
-
-    private func performButtonStringDown(_ realButtonString: String) {
-        if CommandManager.mouseButtonMappings.keys.contains(realButtonString), self.functionalButtonString != "ABSTCHDRAG" {
-            let button = Int32(CommandManager.mouseButtonMappings[realButtonString]!)
-            if abs(button) == 0xFF {
-                LiSendScrollEvent(button > 0 ? 3 : -3)
-                return
-            }
-        }
-        if let key = VirtualInputStateManager.logicalKey(forCommandToken: realButtonString) {
-            if case .mouseButton = key, self.functionalButtonString == "ABSTCHDRAG" {
-                return
-            }
-            let kind: InputSourceKind = self.comboButtonStrings.count > 1 ? .comboWidget : .normalTouch
-            let source = InputSourceToken(kind: kind, ownerId: self.widgetInputOwnerId)
-            VirtualInputStateManager.shared.press(key, source: source)
-            return
-        }
-        if CommandManager.oscButtonMappings.keys.contains(realButtonString) {
-            self.sendOscButtonDownEvent(oscString: realButtonString)
-            if !ControllerUtil.gamepadArrivalReported { ControllerUtil.gamepadArrivalReported = true }
-        }
-    }
-    
-
     private func sendComboButtonsDownEvent(comboStrings: [String]) {
-        let targetGeneration = self.boundInputSessionGeneration
-        let hasUnifiedTriggerInterval = self.hasUnifiedTriggerInterval
-        if hasUnifiedTriggerInterval {
-            self.comboKeyTimeIntervalMs = self.getMilliSecIntervalFrom(intervalString: comboStrings.last!)
+        guard !OnScreenWidgetView.editMode, !comboStrings.isEmpty else { return }
+        if hasUnifiedTriggerInterval, let last = comboStrings.last {
+            self.comboKeyTimeIntervalMs = ComboCommandParser.parseMilliseconds(fromIntervalToken: last)
         }
-        if #available(iOS 13.0, *) {
-            Task {
-                for cmdString in comboStrings {
-                    guard targetGeneration == OnScreenControls.currentInputSessionGeneration() else { return }
-                    let isIntervalCmd = cmdString.contains("MS")
-                    let triggerDelay = hasUnifiedTriggerInterval
-                    ? self.comboKeyTimeIntervalMs :
-                    ( isIntervalCmd ? self.getMilliSecIntervalFrom(intervalString: cmdString) : 0)
-                    
-                    if hasUnifiedTriggerInterval || !isIntervalCmd {
-                        self.handleButtonStringDown(cmdString, expectedGeneration: targetGeneration)
-                    }
-                    
-                    if cmdString != comboStrings.last {
-                        try? await Task.sleep(nanoseconds: UInt64(triggerDelay)*1_000_000)
-                    }
-                }
-            }
-        } else {
-            DispatchQueue.global(qos: .userInteractive).async {
-                for comboString in comboStrings {
-                    guard targetGeneration == OnScreenControls.currentInputSessionGeneration() else { return }
-                    self.handleButtonStringDown(comboString, expectedGeneration: targetGeneration)
-                    if comboString != comboStrings.last {
-                        usleep(hasUnifiedTriggerInterval ? self.comboKeyTimeIntervalMs*1000 : 0) // delay xxx ms
-                    }
-                }
-            }
-        }
-    }
-    
-    private func handleButtonStringUp(_ buttonString: String, expectedGeneration: UInt64? = nil) {
-        if buttonString.contains(".") {return}
-        let targetGeneration = expectedGeneration ?? self.boundInputSessionGeneration
-        DispatchQueue.global(qos: .userInteractive).async {
-            guard targetGeneration == OnScreenControls.currentInputSessionGeneration() else { return }
-            self.performButtonStringUp(buttonString)
-        }
+        let ctx = self.captureInputContext(sourceKind: comboStrings.count > 1 ? .comboWidget : .normalTouch)
+        self.activePressContext = ctx
+        WidgetDelayedInputCoordinator.shared.scheduleComboDown(
+            commands: comboStrings,
+            context: ctx,
+            excludeMouseButtons: self.functionalButtonString == "ABSTCHDRAG"
+        )
     }
 
-    private func performButtonStringUp(_ buttonString: String) {
-        if let key = VirtualInputStateManager.logicalKey(forCommandToken: buttonString) {
-            let kind: InputSourceKind = self.comboButtonStrings.count > 1 ? .comboWidget : .normalTouch
-            let source = InputSourceToken(kind: kind, ownerId: self.widgetInputOwnerId)
-            VirtualInputStateManager.shared.release(key, source: source)
-            return
+    private func sendComboButtonsUpEvent(comboStrings: [String], context: WidgetInputContext? = nil) {
+        guard !comboStrings.isEmpty else { return }
+        if hasUnifiedTriggerInterval, let last = comboStrings.last {
+            self.comboKeyTimeIntervalMs = ComboCommandParser.parseMilliseconds(fromIntervalToken: last)
         }
-        if CommandManager.oscButtonMappings.keys.contains(buttonString) {
-            self.sendOscButtonUpEvent(oscString: buttonString)
-        }
+        let ctx = context ?? self.activePressContext ?? self.captureInputContext(sourceKind: comboStrings.count > 1 ? .comboWidget : .normalTouch)
+        WidgetDelayedInputCoordinator.shared.scheduleComboUp(
+            commands: comboStrings,
+            context: ctx
+        )
     }
-    
 
-    private func sendComboButtonsUpEvent(comboStrings: [String]) {
-        let targetGeneration = self.boundInputSessionGeneration
-        let hasUnifiedTriggerInterval = self.hasUnifiedTriggerInterval
-        if hasUnifiedTriggerInterval {
-            self.comboKeyTimeIntervalMs = self.getMilliSecIntervalFrom(intervalString: comboStrings.last!)
-        }
-        if #available(iOS 13.0, *) {
-            Task {
-                for cmdString in comboStrings {
-                    guard targetGeneration == OnScreenControls.currentInputSessionGeneration() else { return }
-                    let isIntervalCmd = cmdString.contains("MS")
-                    let triggerDelay = hasUnifiedTriggerInterval
-                    ? self.comboKeyTimeIntervalMs :
-                    ( isIntervalCmd ? self.getMilliSecIntervalFrom(intervalString: cmdString) : 0)
-                    
-                    if hasUnifiedTriggerInterval || !isIntervalCmd {
-                        self.handleButtonStringUp(cmdString, expectedGeneration: targetGeneration)
-                    }
-                    
-                    if cmdString != comboStrings.last {
-                        try? await Task.sleep(nanoseconds: UInt64(triggerDelay)*1_000_000)
-                    }
-                }
-            }
-        } else {
-            DispatchQueue.global(qos: .userInteractive).async {
-                for comboString in comboStrings {
-                    guard targetGeneration == OnScreenControls.currentInputSessionGeneration() else { return }
-                    self.handleButtonStringUp(comboString, expectedGeneration: targetGeneration)
-                    if comboString != comboStrings.last {
-                        self.handleButtonStringUp(comboString, expectedGeneration: targetGeneration)
-                        usleep(self.comboKeyTimeIntervalMs*1000) // delay xxx ms
-                    }
-                }
-            }
-        }
-    }
-    
     /// Schedule the entire release half: each key has both a down and an up event.
     /// Intervals retain their existing meaning (spacing between key-down events).
-    private func sendButtonActionsAfterRelease() {
+    private func sendButtonActionsAfterRelease(context: WidgetInputContext? = nil) {
         let commands = comboButtonStringsAfterRelease
         guard !OnScreenWidgetView.editMode, !commands.isEmpty else { return }
-        let uniformInterval = commands.last.flatMap { token -> UInt32? in
-            guard token.hasSuffix("MS"), UInt32(token.dropLast(2)) != nil else { return nil }
-            return UInt32(token.dropLast(2))
-        }
-        var elapsed: TimeInterval = 0
-        let baseline = DispatchTime.now()
-        for (index, command) in commands.enumerated() {
-            if command.hasSuffix("MS"), let milliseconds = UInt32(command.dropLast(2)) {
-                if uniformInterval == nil { elapsed += Double(milliseconds) / 1000 }
-                continue
-            }
-            guard let first = command.split(separator: ".", maxSplits: 1).first else { continue }
-            let key = String(first)
-            let duration = command.contains(".") ? getMilliSecIntervalFrom(cmdString: command) : 30
-            let start = elapsed
-            afterReleaseQueue.asyncAfter(deadline: baseline + start) { [weak self] in
-                guard let self, self.window != nil else { return }
-                self.performButtonStringDown(key)
-                self.afterReleaseQueue.asyncAfter(deadline: .now() + Double(duration) / 1000) {
-                    self.performButtonStringUp(key)
-                }
-            }
-            if index < commands.count - 1, let uniformInterval { elapsed += Double(uniformInterval) / 1000 }
-        }
+        let baseCtx = context ?? self.captureInputContext(sourceKind: .comboWidget)
+        let afterReleaseCtx = WidgetInputContext(
+            sessionGeneration: baseCtx.sessionGeneration,
+            widgetInstanceId: baseCtx.widgetInstanceId,
+            sequence: baseCtx.sequence,
+            ownerId: baseCtx.ownerId,
+            operationGeneration: WidgetInputLifecycleRegistry.shared.currentOperationGeneration(forWidget: self.widgetInstanceId),
+            sourceKind: .comboWidget
+        )
+        WidgetDelayedInputCoordinator.shared.scheduleAfterRelease(
+            commands: commands,
+            context: afterReleaseCtx,
+            excludeMouseButtons: self.functionalButtonString == "ABSTCHDRAG"
+        )
     }
 
     //==============================================================================
@@ -4015,11 +4124,13 @@ protocol MagnifierOnboardingProbe: AnyObject {
                         self.handleLrudTouchMove()
                     }
                     if quickDoubleTapDetected && self.touchPadString == "DPAD" {
-                        self.sendComboButtonsDownEvent(comboStrings: self.comboButtonStrings)
-                        DispatchQueue.global(qos: .userInteractive).async {
-                            usleep(100000)
-                            self.sendComboButtonsUpEvent(comboStrings: self.comboButtonStrings)
-                        }
+                        let pulseCtx = self.captureInputContext()
+                        WidgetDelayedInputCoordinator.shared.scheduleTimedPulse(
+                            commands: self.comboButtonStrings,
+                            holdDuration: 0.1,
+                            context: pulseCtx,
+                            excludeMouseButtons: self.functionalButtonString == "ABSTCHDRAG"
+                        )
                     }
                 case "LTPAD", "RTPAD","MOUSEWHEEL", "WHEEL", "DISCRETEWHEEL", "DSWHEEL":
                     self.handleTouchpadDoubleTapButtonDownEvent()
@@ -4164,6 +4275,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
     private var touchpadDoubleTapMovement = TouchpadDoubleTapMovement()
     private final class TouchpadDoubleTapButtonState {
         var isButtonDown = false
+        var pressContext: WidgetInputContext?
     }
     private var doubleTapButtonDown = TouchpadDoubleTapButtonState()
     private var hasUnifiedDoubleTapButton:Bool = false
@@ -4175,23 +4287,26 @@ protocol MagnifierOnboardingProbe: AnyObject {
         if quickDoubleTapDetected && !nullDoubleTapButton {
             let movement = self.touchpadDoubleTapMovement
             let state = self.doubleTapButtonDown
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                if !movement.hasMoved {
-                    self.showl3r3Indicator()
-                    self.sendComboButtonsDownEvent(comboStrings: self.comboButtonStrings)
-                    state.isButtonDown = true
-                }
+            let expectedCtx = self.captureInputContext()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                guard let self,
+                      !movement.hasMoved,
+                      WidgetInputLifecycleRegistry.shared.isValid(context: expectedCtx, requireMatchingOperationGeneration: false) else { return }
+                self.showl3r3Indicator()
+                self.sendComboButtonsDownEvent(comboStrings: self.comboButtonStrings)
+                state.pressContext = self.activePressContext ?? expectedCtx
+                state.isButtonDown = true
             }
         }
     }
     
     private func handleTouchpadDoubleTapButtonUpEvent(state: TouchpadDoubleTapButtonState) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            if state.isButtonDown {
-                self.sendComboButtonsUpEvent(comboStrings: self.comboButtonStrings)
-                state.isButtonDown = false
-                self.l3r3Indicator.isHidden = true
-            }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self, state.isButtonDown else { return }
+            self.sendComboButtonsUpEvent(comboStrings: self.comboButtonStrings, context: state.pressContext)
+            state.isButtonDown = false
+            state.pressContext = nil
+            self.l3r3Indicator.isHidden = true
         }
     }
 
@@ -4594,53 +4709,71 @@ protocol MagnifierOnboardingProbe: AnyObject {
             case "LSWHEEL", "RSWHEEL":
                 self.handleStickWheelMove(touch: touch)
             case "LSPAD":
-                DispatchQueue.global(qos: .userInteractive).async {
-                    self.weightedDeltaX = 1
-                    self.weightedOffsetX = self.offsetX * self.sensitivityFactorX
-                    self.weightedOffsetY = self.offsetY * self.sensitivityFactorY
-                    self.sendLeftStickTouchPadEvent(weightedTouchX: self.weightedOffsetX, weightedTouchY: self.weightedOffsetY, circulate: true)
-                }
+                self.weightedDeltaX = 1
+                self.weightedOffsetX = self.offsetX * self.sensitivityFactorX
+                self.weightedOffsetY = self.offsetY * self.sensitivityFactorY
+                self.dispatchSerialStickMove(
+                    isLeft: true,
+                    weightedX: self.weightedOffsetX,
+                    weightedY: self.weightedOffsetY,
+                    circulate: true
+                )
                 if widgetType == WidgetTypeEnum.touchPad {updateStickIndicator()}
                 self.updateTouchLocation(touch: touch)
             case "RSPAD":
-                DispatchQueue.global(qos: .userInteractive).async {
-                    self.weightedDeltaX = 1
-                    self.weightedOffsetX = self.offsetX * self.sensitivityFactorX
-                    self.weightedOffsetY = self.offsetY * self.sensitivityFactorY
-                    self.sendRightStickTouchPadEvent(weightedTouchX: self.weightedOffsetX, weightedTouchY: self.weightedOffsetY, circulate: true)
-                }
+                self.weightedDeltaX = 1
+                self.weightedOffsetX = self.offsetX * self.sensitivityFactorX
+                self.weightedOffsetY = self.offsetY * self.sensitivityFactorY
+                self.dispatchSerialStickMove(
+                    isLeft: false,
+                    weightedX: self.weightedOffsetX,
+                    weightedY: self.weightedOffsetY,
+                    circulate: true
+                )
                 if widgetType == WidgetTypeEnum.touchPad {updateStickIndicator()}
                 self.updateTouchLocation(touch: touch)
             case "LSVPAD":
-                DispatchQueue.global(qos: .userInteractive).async {
-                    self.weightedDeltaX = Int(self.deltaX*self.VectorStickFactor*self.sensitivityFactorX)
-                    self.weightedDeltaY = Int(self.deltaY*self.VectorStickFactor*self.sensitivityFactorY)
-                    if self.firstTouchMoved {
-                        self.sendLeftStickTouchPadEvent(weightedTouchX: CGFloat(self.weightedDeltaX), weightedTouchY: CGFloat(self.weightedDeltaY))
-                    }
-                    self.updateTouchLocation(touch: touch)
+                self.weightedDeltaX = Int(self.deltaX*self.VectorStickFactor*self.sensitivityFactorX)
+                self.weightedDeltaY = Int(self.deltaY*self.VectorStickFactor*self.sensitivityFactorY)
+                if self.firstTouchMoved {
+                    self.dispatchSerialStickMove(
+                        isLeft: true,
+                        weightedX: CGFloat(self.weightedDeltaX),
+                        weightedY: CGFloat(self.weightedDeltaY),
+                        circulate: false
+                    )
                 }
+                self.updateTouchLocation(touch: touch)
             case "RSVPAD":
-                DispatchQueue.global(qos: .userInteractive).async {
-                    self.weightedDeltaX = Int(self.deltaX*self.VectorStickFactor*self.sensitivityFactorX)
-                    self.weightedDeltaY = Int(self.deltaY*self.VectorStickFactor*self.sensitivityFactorY)
-                    if self.firstTouchMoved {
-                        self.sendRightStickTouchPadEvent(weightedTouchX: CGFloat(self.weightedDeltaX), weightedTouchY: CGFloat(self.weightedDeltaY))
-                    }
-                    self.updateTouchLocation(touch: touch)
+                self.weightedDeltaX = Int(self.deltaX*self.VectorStickFactor*self.sensitivityFactorX)
+                self.weightedDeltaY = Int(self.deltaY*self.VectorStickFactor*self.sensitivityFactorY)
+                if self.firstTouchMoved {
+                    self.dispatchSerialStickMove(
+                        isLeft: false,
+                        weightedX: CGFloat(self.weightedDeltaX),
+                        weightedY: CGFloat(self.weightedDeltaY),
+                        circulate: false
+                    )
                 }
+                self.updateTouchLocation(touch: touch)
             case "LTPAD":
-                DispatchQueue.global(qos: .userInteractive).async {
-                    self.weightedDeltaY = 1
-                    self.sendLeftTriggerTouchPadEvent(inputY: -self.offsetY*4.5*self.sensitivityFactorY)
-                    self.updateTouchLocation(touch: touch)
+                self.weightedDeltaY = 1
+                let leftTriggerInput = -self.offsetY * 4.5 * self.sensitivityFactorY
+                let ltCtx = self.captureInputContext(sourceKind: .normalTouch)
+                let ltValue = UInt8(max(min(leftTriggerInput, 255), 0))
+                WidgetDelayedInputCoordinator.shared.scheduleGuardedAction(after: 0, context: ltCtx) {
+                    VirtualInputStateManager.shared.setAnalogTrigger(ltValue, isLeft: true, source: ltCtx.inputSourceToken)
                 }
+                self.updateTouchLocation(touch: touch)
             case "RTPAD":
-                DispatchQueue.global(qos: .userInteractive).async {
-                    self.weightedDeltaY = 1
-                    self.sendRightTriggerTouchPadEvent(inputY: -self.offsetY*4.5*self.sensitivityFactorY)
-                    self.updateTouchLocation(touch: touch)
+                self.weightedDeltaY = 1
+                let rightTriggerInput = -self.offsetY * 4.5 * self.sensitivityFactorY
+                let rtCtx = self.captureInputContext(sourceKind: .normalTouch)
+                let rtValue = UInt8(max(min(rightTriggerInput, 255), 0))
+                WidgetDelayedInputCoordinator.shared.scheduleGuardedAction(after: 0, context: rtCtx) {
+                    VirtualInputStateManager.shared.setAnalogTrigger(rtValue, isLeft: false, source: rtCtx.inputSourceToken)
                 }
+                self.updateTouchLocation(touch: touch)
             case "DPAD", "WASDPAD", "ARROWPAD":
                 self.weightedDeltaX = 1
                 handleLrudTouchMove()
@@ -4750,9 +4883,14 @@ protocol MagnifierOnboardingProbe: AnyObject {
              }
         }
         
-        DispatchQueue.global(qos: .default).asyncAfter(deadline: .now() + self.mouseButtonActionDelay) {
-            guard self.withMousepadOnboardingSession(onboardingSession, perform: {}) else { return }
-            switch self.mouseButtonAction{
+        let capturedAction = self.mouseButtonAction
+        let capturedDelay = self.mouseButtonActionDelay
+        let capturedCtx = self.captureInputContext()
+        DispatchQueue.main.asyncAfter(deadline: .now() + capturedDelay) { [weak self] in
+            guard let self,
+                  self.withMousepadOnboardingSession(onboardingSession, perform: {}) else { return }
+            guard capturedCtx.sessionGeneration == OnScreenControls.currentInputSessionGeneration() else { return }
+            switch capturedAction {
             case .leftButtonDown:
                 LiSendMouseButtonEvent(CChar(BUTTON_ACTION_RELEASE), BUTTON_LEFT)
             case .middleButtonDown:
@@ -4760,6 +4898,11 @@ protocol MagnifierOnboardingProbe: AnyObject {
             case .rightButtonDown:
                 LiSendMouseButtonEvent(CChar(BUTTON_ACTION_RELEASE), BUTTON_RIGHT)
             case .hovering:
+                guard WidgetInputLifecycleRegistry.shared.isValid(context: capturedCtx, requireMatchingOperationGeneration: false) else {
+                    self.mousePointerMoved = false
+                    self.quickDoubleTapDetected = false
+                    return
+                }
                 if !self.mousePointerMoved && !self.quickDoubleTapDetected {self.sendLongMouseLeftButtonClickEvent(onboardingSession: onboardingSession)} // deal with single tap(click)
                 if self.quickDoubleTapDetected { //deal with quick double tap
                     LiSendMouseButtonEvent(CChar(BUTTON_ACTION_RELEASE), BUTTON_LEFT) //must release the button anyway, because the button is likely being held down since the long click turned into a dragging event.
@@ -4788,8 +4931,15 @@ protocol MagnifierOnboardingProbe: AnyObject {
                                                                 previousTapInterval: previousTapInterval)
             }
         }
-        DispatchQueue.global(qos: .default).asyncAfter(deadline: .now() + self.mouseButtonActionDelay) {
-            switch self.mouseButtonAction{
+        let capturedAction = self.mouseButtonAction
+        let capturedDelay = self.mouseButtonActionDelay
+        let capturedCtx = self.captureInputContext()
+        let capturedQuickDoubleTap = self.quickDoubleTapDetected
+        let capturedComboStrings = self.comboButtonStrings
+        DispatchQueue.main.asyncAfter(deadline: .now() + capturedDelay) { [weak self] in
+            guard let self,
+                  WidgetInputLifecycleRegistry.shared.isValid(context: capturedCtx, requireMatchingOperationGeneration: false) else { return }
+            switch capturedAction {
             case .leftButtonDown:
                 LiSendMouseButtonEvent(CChar(BUTTON_ACTION_PRESS), BUTTON_LEFT)
             case .middleButtonDown:
@@ -4797,9 +4947,9 @@ protocol MagnifierOnboardingProbe: AnyObject {
             case .rightButtonDown:
                 LiSendMouseButtonEvent(CChar(BUTTON_ACTION_PRESS), BUTTON_RIGHT)
             case .noClick:
-                if self.quickDoubleTapDetected && !self.comboButtonStrings.isEmpty {
+                if capturedQuickDoubleTap && !capturedComboStrings.isEmpty {
                     self.showl3r3Indicator()
-                    self.sendComboButtonsDownEvent(comboStrings: self.comboButtonStrings)
+                    self.sendComboButtonsDownEvent(comboStrings: capturedComboStrings)
                 }
             case .hovering:
                 break
@@ -5052,7 +5202,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
 
     private func temporaryDisableFolderButtonAnimation(){
         OnScreenWidgetView.enableFolderAnimation = false
-        DispatchQueue.global(qos: .default).asyncAfter(deadline: .now() + 0.17) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.17) {
             OnScreenWidgetView.enableFolderAnimation = true
         }
     }
@@ -5078,18 +5228,42 @@ protocol MagnifierOnboardingProbe: AnyObject {
     }
 
     private func clearRightStickTouchPadFlag(delay:TimeInterval = 0){
-        let expectedGen = self.boundInputSessionGeneration
-        DispatchQueue.global().asyncAfter(deadline: .now() + delay){ [weak self] in
-            guard let self, self.isActiveInputWidget(expectedGeneration: expectedGen) else { return }
-            self.clearRightStickTouchPadFlagImmediate()
+        let ctx = self.captureInputContext()
+        let capturedOSC = self.activeOnScreenControls
+        let capturedMotion = self.motionHandler
+        let mixRightStickInputToGyro = (oscProfile.mapGyroTo == .mapGyroToControllerStick
+                                        && oscProfile.yawPitchToRightStick)
+        let shouldResetOffset = !hasInertia
+        WidgetDelayedInputCoordinator.shared.scheduleGuardedAction(after: delay, context: ctx) { [weak self] in
+            if !mixRightStickInputToGyro || capturedMotion?.gyroMixInputStarted() != true {
+                capturedOSC?.clearRightStickTouchPadFlag()
+            }
+            capturedMotion?.mixOnScreenRightStickAndGyroInput(x: 0, y: 0)
+            if shouldResetOffset {
+                DispatchQueue.main.async {
+                    self?.stickOffsetVector = .zero
+                }
+            }
         }
     }
     
     private func clearLeftStickTouchPadFlag(delay:TimeInterval = 0){
-        let expectedGen = self.boundInputSessionGeneration
-        DispatchQueue.global().asyncAfter(deadline: .now() + delay){ [weak self] in
-            guard let self, self.isActiveInputWidget(expectedGeneration: expectedGen) else { return }
-            self.clearLeftStickTouchPadFlagImmediate()
+        let ctx = self.captureInputContext()
+        let capturedOSC = self.activeOnScreenControls
+        let capturedMotion = self.motionHandler
+        let mixLeftStickInputToGyro = (oscProfile.mapGyroTo == .mapGyroToControllerStick
+                                       && oscProfile.rollToLeftStick)
+        let shouldResetOffset = !hasInertia
+        WidgetDelayedInputCoordinator.shared.scheduleGuardedAction(after: delay, context: ctx) { [weak self] in
+            if !mixLeftStickInputToGyro || capturedMotion?.gyroMixInputStarted() != true {
+                capturedOSC?.clearLeftStickTouchPadFlag()
+            }
+            capturedMotion?.mixOnScreenLeftStickAndGyroInput(x: 0, y: 0)
+            if shouldResetOffset {
+                DispatchQueue.main.async {
+                    self?.stickOffsetVector = .zero
+                }
+            }
         }
     }
     
@@ -5173,10 +5347,14 @@ protocol MagnifierOnboardingProbe: AnyObject {
                     self.weightedOffsetX = self.offsetX * self.sensitivityFactorX
                     self.weightedOffsetY = self.offsetY * self.sensitivityFactorY
                     self.inertialScroller.vector = CGVector(dx: weightedOffsetX, dy: weightedOffsetY)
-                    if self.inertialScroller.handler == nil {
-                        self.inertialScroller.handler = {
-                            self.sendLeftStickTouchPadEvent(weightedTouchX: self.inertialScroller.vector.dx, weightedTouchY: self.inertialScroller.vector.dy, circulate: true)
+                    let inertiaCtx = self.captureInputContext()
+                    self.inertialScroller.handler = { [weak self] in
+                        guard let self else { return }
+                        guard WidgetInputLifecycleRegistry.shared.isValid(context: inertiaCtx, requireMatchingOperationGeneration: false) else {
+                            self.inertialScroller.timer?.pause()
+                            return
                         }
+                        self.sendLeftStickTouchPadEvent(weightedTouchX: self.inertialScroller.vector.dx, weightedTouchY: self.inertialScroller.vector.dy, circulate: true)
                     }
                     self.inertialScroller.timer?.restart()
                 }
@@ -5188,10 +5366,14 @@ protocol MagnifierOnboardingProbe: AnyObject {
                     self.weightedOffsetX = self.offsetX * self.sensitivityFactorX
                     self.weightedOffsetY = self.offsetY * self.sensitivityFactorY
                     self.inertialScroller.vector = CGVector(dx: weightedOffsetX, dy: weightedOffsetY)
-                    if self.inertialScroller.handler == nil {
-                        self.inertialScroller.handler = {
-                            self.sendRightStickTouchPadEvent(weightedTouchX: self.inertialScroller.vector.dx, weightedTouchY: self.inertialScroller.vector.dy, circulate: true)
+                    let inertiaCtx = self.captureInputContext()
+                    self.inertialScroller.handler = { [weak self] in
+                        guard let self else { return }
+                        guard WidgetInputLifecycleRegistry.shared.isValid(context: inertiaCtx, requireMatchingOperationGeneration: false) else {
+                            self.inertialScroller.timer?.pause()
+                            return
                         }
+                        self.sendRightStickTouchPadEvent(weightedTouchX: self.inertialScroller.vector.dx, weightedTouchY: self.inertialScroller.vector.dy, circulate: true)
                     }
                     self.inertialScroller.timer?.restart()
                 }
@@ -5200,12 +5382,16 @@ protocol MagnifierOnboardingProbe: AnyObject {
             case "LSVPAD":
                 if self.inertiaEnabled() {
                     if(!firstTouchMoved) {self.inertialScroller.vector = CGVector(dx: 0, dy: 0)}
-                    if self.inertialScroller.handler == nil {
-                        self.inertialScroller.handler = {
-                            let weightedDeltaX = self.inertialScroller.vector.dx*self.VectorStickFactor*self.sensitivityFactorX
-                            let weightedDeltaY = self.inertialScroller.vector.dy*self.VectorStickFactor*self.sensitivityFactorY
-                            self.sendLeftStickTouchPadEvent(weightedTouchX: weightedDeltaX, weightedTouchY: weightedDeltaY)
+                    let inertiaCtx = self.captureInputContext()
+                    self.inertialScroller.handler = { [weak self] in
+                        guard let self else { return }
+                        guard WidgetInputLifecycleRegistry.shared.isValid(context: inertiaCtx, requireMatchingOperationGeneration: false) else {
+                            self.inertialScroller.timer?.pause()
+                            return
                         }
+                        let weightedDeltaX = self.inertialScroller.vector.dx*self.VectorStickFactor*self.sensitivityFactorX
+                        let weightedDeltaY = self.inertialScroller.vector.dy*self.VectorStickFactor*self.sensitivityFactorY
+                        self.sendLeftStickTouchPadEvent(weightedTouchX: weightedDeltaX, weightedTouchY: weightedDeltaY)
                     }
                     self.inertialScroller.timer?.restart()
                 }
@@ -5213,26 +5399,30 @@ protocol MagnifierOnboardingProbe: AnyObject {
             case "RSVPAD":
                 if self.inertiaEnabled() {
                     if(!firstTouchMoved) {self.inertialScroller.vector = CGVector(dx: 0, dy: 0)}
-                    if self.inertialScroller.handler == nil {
-                        var synthesizedDeltaX:CGFloat = 0
-                        var synthesizedDeltaY:CGFloat = 0
-                        self.inertialScroller.handler = { [self] in
-                            let weightedScrollerVector = CGVector(dx: self.inertialScroller.vector.dx*self.VectorStickFactor*self.sensitivityFactorX, dy: self.inertialScroller.vector.dy*self.VectorStickFactor*self.sensitivityFactorY)
-
-                            if ((self.motionHandler?.gyroMixInputStarted()) == true) {
-                                let normailizedGyroVector = CGVector(dx: self.stickOffsetToWeightedTouchInput(offset: self.motionHandler?.gyroToStickOffset.dx ?? 0), dy: -self.stickOffsetToWeightedTouchInput(offset: self.motionHandler?.gyroToStickOffset.dy ?? 0))
-                                
-                                let xConvergent = normailizedGyroVector.dx.sign != weightedScrollerVector.dx.sign && abs(normailizedGyroVector.dx) <= abs(weightedScrollerVector.dx)
-                                let yConvergent = normailizedGyroVector.dy.sign != weightedScrollerVector.dy.sign && abs(normailizedGyroVector.dy) <= abs(weightedScrollerVector.dy)
-                                
-                                synthesizedDeltaX = xConvergent ? normailizedGyroVector.dx + weightedScrollerVector.dx : weightedScrollerVector.dx
-                                synthesizedDeltaY = yConvergent ? normailizedGyroVector.dy + weightedScrollerVector.dy : weightedScrollerVector.dy
-
-                                self.inertialScroller.vector.dx = synthesizedDeltaX/(self.VectorStickFactor*self.sensitivityFactorX)
-                                self.inertialScroller.vector.dy = synthesizedDeltaY/(self.VectorStickFactor*self.sensitivityFactorY)
-                            }
-                            self.sendRightStickTouchPadEvent(weightedTouchX: weightedScrollerVector.dx, weightedTouchY: weightedScrollerVector.dy)
+                    var synthesizedDeltaX:CGFloat = 0
+                    var synthesizedDeltaY:CGFloat = 0
+                    let inertiaCtx = self.captureInputContext()
+                    self.inertialScroller.handler = { [weak self] in
+                        guard let self else { return }
+                        guard WidgetInputLifecycleRegistry.shared.isValid(context: inertiaCtx, requireMatchingOperationGeneration: false) else {
+                            self.inertialScroller.timer?.pause()
+                            return
                         }
+                        let weightedScrollerVector = CGVector(dx: self.inertialScroller.vector.dx*self.VectorStickFactor*self.sensitivityFactorX, dy: self.inertialScroller.vector.dy*self.VectorStickFactor*self.sensitivityFactorY)
+
+                        if ((self.motionHandler?.gyroMixInputStarted()) == true) {
+                            let normailizedGyroVector = CGVector(dx: self.stickOffsetToWeightedTouchInput(offset: self.motionHandler?.gyroToStickOffset.dx ?? 0), dy: -self.stickOffsetToWeightedTouchInput(offset: self.motionHandler?.gyroToStickOffset.dy ?? 0))
+                            
+                            let xConvergent = normailizedGyroVector.dx.sign != weightedScrollerVector.dx.sign && abs(normailizedGyroVector.dx) <= abs(weightedScrollerVector.dx)
+                            let yConvergent = normailizedGyroVector.dy.sign != weightedScrollerVector.dy.sign && abs(normailizedGyroVector.dy) <= abs(weightedScrollerVector.dy)
+                            
+                            synthesizedDeltaX = xConvergent ? normailizedGyroVector.dx + weightedScrollerVector.dx : weightedScrollerVector.dx
+                            synthesizedDeltaY = yConvergent ? normailizedGyroVector.dy + weightedScrollerVector.dy : weightedScrollerVector.dy
+
+                            self.inertialScroller.vector.dx = synthesizedDeltaX/(self.VectorStickFactor*self.sensitivityFactorX)
+                            self.inertialScroller.vector.dy = synthesizedDeltaY/(self.VectorStickFactor*self.sensitivityFactorY)
+                        }
+                        self.sendRightStickTouchPadEvent(weightedTouchX: weightedScrollerVector.dx, weightedTouchY: weightedScrollerVector.dy)
                     }
                     self.inertialScroller.timer?.restart()
                 }
@@ -5248,30 +5438,36 @@ protocol MagnifierOnboardingProbe: AnyObject {
                     }
                 }
             case "LTPAD":
-                self.activeOnScreenControls?.updateLeftTrigger(0x00)
+                let ltSource = self.captureInputContext(sourceKind: .normalTouch).inputSourceToken
+                VirtualInputStateManager.shared.setAnalogTrigger(0x00, isLeft: true, source: ltSource)
             case "RTPAD":
-                self.activeOnScreenControls?.updateRightTrigger(0x00)
+                let rtSource = self.captureInputContext(sourceKind: .normalTouch).inputSourceToken
+                VirtualInputStateManager.shared.setAnalogTrigger(0x00, isLeft: false, source: rtSource)
             case "WASDPAD":
                 self.stickWheelAxis.isHidden = usesStyledDirectionPad || touchPointAnchored
-                LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["W"]!,Int8(KEY_ACTION_UP), 0)
-                LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["A"]!,Int8(KEY_ACTION_UP), 0)
-                LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["S"]!,Int8(KEY_ACTION_UP), 0)
-                LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["D"]!,Int8(KEY_ACTION_UP), 0)
+                let wasdSource = self.captureInputContext(sourceKind: .normalTouch).inputSourceToken
+                for keyName in ["W", "A", "S", "D"] {
+                    if let code = CommandManager.keyboardButtonMappings[keyName] {
+                        VirtualInputStateManager.shared.release(.keyboardKey(Int16(code)), source: wasdSource)
+                    }
+                }
             case "ARROWPAD":
                 self.stickWheelAxis.isHidden = usesStyledDirectionPad || touchPointAnchored
-                LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["LEFT_ARROW"]!,Int8(KEY_ACTION_UP), 0)
-                LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["RIGHT_ARROW"]!,Int8(KEY_ACTION_UP), 0)
-                LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["UP_ARROW"]!,Int8(KEY_ACTION_UP), 0)
-                LiSendKeyboardEvent(CommandManager.keyboardButtonMappings["DOWN_ARROW"]!,Int8(KEY_ACTION_UP), 0)
+                let arrowSource = self.captureInputContext(sourceKind: .normalTouch).inputSourceToken
+                for keyName in ["LEFT_ARROW", "RIGHT_ARROW", "UP_ARROW", "DOWN_ARROW"] {
+                    if let code = CommandManager.keyboardButtonMappings[keyName] {
+                        VirtualInputStateManager.shared.release(.keyboardKey(Int16(code)), source: arrowSource)
+                    }
+                }
             case "DPAD":
                 self.stickWheelAxis.isHidden = usesStyledDirectionPad || touchPointAnchored
-                let expectedGen = self.boundInputSessionGeneration
-                DispatchQueue.global().asyncAfter(deadline: .now() + 0){ [weak self] in
-                    guard let self, self.isActiveInputWidget(expectedGeneration: expectedGen) else { return }
-                    self.activeOnScreenControls?.releaseControllerButton(LEFT_FLAG)
-                    self.activeOnScreenControls?.releaseControllerButton(RIGHT_FLAG)
-                    self.activeOnScreenControls?.releaseControllerButton(UP_FLAG)
-                    self.activeOnScreenControls?.releaseControllerButton(DOWN_FLAG)
+                let dpadCtx = self.captureInputContext(sourceKind: .normalTouch)
+                let dpadSource = dpadCtx.inputSourceToken
+                WidgetDelayedInputCoordinator.shared.scheduleGuardedAction(after: 0, context: dpadCtx) {
+                    VirtualInputStateManager.shared.release(.gamepadButton(Int32(LEFT_FLAG)), source: dpadSource)
+                    VirtualInputStateManager.shared.release(.gamepadButton(Int32(RIGHT_FLAG)), source: dpadSource)
+                    VirtualInputStateManager.shared.release(.gamepadButton(Int32(UP_FLAG)), source: dpadSource)
+                    VirtualInputStateManager.shared.release(.gamepadButton(Int32(DOWN_FLAG)), source: dpadSource)
                 }
             case "DS4TOUCH":
                 self.handleControllerTouchesUp(touches: touches)
@@ -5641,7 +5837,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
         OnScreenWidgetView.autoDockOriginalTouchesEndedIMP?(self, #selector(OnScreenWidgetView.touchesEnded(_:with:)), touches, event)
         guard autoDockEnabled else { return }
         if OnScreenWidgetView.deferSlideGestureDueToAutoDockRestore {
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.02){
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02){
                 OnScreenWidgetView.deferSlideGestureDueToAutoDockRestore = false
             }
         }
@@ -5956,6 +6152,9 @@ protocol MagnifierOnboardingProbe: AnyObject {
                 if OnScreenWidgetView.editMode, widget.isFolder, !widget.folded, !isExclusiveFolderAction {
                     continue
                 }
+                if !OnScreenWidgetView.editMode {
+                    widget.releaseActiveStreamingInputState()
+                }
                 DispatchQueue.main.async {
                     guard OnScreenWidgetView.mapping[widget.sequence] === widget, widget.superview != nil else {
                         return
@@ -6077,7 +6276,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
     
     @objc static func disableFolderAnimation(for duration: TimeInterval){
         enableFolderAnimation = false
-        DispatchQueue.global().asyncAfter(deadline: .now() + duration) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
             enableFolderAnimation = true
         }
     }
@@ -6705,7 +6904,14 @@ protocol MagnifierOnboardingProbe: AnyObject {
     }
     
 deinit {
-        // print("onScreenWidgetView deinit \(self.widgetLabel))")
+        WidgetInputLifecycleRegistry.shared.unregisterWidget(instanceId: widgetInstanceId, sequence: sequence)
+        WidgetDelayedInputCoordinator.shared.cancelAndRelease(
+            forWidgetInstanceId: widgetInstanceId,
+            sessionGeneration: boundInputSessionGeneration,
+            releaseOwnedInputs: true
+        )
+        autoTapTimer?.clean()
+        inertialScroller.timer?.clean()
     }
 }
 

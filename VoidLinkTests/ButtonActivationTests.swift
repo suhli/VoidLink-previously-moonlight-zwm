@@ -657,4 +657,485 @@ final class ButtonActivationTests: XCTestCase {
         XCTAssertTrue(pureTouchQuery.contains("remoteControllersBitmap=0"))
         XCTAssertTrue(pureTouchQuery.contains("gcmap=0"))
     }
+
+    // MARK: - Thread-Safe Lifecycle Registry & Deterministic Delayed Combo Input Tests
+
+    private func makeIsolatedDelayedInputHarness(
+        initialSessionGen: UInt64 = 1
+    ) -> (
+        sessionGenBox: UnsafeMutablePointer<UInt64>,
+        sink: MockLogicalInputSink,
+        inputState: VirtualInputStateManager,
+        registry: WidgetInputLifecycleRegistry,
+        scheduler: ManualWidgetTaskScheduler,
+        coordinator: WidgetDelayedInputCoordinator
+    ) {
+        let sessionGenBox = UnsafeMutablePointer<UInt64>.allocate(capacity: 1)
+        sessionGenBox.initialize(to: initialSessionGen)
+        let sink = MockLogicalInputSink()
+        let inputState = VirtualInputStateManager(sink: sink)
+        let registry = WidgetInputLifecycleRegistry(sessionGenerationProvider: { sessionGenBox.pointee })
+        let scheduler = ManualWidgetTaskScheduler()
+        let coordinator = WidgetDelayedInputCoordinator(
+            registry: registry,
+            inputState: inputState,
+            scheduler: scheduler
+        )
+        return (sessionGenBox, sink, inputState, registry, scheduler, coordinator)
+    }
+
+    func testStickReleaseDelayedClearCancelledOnImmediateLayoutSwitch() {
+        let h = makeIsolatedDelayedInputHarness(initialSessionGen: 10)
+        defer { h.sessionGenBox.deallocate() }
+
+        h.registry.registerWidget(instanceId: 101, sequence: 1, sessionGeneration: 10, isAttached: true, isInteractive: true)
+        let opGen = h.registry.currentOperationGeneration(forWidget: 101)
+        let oldCtx = WidgetInputContext(sessionGeneration: 10, widgetInstanceId: 101, sequence: 1, operationGeneration: opGen)
+
+        var clearInvocations = 0
+        h.coordinator.scheduleGuardedAction(after: 0.008, context: oldCtx) {
+            clearInvocations += 1
+        }
+
+        // Immediately switch layout (clears old mapping and registers new stick at sequence 1)
+        h.coordinator.cancelAndRelease(forWidgetInstanceId: 101, sessionGeneration: 10)
+        h.registry.clearAllWidgets()
+        h.registry.registerWidget(instanceId: 202, sequence: 1, sessionGeneration: 10, isAttached: true, isInteractive: true)
+
+        h.scheduler.advance(by: 0.05)
+        XCTAssertEqual(clearInvocations, 0, "Stale stick release clear must never fire after layout switch")
+    }
+
+    func testDpadDelayedCleanupDoesNotReleaseReplacementWidgetSameSequence() {
+        let h = makeIsolatedDelayedInputHarness(initialSessionGen: 3)
+        defer { h.sessionGenBox.deallocate() }
+
+        h.registry.registerWidget(instanceId: 10, sequence: 5, sessionGeneration: 3, isAttached: true, isInteractive: true)
+        let oldCtx = WidgetInputContext(
+            sessionGeneration: 3,
+            widgetInstanceId: 10,
+            sequence: 5,
+            operationGeneration: h.registry.currentOperationGeneration(forWidget: 10)
+        )
+        let upKey = LogicalInputKey.gamepadButton(Int32(UP_FLAG))
+        h.inputState.press(upKey, source: oldCtx.inputSourceToken)
+
+        // Schedule delayed DPAD release for old widget
+        h.coordinator.scheduleGuardedAction(after: 0.01, context: oldCtx) {
+            h.inputState.release(upKey, source: oldCtx.inputSourceToken)
+        }
+
+        // Replace widget at same sequence 5 and hold UP on new widget before delayed release fires
+        let replacedId = h.registry.registerWidget(instanceId: 20, sequence: 5, sessionGeneration: 3, isAttached: true, isInteractive: true)
+        XCTAssertEqual(replacedId, 10)
+        h.coordinator.cancelAndRelease(forWidgetInstanceId: 10, sessionGeneration: 3)
+
+        let newCtx = WidgetInputContext(
+            sessionGeneration: 3,
+            widgetInstanceId: 20,
+            sequence: 5,
+            operationGeneration: h.registry.currentOperationGeneration(forWidget: 20)
+        )
+        h.inputState.press(upKey, source: newCtx.inputSourceToken)
+
+        h.scheduler.advance(by: 0.05)
+        XCTAssertTrue(h.inputState.isPressed(upKey), "Old DPAD cleanup must never release replacement widget's held UP button")
+        XCTAssertEqual(h.inputState.ownerCount(for: upKey), 1)
+    }
+
+    func testClearedMappingAndRemovedWidgetWithoutReplacementRejectStaleCallbacks() {
+        let h = makeIsolatedDelayedInputHarness(initialSessionGen: 7)
+        defer { h.sessionGenBox.deallocate() }
+
+        // Case 1: mapping removed for sequence 9 with NO replacement widget created
+        h.registry.registerWidget(instanceId: 50, sequence: 9, sessionGeneration: 7, isAttached: true, isInteractive: true)
+        let ctx1 = WidgetInputContext(
+            sessionGeneration: 7,
+            widgetInstanceId: 50,
+            sequence: 9,
+            operationGeneration: h.registry.currentOperationGeneration(forWidget: 50)
+        )
+        XCTAssertTrue(h.registry.isValid(context: ctx1))
+
+        var fired = 0
+        h.coordinator.scheduleGuardedAction(after: 0.02, context: ctx1) { fired += 1 }
+        _ = h.registry.removeSequence(9)
+        XCTAssertFalse(h.registry.isValid(context: ctx1), "Unmapped widget must NOT validate as active")
+        h.scheduler.advance(by: 0.05)
+        XCTAssertEqual(fired, 0)
+
+        // Case 2: entire mapping cleared
+        h.registry.registerWidget(instanceId: 51, sequence: 12, sessionGeneration: 7, isAttached: true, isInteractive: true)
+        let ctx2 = WidgetInputContext(
+            sessionGeneration: 7,
+            widgetInstanceId: 51,
+            sequence: 12,
+            operationGeneration: h.registry.currentOperationGeneration(forWidget: 51)
+        )
+        h.coordinator.scheduleGuardedAction(after: 0.02, context: ctx2) { fired += 1 }
+        h.registry.clearAllWidgets()
+        XCTAssertFalse(h.registry.isValid(context: ctx2))
+        h.scheduler.advance(by: 0.05)
+        XCTAssertEqual(fired, 0)
+    }
+
+    func testInvalidatedWidgetNeverAutoRebindsToNewSessionOnScreenControls() throws {
+        let savedMapping = OnScreenWidgetView.mapping
+        let savedEditMode = OnScreenWidgetView.editMode
+        let savedSharedOSC = OnScreenControls.shared()
+        let hostView = UIView(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        let delegate = MockControllerSupportDelegate()
+        let cs1 = try XCTUnwrap(ControllerSupport(config: makeTestStreamConfig(), delegate: delegate))
+        let cs2 = try XCTUnwrap(ControllerSupport(config: makeTestStreamConfig(), delegate: delegate))
+        defer {
+            VirtualInputStateManager.shared.releaseAllVirtualInputs()
+            OnScreenWidgetView.clearMappings()
+            OnScreenWidgetView.mapping = savedMapping
+            OnScreenWidgetView.editMode = savedEditMode
+            OnScreenControls.setShared(savedSharedOSC)
+            cs1.cleanup()
+            cs2.cleanup()
+        }
+
+        OnScreenWidgetView.editMode = false
+        OnScreenWidgetView.clearMappings()
+
+        let osc1 = try XCTUnwrap(OnScreenControls(view: hostView, controllerSup: cs1, streamConfig: makeTestStreamConfig()))
+        let profile = makeTestProfile()
+        let oldWidget = try XCTUnwrap(OnScreenWidgetView(cmdString: "OSCA", buttonLabel: "A", shape: "round", profile: profile))
+        oldWidget.sequence = 3
+        hostView.addSubview(oldWidget)
+        OnScreenWidgetView.set(widget: oldWidget, for: 3)
+        XCTAssertEqual(oldWidget.boundInputSessionGeneration, osc1.sessionGeneration)
+
+        // Detach old widget and tear down session 1 -> start session 2
+        OnScreenWidgetView.removeWidgetFromMappings(key: 3)
+        oldWidget.removeFromSuperview()
+        OnScreenControls.clearSharedIf(matching: osc1)
+
+        let osc2 = try XCTUnwrap(OnScreenControls(view: hostView, controllerSup: cs2, streamConfig: makeTestStreamConfig()))
+        XCTAssertGreaterThan(osc2.sessionGeneration, osc1.sessionGeneration)
+
+        // Rebind active widgets (oldWidget is no longer mapped/attached)
+        OnScreenWidgetView.rebindActiveOnScreenControls(osc2)
+        XCTAssertEqual(oldWidget.boundInputSessionGeneration, osc1.sessionGeneration, "Invalidated widget must not rebind to session 2")
+        XCTAssertNil(WidgetInputLifecycleRegistry.shared.activeInstanceId(forSequence: 3))
+    }
+
+    func testConcurrentRegistryMutationsAndValidityChecksAreThreadSafe() {
+        let h = makeIsolatedDelayedInputHarness(initialSessionGen: 1)
+        defer { h.sessionGenBox.deallocate() }
+
+        let group = DispatchGroup()
+        let writerQueue = DispatchQueue(label: "test.registry.writer")
+        let readerQueue = DispatchQueue(label: "test.registry.reader", attributes: .concurrent)
+
+        group.enter()
+        writerQueue.async {
+            for i in 1...400 {
+                let seq = Int16(i % 12)
+                let id = UInt64(i)
+                h.registry.registerWidget(instanceId: id, sequence: seq, sessionGeneration: 1, isAttached: true, isInteractive: true)
+                if i % 15 == 0 {
+                    h.registry.clearAllWidgets()
+                } else if i % 5 == 0 {
+                    _ = h.registry.removeSequence(seq)
+                }
+            }
+            group.leave()
+        }
+
+        for r in 0..<4 {
+            group.enter()
+            readerQueue.async {
+                for i in 1...400 {
+                    let ctx = WidgetInputContext(
+                        sessionGeneration: 1,
+                        widgetInstanceId: UInt64(i),
+                        sequence: Int16((i + r) % 12),
+                        operationGeneration: 1
+                    )
+                    _ = h.registry.isValid(context: ctx, requireMatchingOperationGeneration: false)
+                    _ = h.registry.performIfValid(context: ctx, requireMatchingOperationGeneration: false) {}
+                }
+                group.leave()
+            }
+        }
+
+        XCTAssertEqual(group.wait(timeout: .now() + 5.0), .success)
+    }
+
+    func testAfterReleaseDelayed1SecondActionCancelledOnLayoutSwitch() {
+        let h = makeIsolatedDelayedInputHarness(initialSessionGen: 1)
+        defer { h.sessionGenBox.deallocate() }
+
+        h.registry.registerWidget(instanceId: 77, sequence: 2, sessionGeneration: 1, isAttached: true, isInteractive: true)
+        let ctx = WidgetInputContext(
+            sessionGeneration: 1,
+            widgetInstanceId: 77,
+            sequence: 2,
+            operationGeneration: h.registry.currentOperationGeneration(forWidget: 77),
+            sourceKind: .comboWidget
+        )
+
+        // Release action: wait 1000ms, then press OSCA for 50ms
+        h.coordinator.scheduleAfterRelease(commands: ["1000MS", "OSCA.50MS"], context: ctx)
+        h.scheduler.advance(by: 0.4)
+        XCTAssertTrue(h.sink.events.isEmpty)
+
+        // Layout switch occurs at t=0.4s before the 1s delayed press fires
+        h.coordinator.cancelAndRelease(forWidgetInstanceId: 77, sessionGeneration: 1)
+        h.registry.clearAllWidgets()
+
+        h.scheduler.advance(by: 1.0)
+        XCTAssertTrue(h.sink.events.isEmpty, "Cancelled after-release action must never press OSCA after layout switch")
+        XCTAssertTrue(h.sink.pressedButtons.isEmpty)
+    }
+
+    func testComboMidSequenceWidgetDeletionCancelsRemainingAndReleasesPressedWithoutStuckKeys() {
+        let h = makeIsolatedDelayedInputHarness(initialSessionGen: 1)
+        defer { h.sessionGenBox.deallocate() }
+
+        h.registry.registerWidget(instanceId: 88, sequence: 4, sessionGeneration: 1, isAttached: true, isInteractive: true)
+        let ctx = WidgetInputContext(
+            sessionGeneration: 1,
+            widgetInstanceId: 88,
+            sequence: 4,
+            operationGeneration: h.registry.currentOperationGeneration(forWidget: 88),
+            sourceKind: .comboWidget
+        )
+
+        // OSCA immediately, wait 100ms, OSCB, wait 100ms, OSCX (uniform 100MS interval)
+        h.coordinator.scheduleComboDown(commands: ["OSCA", "OSCB", "OSCX", "100MS"], context: ctx)
+        let keyA = LogicalInputKey.gamepadButton(Int32(A_FLAG))
+        let keyB = LogicalInputKey.gamepadButton(Int32(B_FLAG))
+        let keyX = LogicalInputKey.gamepadButton(Int32(X_FLAG))
+
+        // At t=0: OSCA pressed
+        XCTAssertTrue(h.inputState.isPressed(keyA))
+        XCTAssertFalse(h.inputState.isPressed(keyB))
+
+        // At t=0.10s: OSCB pressed
+        h.scheduler.advance(by: 0.10)
+        XCTAssertTrue(h.inputState.isPressed(keyA))
+        XCTAssertTrue(h.inputState.isPressed(keyB))
+        XCTAssertFalse(h.inputState.isPressed(keyX))
+
+        // At t=0.12s: widget deleted mid-combo!
+        h.registry.unregisterWidget(instanceId: 88, sequence: 4)
+        h.coordinator.cancelAndRelease(forWidgetInstanceId: 88, sessionGeneration: 1)
+
+        // Already pressed keys (A, B) MUST be released immediately (no stuck keys!)
+        XCTAssertFalse(h.inputState.isPressed(keyA))
+        XCTAssertFalse(h.inputState.isPressed(keyB))
+
+        // Advance past remaining 100ms -> OSCX MUST NEVER be pressed!
+        h.scheduler.advance(by: 0.5)
+        XCTAssertFalse(h.inputState.isPressed(keyX))
+        let xEvents = h.sink.events.filter { $0.desc.contains("btn:\(X_FLAG):") }
+        XCTAssertTrue(xEvents.isEmpty, "Cancelled combo must not emit future key presses")
+        XCTAssertTrue(h.sink.pressedButtons.isEmpty)
+    }
+
+    func testPressThenOscRebindBeforeReleaseLeavesNoStuckKeysAndPreservesNewSession() {
+        let h = makeIsolatedDelayedInputHarness(initialSessionGen: 1)
+        defer { h.sessionGenBox.deallocate() }
+
+        h.registry.registerWidget(instanceId: 99, sequence: 6, sessionGeneration: 1, isAttached: true, isInteractive: true)
+        let pressCtx = WidgetInputContext(
+            sessionGeneration: 1,
+            widgetInstanceId: 99,
+            sequence: 6,
+            operationGeneration: h.registry.currentOperationGeneration(forWidget: 99),
+            sourceKind: .normalTouch
+        )
+
+        let keyA = LogicalInputKey.gamepadButton(Int32(A_FLAG))
+        h.coordinator.scheduleComboDown(commands: ["OSCA"], context: pressCtx)
+        XCTAssertTrue(h.inputState.isPressed(keyA))
+
+        // Simulate OSC rebind (session gen 1 -> 2): cancels/releases old generation holds before bumping gen
+        h.coordinator.cancelAndRelease(forWidgetInstanceId: 99, sessionGeneration: 1)
+        h.sessionGenBox.pointee = 2
+        let prevGen = h.registry.rebindWidget(instanceId: 99, sequence: 6, toSessionGeneration: 2)
+        XCTAssertEqual(prevGen, 1)
+        XCTAssertFalse(h.inputState.isPressed(keyA), "Press held before OSC rebind must be released cleanly")
+
+        // New press on gen 2
+        let pressCtxGen2 = WidgetInputContext(
+            sessionGeneration: 2,
+            widgetInstanceId: 99,
+            sequence: 6,
+            operationGeneration: h.registry.currentOperationGeneration(forWidget: 99),
+            sourceKind: .normalTouch
+        )
+        h.coordinator.scheduleComboDown(commands: ["OSCA"], context: pressCtxGen2)
+        XCTAssertTrue(h.inputState.isPressed(keyA))
+
+        // Late release using OLD gen-1 pressCtx MUST NOT release gen-2 hold!
+        h.coordinator.scheduleComboUp(commands: ["OSCA"], context: pressCtx)
+        h.scheduler.advance(by: 0.1)
+        XCTAssertTrue(h.inputState.isPressed(keyA), "Stale gen-1 release must not release gen-2 press")
+
+        // Proper gen-2 release releases cleanly
+        h.coordinator.scheduleComboUp(commands: ["OSCA"], context: pressCtxGen2)
+        h.scheduler.advance(by: 0.1)
+        XCTAssertFalse(h.inputState.isPressed(keyA))
+    }
+
+    func testDelayedComboDuringDisconnectAndImmediateReconnectDoesNotPolluteNewSession() {
+        let h = makeIsolatedDelayedInputHarness(initialSessionGen: 5)
+        defer { h.sessionGenBox.deallocate() }
+
+        h.registry.registerWidget(instanceId: 301, sequence: 1, sessionGeneration: 5, isAttached: true, isInteractive: true)
+        let oldCtx = WidgetInputContext(
+            sessionGeneration: 5,
+            widgetInstanceId: 301,
+            sequence: 1,
+            operationGeneration: h.registry.currentOperationGeneration(forWidget: 301),
+            sourceKind: .comboWidget
+        )
+
+        h.coordinator.scheduleAfterRelease(commands: ["50MS", "OSCB.80MS"], context: oldCtx)
+
+        // Disconnect session 5 and immediately reconnect session 6 with a new widget at sequence 1
+        h.coordinator.cancelAllPendingTasks(releaseActiveSessionInputs: true)
+        h.registry.clearAllWidgets()
+        h.sessionGenBox.pointee = 6
+        h.registry.registerWidget(instanceId: 302, sequence: 1, sessionGeneration: 6, isAttached: true, isInteractive: true)
+        let newCtx = WidgetInputContext(
+            sessionGeneration: 6,
+            widgetInstanceId: 302,
+            sequence: 1,
+            operationGeneration: h.registry.currentOperationGeneration(forWidget: 302),
+            sourceKind: .normalTouch
+        )
+        let keyB = LogicalInputKey.gamepadButton(Int32(B_FLAG))
+        h.coordinator.scheduleComboDown(commands: ["OSCB"], context: newCtx)
+        let eventsAfterNewPress = h.sink.events
+
+        // Advance past old after-release press & release timestamps
+        h.scheduler.advance(by: 0.5)
+        XCTAssertEqual(h.sink.events, eventsAfterNewPress, "Old session delayed task must not press or release in new session")
+        XCTAssertTrue(h.inputState.isPressed(keyB))
+    }
+
+    func testOldAndNewWidgetSharingSameLogicalKeyRespectsMultiSourceRefCount() {
+        let h = makeIsolatedDelayedInputHarness(initialSessionGen: 1)
+        defer { h.sessionGenBox.deallocate() }
+
+        h.registry.registerWidget(instanceId: 401, sequence: 1, sessionGeneration: 1, isAttached: true, isInteractive: true)
+        h.registry.registerWidget(instanceId: 402, sequence: 2, sessionGeneration: 1, isAttached: true, isInteractive: true)
+        let ctx1 = WidgetInputContext(sessionGeneration: 1, widgetInstanceId: 401, sequence: 1, operationGeneration: h.registry.currentOperationGeneration(forWidget: 401))
+        let ctx2 = WidgetInputContext(sessionGeneration: 1, widgetInstanceId: 402, sequence: 2, operationGeneration: h.registry.currentOperationGeneration(forWidget: 402))
+        let keyA = LogicalInputKey.gamepadButton(Int32(A_FLAG))
+
+        h.coordinator.scheduleComboDown(commands: ["OSCA"], context: ctx1)
+        h.coordinator.scheduleComboDown(commands: ["OSCA"], context: ctx2)
+        XCTAssertEqual(h.inputState.ownerCount(for: keyA), 2)
+
+        // Cancel & delete widget 401 -> widget 402 MUST remain holding OSCA with zero UP event
+        h.registry.unregisterWidget(instanceId: 401, sequence: 1)
+        h.coordinator.cancelAndRelease(forWidgetInstanceId: 401, sessionGeneration: 1)
+        XCTAssertTrue(h.inputState.isPressed(keyA))
+        XCTAssertEqual(h.inputState.ownerCount(for: keyA), 1)
+        XCTAssertEqual(h.sink.events.map(\.desc), ["btn:\(A_FLAG):down"])
+
+        // Releasing widget 402 emits the single UP event
+        h.coordinator.scheduleComboUp(commands: ["OSCA"], context: ctx2)
+        XCTAssertFalse(h.inputState.isPressed(keyA))
+        XCTAssertEqual(h.sink.events.map(\.desc), ["btn:\(A_FLAG):down", "btn:\(A_FLAG):up"])
+    }
+
+    func testRapidConsecutiveTriggersOnSameWidgetPreserveOrderAndDoNotPrematurelyRelease() {
+        let h = makeIsolatedDelayedInputHarness(initialSessionGen: 1)
+        defer { h.sessionGenBox.deallocate() }
+
+        h.registry.registerWidget(instanceId: 501, sequence: 8, sessionGeneration: 1, isAttached: true, isInteractive: true)
+        let ctx = WidgetInputContext(
+            sessionGeneration: 1,
+            widgetInstanceId: 501,
+            sequence: 8,
+            operationGeneration: h.registry.currentOperationGeneration(forWidget: 501),
+            sourceKind: .comboWidget
+        )
+        let keyA = LogicalInputKey.gamepadButton(Int32(A_FLAG))
+
+        // Trigger 1 at t=0: hold OSCA for 60ms
+        h.coordinator.scheduleAfterRelease(commands: ["OSCA.60MS"], context: ctx)
+        h.scheduler.advance(by: 0.0)
+        XCTAssertTrue(h.inputState.isPressed(keyA))
+        XCTAssertEqual(h.inputState.ownerCount(for: keyA), 1)
+
+        // Trigger 2 at t=30ms: hold OSCA for 60ms (ends at t=90ms)
+        h.scheduler.advance(by: 0.03)
+        h.coordinator.scheduleAfterRelease(commands: ["OSCA.60MS"], context: ctx)
+        h.scheduler.advance(by: 0.0)
+        XCTAssertEqual(h.inputState.ownerCount(for: keyA), 2)
+
+        // At t=60ms: Trigger 1 releases its own token; Trigger 2 STILL holds OSCA!
+        h.scheduler.advance(by: 0.03)
+        XCTAssertTrue(h.inputState.isPressed(keyA))
+        XCTAssertEqual(h.inputState.ownerCount(for: keyA), 1)
+        XCTAssertEqual(h.sink.events.map(\.desc), ["btn:\(A_FLAG):down"])
+
+        // At t=90ms: Trigger 2 releases -> single balanced UP event!
+        h.scheduler.advance(by: 0.03)
+        XCTAssertFalse(h.inputState.isPressed(keyA))
+        XCTAssertEqual(h.sink.events.map(\.desc), ["btn:\(A_FLAG):down", "btn:\(A_FLAG):up"])
+    }
+
+    func testLongPressLockAndAutoTapTerminateOnLayoutSwitch() throws {
+        let savedMapping = OnScreenWidgetView.mapping
+        let savedEditMode = OnScreenWidgetView.editMode
+        let savedSharedOSC = OnScreenControls.shared()
+        let hostView = UIView(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        let delegate = MockControllerSupportDelegate()
+        let cs = try XCTUnwrap(ControllerSupport(config: makeTestStreamConfig(), delegate: delegate))
+        defer {
+            VirtualInputStateManager.shared.releaseAllVirtualInputs()
+            OnScreenWidgetView.clearMappings()
+            OnScreenWidgetView.mapping = savedMapping
+            OnScreenWidgetView.editMode = savedEditMode
+            OnScreenControls.setShared(savedSharedOSC)
+            cs.cleanup()
+        }
+
+        OnScreenWidgetView.editMode = false
+        OnScreenWidgetView.clearMappings()
+        _ = OnScreenControls(view: hostView, controllerSup: cs, streamConfig: makeTestStreamConfig())
+
+        let sink = MockLogicalInputSink()
+        let manager = VirtualInputStateManager(sink: sink)
+        var layoutActive = true
+        let ctrl = ButtonActivationController(
+            ownerId: "widget:g1:i700:s1",
+            hostWidget: nil,
+            config: ButtonActivationConfig(longPressLockEnabled: true, continuousAutoTapEnabled: true),
+            inputState: manager
+        )
+        ctrl.isLifecycleValid = { layoutActive }
+        let key = LogicalInputKey.gamepadButton(Int32(A_FLAG))
+
+        // Enter locked mode, then simulate layout switch cleanup
+        _ = ctrl.handleTouchBegan(touch: nil, keys: [key], containerView: nil)
+        ctrl.simulateLongPressTargetDrop(keys: [key], target: .lock)
+        XCTAssertEqual(ctrl.activeMode, .locked)
+        XCTAssertTrue(manager.isPressed(key))
+
+        layoutActive = false
+        ButtonActivationRegistry.shared.stopAllActiveWidgets()
+        XCTAssertEqual(ctrl.activeMode, .idle)
+        XCTAssertFalse(manager.isPressed(key))
+
+        // Enter continuous auto-tap, then simulate layout switch cleanup
+        layoutActive = true
+        ctrl.simulateLongPressTargetDrop(keys: [key], target: .continuousAutoTap)
+        XCTAssertEqual(ctrl.activeMode, .continuousAutoTap)
+
+        layoutActive = false
+        ButtonActivationRegistry.shared.stopAllActiveWidgets()
+        XCTAssertEqual(ctrl.activeMode, .idle)
+        XCTAssertFalse(manager.isPressed(key))
+    }
 }

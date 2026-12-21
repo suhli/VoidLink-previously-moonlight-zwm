@@ -25,12 +25,14 @@
 #import "TemporaryHost.h"
 #import "TemporaryApp.h"
 #include <stdatomic.h>
+#include <os/lock.h>
 
 #define UPDATE_BUTTON(x, y) (buttonFlags = \
 (y) ? (buttonFlags | (x)) : (buttonFlags & ~(x)))
 
 static NSMutableSet* touchesCapturedByOnScreenControls;
 static OnScreenControls* sharedInstance;
+static os_unfair_lock sSharedOscLock = OS_UNFAIR_LOCK_INIT;
 static _Atomic uint64_t sNextOscInstanceId = 1;
 static _Atomic uint64_t sInputSessionGeneration = 1;
 static CGRect standardRoundButtonBounds;
@@ -166,21 +168,32 @@ static float L3_Y;
 }
 
 + (OnScreenControls* )shared{
-    return sharedInstance;
+    os_unfair_lock_lock(&sSharedOscLock);
+    OnScreenControls *instance = sharedInstance;
+    os_unfair_lock_unlock(&sSharedOscLock);
+    return instance;
 }
 
 + (void)setShared:(OnScreenControls*) instance{
+    os_unfair_lock_lock(&sSharedOscLock);
     sharedInstance = instance;
+    os_unfair_lock_unlock(&sSharedOscLock);
 }
 
 + (void)clearSharedIfMatching:(OnScreenControls *)instance {
+    BOOL cleared = NO;
+    os_unfair_lock_lock(&sSharedOscLock);
     if (instance != nil && sharedInstance == instance) {
+        sharedInstance = nil;
+        cleared = YES;
+    }
+    os_unfair_lock_unlock(&sSharedOscLock);
+    if (cleared) {
         VLLog(LOG_I, "input.gamepad", @"osc.session.unbound",
               @"Unbound shared OnScreenControls: osc=%llu gen=%llu cs=%llu",
               (unsigned long long)instance.instanceId,
               (unsigned long long)instance.sessionGeneration,
               (unsigned long long)instance.controllerSupport.instanceId);
-        sharedInstance = nil;
     }
 }
 
@@ -216,6 +229,10 @@ static float L3_Y;
     if (_controllerSupport && _controller) {
         return YES;
     }
+    BOOL isShared = NO;
+    os_unfair_lock_lock(&sSharedOscLock);
+    isShared = (sharedInstance == self);
+    os_unfair_lock_unlock(&sSharedOscLock);
     VLLogRateLimited(LOG_W, "input.gamepad", @"osc.input.dropped_unbacked", @"osc.unbacked", 1.0,
                      @"Dropped virtual gamepad %@: osc=%llu gen=%llu hasSupport=%d hasController=%d isShared=%d",
                      action ?: @"event",
@@ -223,7 +240,7 @@ static float L3_Y;
                      (unsigned long long)_sessionGeneration,
                      _controllerSupport != nil ? 1 : 0,
                      _controller != nil ? 1 : 0,
-                     sharedInstance == self ? 1 : 0);
+                     isShared ? 1 : 0);
     return NO;
 }
 

@@ -323,6 +323,9 @@ final class FloatingJoystickController: NSObject {
     private var lastRightTapPoint: CGPoint = .zero
     private let doubleTapWindow: TimeInterval = 0.26
     private let doubleTapMaxDist: CGFloat = 28.0
+    private var l3r3PulseSequence: UInt64 = 0
+    private var pendingLeftClickReleaseWorkItem: DispatchWorkItem?
+    private var pendingRightClickReleaseWorkItem: DispatchWorkItem?
 
     // Transient widget & legacy layer suppression state (never mutates profile!)
     private var suppressedWidgetOriginalHidden: [ObjectIdentifier: (widget: OnScreenWidgetView, wasHidden: Bool, wasUserInteractionEnabled: Bool)] = [:]
@@ -614,14 +617,18 @@ final class FloatingJoystickController: NSObject {
             leftStickGeneration &+= 1
             leftSession = nil
             leftIndicator.hideIndicator()
+            pendingLeftClickReleaseWorkItem?.cancel()
+            pendingLeftClickReleaseWorkItem = nil
             sendClearStick(isLeft: true)
-            VirtualInputStateManager.shared.release(.gamepadButton(Int32(LS_CLK_FLAG)), source: InputSourceToken(kind: .normalTouch, ownerId: "floatingStick.left.l3"))
+            VirtualInputStateManager.shared.releaseAll(forOwnerIdPrefix: "floatingStick.left.")
         } else {
             rightStickGeneration &+= 1
             rightSession = nil
             rightIndicator.hideIndicator()
+            pendingRightClickReleaseWorkItem?.cancel()
+            pendingRightClickReleaseWorkItem = nil
             sendClearStick(isLeft: false)
-            VirtualInputStateManager.shared.release(.gamepadButton(Int32(RS_CLK_FLAG)), source: InputSourceToken(kind: .normalTouch, ownerId: "floatingStick.right.r3"))
+            VirtualInputStateManager.shared.releaseAll(forOwnerIdPrefix: "floatingStick.right.")
         }
         if hadSession {
             AppLogger.shared.debug(
@@ -655,12 +662,27 @@ final class FloatingJoystickController: NSObject {
 
         if dt > 0 && dt <= doubleTapWindow && dist <= doubleTapMaxDist {
             let flag = (side == .left) ? Int32(LS_CLK_FLAG) : Int32(RS_CLK_FLAG)
-            let owner = (side == .left) ? "floatingStick.left.l3" : "floatingStick.right.r3"
+            l3r3PulseSequence &+= 1
+            let pulseId = l3r3PulseSequence
+            let capturedSessionGen = OnScreenControls.currentInputSessionGeneration()
+            let owner = (side == .left) ? "floatingStick.left.l3.p\(pulseId)" : "floatingStick.right.r3.p\(pulseId)"
             let source = InputSourceToken(kind: .normalTouch, ownerId: owner)
             VirtualInputStateManager.shared.press(.gamepadButton(flag), source: source)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            let releaseWork = DispatchWorkItem { [weak self] in
+                guard capturedSessionGen == OnScreenControls.currentInputSessionGeneration() else { return }
                 VirtualInputStateManager.shared.release(.gamepadButton(flag), source: source)
+                if side == .left {
+                    self?.pendingLeftClickReleaseWorkItem = nil
+                } else {
+                    self?.pendingRightClickReleaseWorkItem = nil
+                }
             }
+            if side == .left {
+                pendingLeftClickReleaseWorkItem = releaseWork
+            } else {
+                pendingRightClickReleaseWorkItem = releaseWork
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: releaseWork)
         }
     }
 

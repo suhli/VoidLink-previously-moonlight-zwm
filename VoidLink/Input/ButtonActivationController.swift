@@ -276,6 +276,26 @@ final class VirtualInputStateManager {
         }
     }
 
+    func releaseAll(forOwnerIdPrefix ownerIdPrefix: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        var matchedSources = Set<InputSourceToken>()
+        for owners in buttonOwners.values {
+            for s in owners where s.ownerId.hasPrefix(ownerIdPrefix) {
+                matchedSources.insert(s)
+            }
+        }
+        for s in leftTriggerValues.keys where s.ownerId.hasPrefix(ownerIdPrefix) {
+            matchedSources.insert(s)
+        }
+        for s in rightTriggerValues.keys where s.ownerId.hasPrefix(ownerIdPrefix) {
+            matchedSources.insert(s)
+        }
+        for s in matchedSources {
+            releaseAll(forSource: s)
+        }
+    }
+
     func releaseAll(ofKind kind: InputSourceKind) {
         lock.lock()
         defer { lock.unlock() }
@@ -449,6 +469,7 @@ private final class DefaultVoidLinkInputSink: LogicalInputSink {
 final class VirtualInputCleanupBridge: NSObject {
     static func releaseAllVirtualInputs() {
         ButtonActivationRegistry.shared.stopAllActiveWidgets()
+        WidgetDelayedInputCoordinator.shared.cancelAllPendingTasks(releaseActiveSessionInputs: true)
         VirtualInputStateManager.shared.releaseAllVirtualInputs()
     }
 }
@@ -731,6 +752,7 @@ final class ButtonActivationController: NSObject {
 
     private weak var hostWidget: UIView?
     private let inputState: VirtualInputStateManager
+    private let stateLock = NSRecursiveLock()
     private var logicalKeys: [LogicalInputKey] = []
 
     private var activeTouch: UITouch?
@@ -741,6 +763,8 @@ final class ButtonActivationController: NSObject {
     private var autoTapGeneration: UInt64 = 0
     private var hoveredTarget: ButtonActivationTargetKind?
     private var targetPlacements: [ButtonActivationTargetPlacement] = []
+    /// Optional lifecycle predicate checked before auto-tap fires a new press.
+    var isLifecycleValid: (() -> Bool)?
 
 #if !os(tvOS)
     private var overlayView: ActivationTargetOverlayView?
@@ -960,6 +984,7 @@ final class ButtonActivationController: NSObject {
         inputState.releaseAll(forSource: normalSourceToken)
         stopAutoTapTimerOnly(releaseInputs: true)
 
+        stateLock.lock()
         activeMode = .continuousAutoTap
         autoTapCompletedCount = 0
         autoTapGeneration &+= 1
@@ -968,6 +993,7 @@ final class ButtonActivationController: NSObject {
         let maxRepeats = config.continuousAutoTapRepeatCount
         let interval = config.intervalSeconds
         let holdDuration = config.holdDurationSeconds
+        stateLock.unlock()
 
         let timer = SafeTimer(
             interval: interval,
@@ -1007,38 +1033,79 @@ final class ButtonActivationController: NSObject {
         maxRepeats: UInt32,
         holdDuration: TimeInterval
     ) {
-        guard generation == autoTapGeneration, activeMode == .continuousAutoTap else { return }
+        let shouldStop: Bool
+        let isFinalTap: Bool
+        let isStillValid = isLifecycleValid?() ?? true
 
-        if maxRepeats > 0, autoTapCompletedCount >= maxRepeats {
+        stateLock.lock()
+        guard generation == autoTapGeneration, activeMode == .continuousAutoTap else {
+            stateLock.unlock()
+            return
+        }
+        if !isStillValid {
+            stateLock.unlock()
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.autoTapGeneration == generation else { return }
+                guard let self else { return }
                 self.stopAllActiveModes(releaseInputs: true)
             }
             return
         }
+        if maxRepeats > 0, autoTapCompletedCount >= maxRepeats {
+            shouldStop = true
+            isFinalTap = false
+        } else {
+            shouldStop = false
+            autoTapCompletedCount += 1
+            isFinalTap = (maxRepeats > 0 && autoTapCompletedCount >= maxRepeats)
+        }
+        stateLock.unlock()
 
-        autoTapCompletedCount += 1
-        let isFinalTap = (maxRepeats > 0 && autoTapCompletedCount >= maxRepeats)
+        if shouldStop {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.stateLock.lock()
+                let matches = (self.autoTapGeneration == generation)
+                self.stateLock.unlock()
+                if matches {
+                    self.stopAllActiveModes(releaseInputs: true)
+                }
+            }
+            return
+        }
 
+        let capturedSource = autoTapSourceToken
         for key in keys {
-            inputState.press(key, source: autoTapSourceToken)
+            inputState.press(key, source: capturedSource)
         }
 
         let releaseWork = DispatchWorkItem { [weak self] in
             guard let self else { return }
             for key in keys {
-                self.inputState.release(key, source: self.autoTapSourceToken)
+                self.inputState.release(key, source: capturedSource)
             }
-            if isFinalTap && self.autoTapGeneration == generation {
+            self.stateLock.lock()
+            let shouldFinalize = isFinalTap && self.autoTapGeneration == generation
+            self.stateLock.unlock()
+            if shouldFinalize {
                 self.stopAllActiveModes(releaseInputs: true)
             }
         }
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.autoTapGeneration == generation else {
+            guard let self else {
                 releaseWork.perform()
                 return
             }
-            self.pendingHoldReleaseWorkItem = releaseWork
+            self.stateLock.lock()
+            let matches = (self.autoTapGeneration == generation && self.activeMode == .continuousAutoTap)
+            if matches {
+                self.pendingHoldReleaseWorkItem?.cancel()
+                self.pendingHoldReleaseWorkItem = releaseWork
+            }
+            self.stateLock.unlock()
+            guard matches else {
+                releaseWork.perform()
+                return
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + holdDuration, execute: releaseWork)
         }
     }
@@ -1052,18 +1119,26 @@ final class ButtonActivationController: NSObject {
             inputState.releaseAll(forSource: lockSourceToken)
             inputState.releaseAll(forSource: normalSourceToken)
         }
-        if activeMode != .idle {
-            activeMode = .idle
+        stateLock.lock()
+        let wasActive = (activeMode != .idle)
+        activeMode = .idle
+        stateLock.unlock()
+        if wasActive {
             refreshBadgeVisual()
         }
     }
 
     private func stopAutoTapTimerOnly(releaseInputs: Bool) {
+        stateLock.lock()
         autoTapGeneration &+= 1
-        pendingHoldReleaseWorkItem?.cancel()
+        let pending = pendingHoldReleaseWorkItem
         pendingHoldReleaseWorkItem = nil
-        autoTapTimer?.clean()
+        let timer = autoTapTimer
         autoTapTimer = nil
+        stateLock.unlock()
+
+        pending?.cancel()
+        timer?.clean()
         if releaseInputs {
             inputState.releaseAll(forSource: autoTapSourceToken)
         }

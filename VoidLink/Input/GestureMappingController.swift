@@ -609,7 +609,8 @@ final class GestureMappingController: NSObject {
 
     private var timeoutTimer: SafeTimer?
     private var heldGestureKeyByKind: [MappedGestureKind: (key: LogicalInputKey, source: InputSourceToken)] = [:]
-    private var pendingPulseWorkItems: [DispatchWorkItem] = []
+    private var pulseSequence: UInt64 = 0
+    private var pendingPulseWorkItems: [UInt64: DispatchWorkItem] = [:]
 
     /// Callback invoked when failed pending touches should be replayed into Floating Joystick or Mouse/Native Touch.
     var onTouchesFallback: (([TrackedTouchState]) -> Void)?
@@ -706,7 +707,7 @@ final class GestureMappingController: NSObject {
     @objc(resetAll)
     func resetAll() {
         stopTimeoutPolling()
-        for item in pendingPulseWorkItems {
+        for item in pendingPulseWorkItems.values {
             item.cancel()
         }
         pendingPulseWorkItems.removeAll()
@@ -820,18 +821,25 @@ final class GestureMappingController: NSObject {
 
     private func dispatchGestureInput(kind: MappedGestureKind, binding: GestureBinding) {
         guard let key = VirtualInputStateManager.logicalKey(forCommandToken: binding.commandString) else { return }
-        let source = InputSourceToken(kind: .gestureMapping, ownerId: "gesture.\(kind.rawValue)")
-        inputState.press(key, source: source)
-
         switch binding.outputMode {
         case .holdUntilGestureEnd:
+            let source = InputSourceToken(kind: .gestureMapping, ownerId: "gesture.\(kind.rawValue)")
+            inputState.press(key, source: source)
             heldGestureKeyByKind[kind] = (key, source)
         case .pulse:
+            pulseSequence &+= 1
+            let pulseId = pulseSequence
+            let capturedSessionGen = OnScreenControls.currentInputSessionGeneration()
+            let source = InputSourceToken(kind: .gestureMapping, ownerId: "gesture.\(kind.rawValue).p\(pulseId)")
+            inputState.press(key, source: source)
             let pulseDuration = stateMachine.config.parameters.keyPulseSeconds
             let work = DispatchWorkItem { [weak self] in
-                self?.inputState.release(key, source: source)
+                guard let self else { return }
+                self.pendingPulseWorkItems.removeValue(forKey: pulseId)
+                guard capturedSessionGen == OnScreenControls.currentInputSessionGeneration() else { return }
+                self.inputState.release(key, source: source)
             }
-            pendingPulseWorkItems.append(work)
+            pendingPulseWorkItems[pulseId] = work
             DispatchQueue.main.asyncAfter(deadline: .now() + pulseDuration, execute: work)
         }
     }

@@ -331,6 +331,8 @@
 		E1A000070000000000000003 /* FloatingJoystickController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000070000000000000001 /* FloatingJoystickController.swift */; };
 		E1A000080000000000000002 /* GestureMappingController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000080000000000000001 /* GestureMappingController.swift */; };
 		E1A000080000000000000003 /* GestureMappingController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000080000000000000001 /* GestureMappingController.swift */; };
+		E1A000090000000000000002 /* VirtualWidgetInputLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000090000000000000001 /* VirtualWidgetInputLifecycle.swift */; };
+		E1A000090000000000000003 /* VirtualWidgetInputLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000090000000000000001 /* VirtualWidgetInputLifecycle.swift */; };
 		E1B000010000000000000002 /* AppMetadataModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1B000010000000000000001 /* AppMetadataModels.swift */; };
 		E1B000010000000000000003 /* AppMetadataModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1B000010000000000000001 /* AppMetadataModels.swift */; };
 		E1B000020000000000000002 /* AppMetadataLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1B000020000000000000001 /* AppMetadataLoader.swift */; };
@@ -705,6 +707,7 @@
 		E1A000060000000000000001 /* TouchOwnershipManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TouchOwnershipManager.swift; sourceTree = "<group>"; };
 		E1A000070000000000000001 /* FloatingJoystickController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingJoystickController.swift; sourceTree = "<group>"; };
 		E1A000080000000000000001 /* GestureMappingController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GestureMappingController.swift; sourceTree = "<group>"; };
+		E1A000090000000000000001 /* VirtualWidgetInputLifecycle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VirtualWidgetInputLifecycle.swift; sourceTree = "<group>"; };
 		E1B000010000000000000001 /* AppMetadataModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppMetadataModels.swift; sourceTree = "<group>"; };
 		E1B000020000000000000001 /* AppMetadataLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppMetadataLoader.swift; sourceTree = "<group>"; };
 		E1B000030000000000000001 /* AboutComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutComponents.swift; sourceTree = "<group>"; };
@@ -1194,6 +1197,7 @@
 				E1A000060000000000000001 /* TouchOwnershipManager.swift */,
 				E1A000070000000000000001 /* FloatingJoystickController.swift */,
 				E1A000080000000000000001 /* GestureMappingController.swift */,
+				E1A000090000000000000001 /* VirtualWidgetInputLifecycle.swift */,
 				A76B00022FFCC00100000002 /* GameSirG8MFiRumbler.swift */,
 				B76B00022FFCC00100000002 /* KishiV3ProXLRumbler.swift */,
 				FB89460A19F646E200339C8A /* ControllerSupport.h */,
@@ -1758,6 +1762,7 @@
 				E1A000060000000000000003 /* TouchOwnershipManager.swift in Sources */,
 				E1A000070000000000000003 /* FloatingJoystickController.swift in Sources */,
 				E1A000080000000000000003 /* GestureMappingController.swift in Sources */,
+				E1A000090000000000000003 /* VirtualWidgetInputLifecycle.swift in Sources */,
 				E1B000010000000000000003 /* AppMetadataModels.swift in Sources */,
 				E1B000020000000000000003 /* AppMetadataLoader.swift in Sources */,
 				E1B000030000000000000003 /* AboutComponents.swift in Sources */,
@@ -1933,6 +1938,7 @@
 				E1A000060000000000000002 /* TouchOwnershipManager.swift in Sources */,
 				E1A000070000000000000002 /* FloatingJoystickController.swift in Sources */,
 				E1A000080000000000000002 /* GestureMappingController.swift in Sources */,
+				E1A000090000000000000002 /* VirtualWidgetInputLifecycle.swift in Sources */,
 				E1B000010000000000000002 /* AppMetadataModels.swift in Sources */,
 				E1B000020000000000000002 /* AppMetadataLoader.swift in Sources */,
 				E1B000030000000000000002 /* AboutComponents.swift in Sources */,

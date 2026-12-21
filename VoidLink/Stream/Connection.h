@@ -50,6 +50,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface VLAudioPlaybackSnapshot : NSObject
 @property (nonatomic, assign) uint64_t sessionGeneration;
 @property (nonatomic, assign) uint64_t playbackGeneration;
+@property (nonatomic, assign) uint64_t interruptionGeneration;
 @property (nonatomic, assign) VLAudioPlaybackBackend activeBackend;
 @property (nonatomic, assign) BOOL configuredUseSystemAudioEngine;
 @property (nonatomic, assign) BOOL sessionActive;
@@ -116,6 +117,13 @@ NS_ASSUME_NONNULL_BEGIN
              sessionGeneration:(uint64_t)sessionGen
               errorDescription:(nullable NSString *)errorDescription;
 
+- (BOOL)markBackendStartResult:(BOOL)started
+            audioSessionActive:(BOOL)audioSessionActive
+                 engineRunning:(BOOL)engineRunning
+                 playerPlaying:(BOOL)playerPlaying
+             sessionGeneration:(uint64_t)sessionGen
+              errorDescription:(nullable NSString *)errorDescription;
+
 - (BOOL)markInterruptionBeganForSessionGeneration:(uint64_t)sessionGen;
 - (BOOL)markInterruptionEndedForSessionGeneration:(uint64_t)sessionGen;
 
@@ -144,6 +152,15 @@ NS_ASSUME_NONNULL_BEGIN
                    sessionGeneration:(uint64_t)sessionGen
                     errorDescription:(nullable NSString *)errorDescription;
 
+- (BOOL)finishFaultRecoverySucceeded:(BOOL)succeeded
+                  audioSessionActive:(BOOL)audioSessionActive
+                       engineRunning:(BOOL)engineRunning
+                       playerPlaying:(BOOL)playerPlaying
+                   sessionGeneration:(uint64_t)sessionGen
+              interruptionGeneration:(uint64_t)interruptionGen
+                   clearInterruption:(BOOL)clearInterruption
+                    errorDescription:(nullable NSString *)errorDescription;
+
 - (void)recordPacketReceivedWithDecodeLength:(int)decodeLen pcmPeak:(float)pcmPeak;
 - (void)recordDroppedPacketForReason:(VLAudioMuteReason)reason isPendingLimit:(BOOL)isPendingLimit;
 - (BOOL)recordSDLQueueStateWithQueuedBytes:(uint32_t)queuedBytes
@@ -158,6 +175,73 @@ NS_ASSUME_NONNULL_BEGIN
                                                              force:(BOOL)force
                                               minIntervalSeconds:(double)minInterval;
 - (VLAudioPlaybackSnapshot *)currentSnapshot;
+
+@end
+
+@interface VLAudioSessionActivationResult : NSObject
+@property (nonatomic, assign) BOOL active;
+@property (nonatomic, copy) NSString *category;
+@property (nonatomic, copy) NSString *mode;
+@property (nonatomic, copy) NSString *outputRoutes;
+@property (nonatomic, copy, nullable) NSString *errorDescription;
+@end
+
+@interface VLAudioBackendExecutionResult : NSObject
+@property (nonatomic, assign) BOOL started;
+@property (nonatomic, assign) BOOL engineRunning;
+@property (nonatomic, assign) BOOL playerPlaying;
+@property (nonatomic, copy, nullable) NSString *errorDescription;
+@end
+
+@protocol VLAudioPlaybackSystemDriver <NSObject>
+- (VLAudioSessionActivationResult *)configureAndActivateAudioSession:(BOOL)configureCategory;
+- (BOOL)isBackendHealthy:(VLAudioPlaybackBackend)backend
+           engineRunning:(BOOL *)outEngineRunning
+           playerPlaying:(BOOL *)outPlayerPlaying;
+- (VLAudioBackendExecutionResult *)restartOrRebuildBackend:(VLAudioPlaybackBackend)backend
+                                                sampleRate:(int)sampleRate
+                                              channelCount:(int)channelCount
+                                         sessionGeneration:(uint64_t)sessionGen
+                                              forceRebuild:(BOOL)forceRebuild;
+- (void)stopBackendForInterruption:(VLAudioPlaybackBackend)backend;
+@end
+
+/// Serialized audio playback recovery and lifecycle controller shared by Connection and unit tests.
+@interface VLAudioPlaybackController : NSObject
+
+@property (nonatomic, strong, readonly) VLAudioPlaybackStateTracker *tracker;
+@property (nonatomic, strong, readonly) id<VLAudioPlaybackSystemDriver> driver;
+@property (nonatomic, strong, readonly) dispatch_queue_t controlQueue;
+
++ (BOOL)reasonAllowsInterruptionRecoveryProbe:(nullable NSString *)reason;
+
+- (instancetype)initWithTracker:(VLAudioPlaybackStateTracker *)tracker
+                         driver:(id<VLAudioPlaybackSystemDriver>)driver
+                   controlQueue:(nullable dispatch_queue_t)controlQueue;
+
+- (BOOL)initializeSessionOnControlQueueWithSampleRate:(int)sampleRate
+                                         channelCount:(int)channelCount
+                                    sessionGeneration:(uint64_t)sessionGen
+                                     outSessionActive:(nullable BOOL *)outSessionActive
+                                  outErrorDescription:(NSString * _Nullable * _Nullable)outErrorDescription;
+
+- (void)ensureAudioPlaybackActiveForReason:(NSString *)reason;
+
+- (void)requestRecoveryForReason:(NSString *)reason
+               sessionGeneration:(uint64_t)expectedSessionGen
+                    forceRebuild:(BOOL)forceRebuild
+         reconfigureAudioSession:(BOOL)reconfigureAudioSession
+              forceBypassBackoff:(BOOL)forceBypassBackoff
+          allowInterruptionProbe:(BOOL)allowInterruptionProbe;
+
+- (void)handleInterruptionBeganForSessionGeneration:(uint64_t)expectedSessionGen;
+- (void)handleInterruptionEndedForSessionGeneration:(uint64_t)expectedSessionGen
+                                       shouldResume:(BOOL)shouldResume;
+- (void)handleMediaServicesResetForSessionGeneration:(uint64_t)expectedSessionGen;
+- (void)handlePlaybackConfigurationChangeForReason:(NSString *)reason
+                                 sessionGeneration:(uint64_t)expectedSessionGen
+                                    isConfigChange:(BOOL)isConfigChange;
+- (void)waitForPendingControlOperations;
 
 @end
 

@@ -390,4 +390,180 @@ final class LayoutEditorLogicTests: XCTestCase {
         XCTAssertEqual(vc2.toolbarStackView.arrangedSubviews.count, initialCount)
         XCTAssertFalse(vc2.toolbarScrollView.isScrollEnabled)
     }
+
+    // MARK: - Quick Profile Switch Zero-Flicker Lifecycle Tests (iPhone & iPad Storyboards)
+
+    private func instantiateLayoutControllerWithoutLoadingView(storyboardName: String) throws -> LayoutOnScreenControlsViewController {
+        let sb = UIStoryboard(name: storyboardName, bundle: Bundle(for: LayoutOnScreenControlsViewController.self))
+        return try XCTUnwrap(
+            sb.instantiateViewController(withIdentifier: "LayoutOnScreenControlsViewController")
+                as? LayoutOnScreenControlsViewController
+        )
+    }
+
+    func testQuickProfileSwitchNeverFlashesGridOrDividerAcrossFullLifecycleOnIPhoneAndIPad() throws {
+        let originalGridPrefs = GridSnapPreferences.shared.configuration
+        let profilesManager = OSCProfilesManager.sharedManager(CGRect(x: 0, y: 0, width: 1024, height: 768))
+        let originalProfile = profilesManager.getSelectedProfile()
+        let originalFloatingEnabled = originalProfile.floatingJoystickEnabled
+        defer {
+            GridSnapPreferences.shared.configuration = originalGridPrefs
+            originalProfile.floatingJoystickEnabled = originalFloatingEnabled
+            profilesManager.replaceSelectedProfile(with: originalProfile, overwriteDefault: true)
+            OnScreenWidgetView.editMode = false
+        }
+
+        // Enable both grid display AND floating joystick divider in persisted preferences
+        var enabledGrid = originalGridPrefs
+        enabledGrid.showGrid = true
+        enabledGrid.snapToGridEnabled = true
+        GridSnapPreferences.shared.configuration = enabledGrid
+
+        originalProfile.floatingJoystickEnabled = true
+        profilesManager.replaceSelectedProfile(with: originalProfile, overwriteDefault: true)
+
+        let scenarios: [(String, CGSize, LayoutEditorPresentationMode, ProfileSelectorLoadingMode)] = [
+            ("iPhone", CGSize(width: 844, height: 390), .quickProfileSwitch, .selectProfileFromStreamView),
+            ("iPhone", CGSize(width: 844, height: 390), .pickProfile, .pickProfile),
+            ("iPad", CGSize(width: 1133, height: 744), .quickProfileSwitch, .selectProfileFromStreamView),
+            ("iPad", CGSize(width: 744, height: 1133), .mainFrameProfileSelector, .selectProfileFromMainFrame),
+        ]
+
+        for (storyboardName, initialSize, mode, loadingMode) in scenarios {
+            let vc = try instantiateLayoutControllerWithoutLoadingView(storyboardName: storyboardName)
+            XCTAssertFalse(vc.isViewLoaded, "Controller view must not be loaded before presentation mode is configured")
+
+            // Observe isHidden transitions BEFORE viewDidLoad runs to catch even single-frame transient flickers
+            var gridEverVisible = false
+            var dividerEverVisible = false
+            let gridObs = vc.gridOverlayView.observe(\.isHidden, options: [.initial, .new]) { view, _ in
+                if !view.isHidden { gridEverVisible = true }
+            }
+            let dividerObs = vc.floatingJoystickDividerView.observe(\.isHidden, options: [.initial, .new]) { view, _ in
+                if !view.isHidden { dividerEverVisible = true }
+            }
+            defer {
+                gridObs.invalidate()
+                dividerObs.invalidate()
+            }
+
+            vc.preferredCanvasBackgroundColor = .clear
+            vc.configure(for: mode, loadingMode: loadingMode)
+            XCTAssertFalse(vc.isViewLoaded, "configure(for:loadingMode:) must not prematurely trigger viewDidLoad")
+
+            let window = UIWindow(frame: CGRect(origin: .zero, size: initialSize))
+            window.rootViewController = vc
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+
+            // 1. viewDidLoad + first layout
+            vc.view.frame = window.bounds
+            vc.view.setNeedsLayout()
+            vc.view.layoutIfNeeded()
+            XCTAssertTrue(vc.gridOverlayView.isHidden)
+            XCTAssertFalse(vc.gridOverlayView.hasRenderedGridPaths)
+            XCTAssertTrue(vc.floatingJoystickDividerView.isHidden)
+            XCTAssertTrue(vc.toolbarRootView.isHidden)
+            XCTAssertTrue(vc.toolbarStackView.isHidden)
+            XCTAssertTrue(vc.selectionOverlayView.isHidden)
+            XCTAssertTrue(vc.quickActionBar.isHidden)
+
+            // 2. viewWillAppear + viewDidAppear
+            vc.beginAppearanceTransition(true, animated: false)
+            vc.endAppearanceTransition()
+            vc.view.setNeedsLayout()
+            vc.view.layoutIfNeeded()
+
+            // 3. Multiple rapid profile preview reloads
+            for _ in 0..<3 {
+                vc.reloadOnScreenWidgetViews()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                XCTAssertTrue(vc.gridOverlayView.isHidden)
+                XCTAssertFalse(vc.gridOverlayView.hasRenderedGridPaths)
+                XCTAssertTrue(vc.floatingJoystickDividerView.isHidden)
+            }
+
+            // 4. Device rotation & iPad Split View resize + Safe Area change
+            let rotatedSize = CGSize(width: initialSize.height, height: initialSize.width)
+            window.frame = CGRect(origin: .zero, size: rotatedSize)
+            vc.additionalSafeAreaInsets = UIEdgeInsets(top: 20, left: 44, bottom: 20, right: 44)
+            vc.view.frame = window.bounds
+            vc.view.setNeedsLayout()
+            vc.view.layoutIfNeeded()
+
+            // 5. External grid preference notification while quick switching
+            NotificationCenter.default.post(name: GridSnapPreferences.didChangeNotification, object: GridSnapPreferences.shared)
+            XCTAssertTrue(vc.gridOverlayView.isHidden)
+            XCTAssertFalse(vc.gridOverlayView.hasRenderedGridPaths)
+
+            // 6. Verify preview widgets suppress streaming input (editMode stays true while visible) & block snap/edit drag
+            XCTAssertTrue(OnScreenWidgetView.editMode, "Quick switch preview must keep editMode=true so preview widgets never send host input")
+            let proposed = CGPoint(x: 123, y: 234)
+            if let sampleWidget = OnScreenWidgetView(cmdString: "OSCA", buttonLabel: "A", shape: "round", profile: originalProfile) {
+                let snapped = vc.snapProposedCenter(proposed, forWidget: sampleWidget)
+                XCTAssertEqual(snapped, proposed, "Quick switch mode must never apply grid snapping")
+            }
+
+            // 7. Dismiss transition (viewWillDisappear + viewDidDisappear)
+            vc.beginAppearanceTransition(false, animated: false)
+            vc.endAppearanceTransition()
+            XCTAssertTrue(vc.gridOverlayView.isHidden)
+            XCTAssertTrue(vc.floatingJoystickDividerView.isHidden)
+            XCTAssertFalse(OnScreenWidgetView.editMode, "Dismissing quick switch must restore editMode=false for streaming input")
+
+            // Assert ZERO transient visible frames across the entire lifecycle
+            XCTAssertFalse(gridEverVisible, "\(storyboardName) mode \(mode.rawValue) flashed gridOverlayView during lifecycle")
+            XCTAssertFalse(dividerEverVisible, "\(storyboardName) mode \(mode.rawValue) flashed floatingJoystickDividerView during lifecycle")
+        }
+
+        // Persisted user grid preferences MUST remain untouched after quick switching!
+        XCTAssertTrue(GridSnapPreferences.shared.showGrid)
+        XCTAssertTrue(GridSnapPreferences.shared.snapToGridEnabled)
+
+        // Re-entering normal editor mode MUST restore grid & divider visibility cleanly
+        let editorVC = try instantiateLayoutControllerWithoutLoadingView(storyboardName: "iPad")
+        editorVC.configure(for: .editor, loadingMode: .selectProfileFromLayoutTool)
+        let editorWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 1133, height: 744))
+        editorWindow.rootViewController = editorVC
+        editorWindow.makeKeyAndVisible()
+        defer { editorWindow.isHidden = true }
+
+        editorVC.view.frame = editorWindow.bounds
+        editorVC.view.setNeedsLayout()
+        editorVC.view.layoutIfNeeded()
+        editorVC.beginAppearanceTransition(true, animated: false)
+        editorVC.endAppearanceTransition()
+
+        XCTAssertFalse(editorVC.gridOverlayView.isHidden, "Normal editor must display grid when user preference showGrid is true")
+        XCTAssertTrue(editorVC.gridOverlayView.hasRenderedGridPaths)
+        XCTAssertFalse(editorVC.floatingJoystickDividerView.isHidden, "Normal editor must display floating joystick divider when enabled")
+        XCTAssertFalse(editorVC.toolbarRootView.isHidden)
+        XCTAssertFalse(editorVC.toolbarStackView.isHidden)
+    }
+
+    func testNormalEditorRespectsShowGridDisabledPreference() throws {
+        let originalGridPrefs = GridSnapPreferences.shared.configuration
+        defer { GridSnapPreferences.shared.configuration = originalGridPrefs }
+
+        var disabledGrid = originalGridPrefs
+        disabledGrid.showGrid = false
+        GridSnapPreferences.shared.configuration = disabledGrid
+
+        let editorVC = try instantiateLayoutControllerWithoutLoadingView(storyboardName: "iPhone")
+        editorVC.configure(for: .editor, loadingMode: .selectProfileFromLayoutTool)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 844, height: 390))
+        window.rootViewController = editorVC
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        editorVC.view.frame = window.bounds
+        editorVC.view.setNeedsLayout()
+        editorVC.view.layoutIfNeeded()
+        editorVC.beginAppearanceTransition(true, animated: false)
+        editorVC.endAppearanceTransition()
+
+        XCTAssertTrue(editorVC.gridOverlayView.isHidden, "Normal editor must keep grid hidden when user preference showGrid is false")
+        XCTAssertFalse(editorVC.gridOverlayView.hasRenderedGridPaths)
+        XCTAssertFalse(editorVC.toolbarRootView.isHidden)
+    }
 }

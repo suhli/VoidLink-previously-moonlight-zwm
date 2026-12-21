@@ -225,16 +225,16 @@ final class SettingsViewController: UIViewController, RearNavigationBarMenuDeleg
         definesPresentationContext = false
         if #available(iOS 14.0, *), usesSwiftUISettings { persistSwiftUIGameProfileSettings() }
 #if !os(tvOS)
-        guard let layout = instantiateOscLayoutViewController() else { return }
+        guard let layout = instantiateOscLayoutViewController(
+            mode: .mainFrameProfileSelector,
+            loadingMode: .selectProfileFromMainFrame,
+            backgroundColor: .clear
+        ) else { return }
         layoutOnScreenControlsVC = layout
-        layout.view.backgroundColor = .clear
         layout.modalPresentationStyle = .overCurrentContext
-        layout.profileSelectorLoadingMode = .selectProfileFromMainFrame
         present(layout, animated: false) {
             self.layoutOnScreenControlsVC?.presentProfileSelector(with: .selectProfileFromMainFrame, animated: animated)
         }
-        layout.toolbarStackView.isHidden = true
-        layout.toolbarRootView.isHidden = true
 #else
         let selector = ProfileSelectorViewController()
         selector.loadingMode = .selectProfileFromMainFrame
@@ -251,7 +251,11 @@ final class SettingsViewController: UIViewController, RearNavigationBarMenuDeleg
         updateParentStackHorizontalConstraints()
     }
 
-    func instantiateOscLayoutViewController() -> LayoutOnScreenControlsViewController? {
+    func instantiateOscLayoutViewController(
+        mode: LayoutEditorPresentationMode = .editor,
+        loadingMode: ProfileSelectorLoadingMode = .selectProfileFromLayoutTool,
+        backgroundColor: UIColor? = nil
+    ) -> LayoutOnScreenControlsViewController? {
         let isIPhone = UIDevice.current.userInterfaceIdiom == .phone
         let storyboardName = isIPhone ? "iPhone" : "iPad"
         let controller = UIStoryboard(name: storyboardName, bundle: nil).instantiateViewController(withIdentifier: "LayoutOnScreenControlsViewController")
@@ -260,10 +264,8 @@ final class SettingsViewController: UIViewController, RearNavigationBarMenuDeleg
             assertionFailure("Expected LayoutOnScreenControlsViewController, got \(type(of: controller))")
             return nil
         }
-        // Storyboard outlets are connected only after the controller's view loads.
-        layout.loadViewIfNeeded()
-        layout.toolbarStackView.isHidden = false
-        layout.toolbarRootView.isHidden = false
+        layout.preferredCanvasBackgroundColor = backgroundColor
+        layout.configure(for: mode, loadingMode: loadingMode)
         return layout
     }
 
@@ -333,9 +335,12 @@ final class SettingsViewController: UIViewController, RearNavigationBarMenuDeleg
 
 #if !os(tvOS)
     func invokeOscLayout() {
-        guard let layout = instantiateOscLayoutViewController() else { return }
+        guard let layout = instantiateOscLayoutViewController(
+            mode: .editor,
+            loadingMode: .selectProfileFromLayoutTool,
+            backgroundColor: UIColor(white: 0.55, alpha: 1)
+        ) else { return }
         layoutOnScreenControlsVC = layout
-        layout.view.backgroundColor = UIColor(white: 0.55, alpha: 1)
         layout.modalPresentationStyle = .fullScreen
         present(layout, animated: true)
     }

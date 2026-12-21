@@ -14,7 +14,7 @@
 | **本地静态检查套件** | `BuildScripts/check-local.py`（Swift 6.4 `swift-frontend -parse` 与 `-dump-parse` AST 互操作索引、Clang `-fsyntax-only`、`ast-grep 0.51.3`、Target/配置感知 Objective-C++ 传递依赖与 `extern "C"` 分析、跨文件桥接/SwiftUI/Xcode 工程检查） | 本地开发验收（macOS / Windows / Linux） | **已执行（`--fast` 11 PASS，0 FAIL，0 warning）**：推送 CI 前的前置静态验收入口；不替代 Apple SDK 完整编译与真机测试（详见 [`docs/LOCAL_VALIDATION.md`](LOCAL_VALIDATION.md)）。 |
 | **iOS `arm64` 构建与 Unsigned IPA 校验** | `VoidLink` Debug / Release Clean Build & Unsigned IPA | 本地 macOS & CI 自动执行 | **已执行（本地 macOS Xcode 27.2 / iOS 27.2 SDK 实测全部通过）**：`iphoneos` `arm64` Debug/Release 增量与 Clean Build、`generate-app-metadata.py --verify-bundle`、`lipo`/`otool -L`/无签名/无 EasyTier/SHA256 校验均已实测通过。 |
 | **静态与工程一致性检查** | EasyTier 防回退、`.xcstrings` JSON、`project.pbxproj` 配平、Core Data 兼容、文档链接、全量一阶日志策略 | CI 自动执行 | **已执行**：全部通过，并纳入 `.github/workflows/test.yml` Linux Job。 |
-| **XCTest 单元测试与微基准** | `VoidLinkTests/*.swift`（9 个测试文件、63 项用例，含 `DiagnosticsBenchmarkTests.swift`） | **已正式接入 `VoidLinkTests` Target、共享 Scheme 与 `.github/workflows/test.yml`** | **已执行（63/63 通过，0 失败）**：已在本地 Apple Silicon macOS（Xcode 27.2 / iOS 27.2 Simulator `iPhone 17` `arm64`）实跑全部 9 套测试通过。 |
+| **XCTest 单元测试与微基准** | `VoidLinkTests/*.swift`（10 个测试文件，含 `AudioPlaybackLifecycleTests.swift`、`DiagnosticsBenchmarkTests.swift` 及本轮新增的音频恢复/虚拟手柄生命周期/快速切换无闪烁回归用例） | **已正式接入 `VoidLinkTests` Target、共享 Scheme 与 `.github/workflows/test.yml`** | **基线 63 项曾于 macOS Simulator 实跑通过；本轮新增回归用例已完成非 macOS 静态检查，待 macOS / CI 实跑复验**（当前 Windows 环境无 macOS / Xcode / iOS Simulator，未将新增用例标为已实跑通过）。 |
 | **iOS / iPadOS 真机功能测试与性能基准** | 串流、虚拟手柄、布局编辑器、引导、About、日志与诊断导出、真机性能基准 | 手动测试 | **需开发者自签真机验证**：本地与 CI 仅完成无签名 IPA 打包与 Simulator 单元测试，不包含真机运行实测。 |
 | **iOS Simulator（`iphonesimulator` `arm64`）** | `VoidLink`（Debug XCTest + Release 编译验证） | 本地 macOS & CI 自动执行（`.github/workflows/test.yml`） | **已执行（本地 macOS 实测通过）**：`BuildScripts/build-ios-deps.sh --platform iphonesimulator` 独立产出 `include-iOS-Sim`/`lib/iOS-Sim` 并通过 Mach-O `IOSSIMULATOR` 校验，Simulator `Release` 构建与 63/63 `VoidLinkTests` 全部通过。 |
 | **tvOS / tvOS Simulator** | `VoidLink TV`（`appletvos` / `appletvsimulator`） | **当前暂缓 / 阻塞** | **尚未验证（当前无法构建）**：缺失对应平台的 OpenSSL 静态库且非 iOS 平台源码构建暂未覆盖（见 [`docs/BUILD.md`](BUILD.md)）。 |
@@ -50,18 +50,19 @@ python3 BuildScripts/check-logging-policy.py
 
 ### 1. 当前仓库中的测试文件清册
 
-当前 `dev` 分支已提交并正式注册至 `VoidLinkTests` Target 的 **9 个 UI 无关 XCTest 套件**，覆盖本 Fork 核心纯逻辑模块、日志与诊断整改回归测试以及微基准测试：
+当前 `dev` 分支已提交并正式注册至 `VoidLinkTests` Target 的 **10 个 XCTest 套件**，覆盖本 Fork 核心纯逻辑模块、音频播放与恢复状态机、虚拟手柄并发/延迟输入生命周期、快速切换无闪烁、日志与诊断整改回归测试以及微基准测试：
 
 | 测试文件 | 覆盖模块 |
 | --- | --- |
 | [`VoidLinkTests/AppMetadataTests.swift`](../VoidLinkTests/AppMetadataTests.swift) | `AppMetadataLoader`、`AppMetadataModels`、完整版本优先展示、Schema 回退、诊断摘要 |
-| [`VoidLinkTests/ButtonActivationTests.swift`](../VoidLinkTests/ButtonActivationTests.swift) | `VirtualInputStateManager` 引用计数、无间隙长按锁定、模拟扳机最大值聚合、双目标布局 |
+| [`VoidLinkTests/AudioPlaybackLifecycleTests.swift`](../VoidLinkTests/AudioPlaybackLifecycleTests.swift) | `VLAudioPlaybackStateTracker`、`VLAudioPlaybackController`（可注入 `VLAudioPlaybackSystemDriver`）：缺失 `ended` 前台恢复、激活失败保持中断与防假 Ready、恢复中并发中断、旧会话晚到回调隔离、AVAudioEngine/SDL2 双后端与背压分离 |
+| [`VoidLinkTests/ButtonActivationTests.swift`](../VoidLinkTests/ButtonActivationTests.swift) | `VirtualInputStateManager` 引用计数、无间隙长按锁定、模拟扳机最大值聚合、双目标布局、`WidgetInputLifecycleRegistry` 并发线程安全、`WidgetDelayedInputCoordinator` 延迟组合键/松开后动作/OSC 重绑/断连重连隔离与统一手柄 Mask 矩阵 |
 | [`VoidLinkTests/DiagnosticsLoggingTests.swift`](../VoidLinkTests/DiagnosticsLoggingTests.swift) | 端到端有界单消费者队列（事件+字节上限、慢盘/满盘/优先级淘汰）、`CircularBuffer`、非阻塞断流与异步 Flush、严格导出范围（空范围不回退、会话隔离、前置上下文、历史 Unknown 元数据）、Attempt/Session 生命周期与过期回调防护、上下文感知去重与定时提交、不消耗状态 `logOnce`、并发配置/Timer 代次保护、实时数值通道、HMAC-SHA256 与截断前脱敏 |
 | [`VoidLinkTests/DiagnosticsBenchmarkTests.swift`](../VoidLinkTests/DiagnosticsBenchmarkTests.swift) | 禁用快路径、单模块 DEBUG、限速 TRACE、多线程并发与环形缓冲回绕、慢速消费者背压、去重与流式 ZIP 并发导出微基准 |
 | [`VoidLinkTests/FloatingJoystickAndOwnershipTests.swift`](../VoidLinkTests/FloatingJoystickAndOwnershipTests.swift) | `FloatingJoystickMath`、`TouchOwnershipArbitrator` 优先级与分界线双摇杆锁定 |
 | [`VoidLinkTests/GestureMappingStateMachineTests.swift`](../VoidLinkTests/GestureMappingStateMachineTests.swift) | `MultiFingerGestureStateMachine` 2/3 指区分、按下/下滑前缀消歧、回退与取消 |
 | [`VoidLinkTests/GridSnapEngineTests.swift`](../VoidLinkTests/GridSnapEngineTests.swift) | `GridSnapEngine` 画布网格吸附、对齐线优先级、滞回防抖、等比尺寸吸附 |
-| [`VoidLinkTests/LayoutEditorLogicTests.swift`](../VoidLinkTests/LayoutEditorLogicTests.swift) | 重叠组件 Z-Order 循环选择、快捷栏边缘避让、`LayoutUndoManager` 合并与容量上限 |
+| [`VoidLinkTests/LayoutEditorLogicTests.swift`](../VoidLinkTests/LayoutEditorLogicTests.swift) | 重叠组件 Z-Order 循环选择、快捷栏边缘避让、`LayoutUndoManager` 合并与容量上限、自适应顶部工具栏、快速切换布局全生命周期无网格/分割线闪烁（iPhone & iPad Storyboard KVO 监控） |
 | [`VoidLinkTests/UpstreamBackportRegressionTests.swift`](../VoidLinkTests/UpstreamBackportRegressionTests.swift) | `FoldedWidgetInteractionPolicy`、4:7 竖屏比例限定、`LayoutSaveConfirmationState`、`OSCProfileSelectionResolver` |
 
 ### 2. 实际执行方式（本地 macOS & CI）

@@ -111,6 +111,33 @@ private final class ToolbarButtonScrollView: UIScrollView {
     }
 }
 
+@objc enum LayoutEditorPresentationMode: Int {
+    case editor = 0
+    case quickProfileSwitch = 1
+    case pickProfile = 2
+    case mainFrameProfileSelector = 3
+
+    var allowsEditingChrome: Bool {
+        self == .editor
+    }
+
+    var allowsGridOverlay: Bool {
+        self == .editor
+    }
+
+    var allowsFloatingJoystickDivider: Bool {
+        self == .editor
+    }
+
+    var allowsEditingGesturesAndSnapping: Bool {
+        self == .editor
+    }
+
+    var isQuickSwitchFlow: Bool {
+        self != .editor
+    }
+}
+
 @objcMembers
 final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidgetView.OnScreenWidgetLayoutUpdateDelegate, UITextFieldDelegate {
     private enum AlphaSliderMode: Int {
@@ -140,11 +167,11 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     private var layoutDirectionChangeGeneration = 0
     private weak var layoutDirectionAlert: UIAlertController?
 
-    private let gridOverlayView = GridOverlayView(frame: .zero)
-    private let floatingJoystickDividerView = FloatingJoystickEditorDividerView(frame: .zero)
+    let gridOverlayView = GridOverlayView(frame: .zero)
+    let floatingJoystickDividerView = FloatingJoystickEditorDividerView(frame: .zero)
     private let selectionController = WidgetSelectionController()
-    private let selectionOverlayView = EditorSelectionOverlayView(frame: .zero)
-    private let quickActionBar = WidgetQuickActionBar()
+    let selectionOverlayView = EditorSelectionOverlayView(frame: .zero)
+    let quickActionBar = WidgetQuickActionBar()
     private let layoutUndoManager = LayoutUndoManager(maxHistoryCount: 50)
     private var detailPanelExplicitlyOpen = false
     private var editorPinchRecognizer: UIPinchGestureRecognizer?
@@ -269,7 +296,79 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     var layoutOSC: LayoutOnScreenControls!
     var onScreenWidgetViews = NSMutableSet()
     var OSCSegmentSelected: Int = 0
-    dynamic var quickSwitchEnabled = false
+    private var isSyncingPresentationMode = false
+    @objc var preferredCanvasBackgroundColor: UIColor?
+    @objc var presentationMode: LayoutEditorPresentationMode = .editor {
+        didSet {
+            guard !isSyncingPresentationMode else { return }
+            isSyncingPresentationMode = true
+            quickSwitchEnabled = presentationMode.isQuickSwitchFlow
+            isSyncingPresentationMode = false
+            applyPresentationModeIfLoaded()
+        }
+    }
+    dynamic var quickSwitchEnabled = false {
+        didSet {
+            guard !isSyncingPresentationMode else { return }
+            isSyncingPresentationMode = true
+            if quickSwitchEnabled {
+                if presentationMode == .editor {
+                    presentationMode = (profileSelectorLoadingMode == .pickProfile)
+                        ? .pickProfile
+                        : (profileSelectorLoadingMode == .selectProfileFromMainFrame ? .mainFrameProfileSelector : .quickProfileSwitch)
+                }
+            } else if presentationMode != .editor {
+                presentationMode = .editor
+            }
+            isSyncingPresentationMode = false
+            applyPresentationModeIfLoaded()
+        }
+    }
+
+    @objc(configureForPresentationMode:loadingMode:)
+    func configure(for mode: LayoutEditorPresentationMode, loadingMode: ProfileSelectorLoadingMode) {
+        isSyncingPresentationMode = true
+        presentationMode = mode
+        profileSelectorLoadingMode = loadingMode
+        quickSwitchEnabled = mode.isQuickSwitchFlow
+        isSyncingPresentationMode = false
+        if mode.isQuickSwitchFlow {
+            modalPresentationStyle = .overCurrentContext
+        }
+        AppLogger.shared.debug(
+            .layoutEditor,
+            event: "layout.editor.mode_configured",
+            "Configured LayoutOnScreenControlsViewController presentation mode",
+            fields: [
+                "mode": .int(Int64(mode.rawValue)),
+                "loading_mode": .int(Int64(loadingMode.rawValue)),
+                "allows_editing_chrome": .bool(mode.allowsEditingChrome),
+                "view_loaded": .bool(isViewLoaded),
+            ]
+        )
+        applyPresentationModeIfLoaded()
+    }
+
+    private func applyPresentationModeIfLoaded() {
+        guard isViewLoaded else { return }
+        let editing = presentationMode.allowsEditingChrome
+        toolbarRootView?.isHidden = !editing
+        toolbarStackView?.isHidden = !editing
+        if !editing {
+            widgetPanelStack?.isHidden = true
+            quickActionBar.hide(animated: false)
+            selectionOverlayView.isHidden = true
+            selectionController.clearSelection()
+            layoutOSC?.hideGuidelines()
+        } else {
+            selectionOverlayView.isHidden = false
+        }
+        editorPinchRecognizer?.isEnabled = presentationMode.allowsEditingGesturesAndSnapping
+        editorLongPressRecognizer?.isEnabled = presentationMode.allowsEditingGesturesAndSnapping
+        refreshGridOverlay()
+        refreshFloatingJoystickDivider()
+        refreshSelectionOverlay()
+    }
 
     @IBOutlet weak var trashCanButton: UIButton!
     @IBOutlet weak var undoButton: UIButton!
@@ -669,11 +768,20 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     override func viewDidLoad() {
         super.viewDidLoad()
 
+        if let preferredCanvasBackgroundColor {
+            view.backgroundColor = preferredCanvasBackgroundColor
+        }
         profilesManager = OSCProfilesManager.sharedManager(view.bounds)
         onScreenWidgetViews = NSMutableSet()
         OSCProfilesManager.setOnScreenWidgetViewsSet(onScreenWidgetViews)
-        quickSwitchEnabled = false
         viewWillBeResized = false
+
+        // Keep all editing overlays hidden by default until presentation mode explicitly enables them.
+        gridOverlayView.isHidden = true
+        floatingJoystickDividerView.isHidden = true
+        floatingJoystickDividerView.isUserInteractionEnabled = false
+        selectionOverlayView.isHidden = !presentationMode.allowsEditingChrome
+        quickActionBar.hide(animated: false)
 
         let maskPath = UIBezierPath(
             roundedRect: chevronView.bounds,
@@ -711,9 +819,10 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         toolbarRootView.layer.shadowRadius = 7
         vibrationGenerator = UIImpactFeedbackGenerator(style: .medium)
         widgetSizeTransition = .keepWidgetSize
+        applyPresentationModeIfLoaded()
         
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-            guard let self else { return }
+            guard let self, self.presentationMode.allowsEditingChrome else { return }
             UIView.animate(
                 withDuration: 0.2,
                 delay: 0.25,
@@ -745,14 +854,15 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         OnScreenWidgetView.editMode = true
         handleMissingToolBarIcon(toolbarRootView)
         widgetPanelStack.isHidden = true
-        refreshGridOverlay()
-        refreshFloatingJoystickDivider()
+        applyPresentationModeIfLoaded()
         updateAdaptiveToolbarLayout()
     }
 
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         updateAdaptiveToolbarLayout()
+        refreshGridOverlay()
+        refreshFloatingJoystickDivider()
     }
 
     override func viewDidLayoutSubviews() {
@@ -806,6 +916,12 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     override func viewWillDisappear(_ animated: Bool) {
         saveConfirmationGeneration &+= 1
         onboardingSaveAlert = nil
+        if !presentationMode.allowsEditingChrome {
+            gridOverlayView.isHidden = true
+            floatingJoystickDividerView.isHidden = true
+            selectionOverlayView.isHidden = true
+            quickActionBar.hide(animated: false)
+        }
         OnScreenWidgetView.editMode = false
         OnScreenWidgetView.isTweakingHighlight = false
         for case let widget as OnScreenWidgetView in onScreenWidgetViews {
@@ -902,6 +1018,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
             self.quickActionBar.hide(animated: false)
             self.widgetPanelStack.isHidden = true
             self.updateUndoButtonState()
+            self.refreshGridOverlay()
             self.refreshSelectionOverlay()
             self.refreshFloatingJoystickDivider()
 
@@ -913,12 +1030,16 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     private func loadWidgets(from oscProfile: OSCProfile, to folder: OnScreenWidgetView? = nil) {
+        let interactiveEditing = presentationMode.allowsEditingGesturesAndSnapping
         let hasLegacyWidget = OnScreenWidgetView.loadWidgets(from: oscProfile, to: folder) { widgetView, buttonState in
-            widgetView.layoutUpdateDelegate = self
+            widgetView.layoutUpdateDelegate = interactiveEditing ? self : nil
             widgetView.editorLayoutBounds = self.editorWidgetLayoutBounds
             self.view.insertSubview(widgetView, belowSubview: self.widgetPanelStack)
             widgetView.setLocation(position: self.denormalizeWidgetPosition(buttonState.position))
             widgetView.sizeReference = self.getCurrentWidgetSizeReference().rawValue
+            if !interactiveEditing {
+                widgetView.isUserInteractionEnabled = false
+            }
             self.onScreenWidgetViews.add(widgetView)
         }
 
@@ -963,7 +1084,27 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         }
     }
 
-    @objc var profileSelectorLoadingMode: ProfileSelectorLoadingMode = .selectProfileFromLayoutTool
+    @objc var profileSelectorLoadingMode: ProfileSelectorLoadingMode = .selectProfileFromLayoutTool {
+        didSet {
+            guard !isSyncingPresentationMode else { return }
+            isSyncingPresentationMode = true
+            switch profileSelectorLoadingMode {
+            case .selectProfileFromStreamView:
+                presentationMode = .quickProfileSwitch
+                quickSwitchEnabled = true
+            case .pickProfile:
+                presentationMode = .pickProfile
+                quickSwitchEnabled = true
+            case .selectProfileFromMainFrame:
+                presentationMode = .mainFrameProfileSelector
+                quickSwitchEnabled = true
+            case .selectProfileFromLayoutTool, .pickProfileData:
+                break
+            }
+            isSyncingPresentationMode = false
+            applyPresentationModeIfLoaded()
+        }
+    }
 
     @objc(presentProfileSelectorWithLoadingMode:)
     func presentProfileSelector(with loadingModeRawValue: Int) {
@@ -2489,9 +2630,15 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     @objc func refreshFloatingJoystickDivider() {
-        guard isViewLoaded, let profilesManager else { return }
+        guard isViewLoaded else { return }
+        guard presentationMode.allowsFloatingJoystickDivider, let profilesManager else {
+            floatingJoystickDividerView.isHidden = true
+            floatingJoystickDividerView.isUserInteractionEnabled = false
+            return
+        }
         let profile = profilesManager.getSelectedProfile()
         let config = FloatingJoystickConfig.from(profile: profile)
+        floatingJoystickDividerView.isUserInteractionEnabled = config.enabled
         floatingJoystickDividerView.frame = view.bounds
         floatingJoystickDividerView.update(config: config, canvasRect: effectiveEditorCanvasBounds)
         floatingJoystickButton.tintColor = config.enabled ? .systemYellow : .systemTeal
@@ -2547,7 +2694,8 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         gridOverlayView.frame = view.bounds
         view.sendSubviewToBack(gridOverlayView)
         let config = GridSnapPreferences.shared.configuration
-        gridOverlayView.applyPreferences(config, canvasRect: canvas)
+        let allowed = presentationMode.allowsGridOverlay
+        gridOverlayView.applyPreferences(config, canvasRect: canvas, allowed: allowed)
         layoutOSC?.canvasBounds = canvas
         gridSettingsButton.tintColor = (config.showGrid || config.snapToGridEnabled) ? .systemYellow : .systemTeal
     }
@@ -2567,6 +2715,9 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     @objc func snapProposedCenter(_ proposedCenter: CGPoint, forWidget widget: OnScreenWidgetView) -> CGPoint {
+        guard presentationMode.allowsEditingGesturesAndSnapping else {
+            return proposedCenter
+        }
         let canvas = effectiveEditorCanvasBounds
         layoutOSC.canvasBounds = canvas
         let peers = layoutOSC.snapPeerRects(excludingWidget: widget, excludingLayer: nil)
@@ -2579,6 +2730,10 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     @objc func updateGuidelinesForOnScreenWidget(_ sender: Any) {
+        guard presentationMode.allowsEditingGesturesAndSnapping else {
+            layoutOSC?.hideGuidelines()
+            return
+        }
         guard let widget = sender as? OnScreenWidgetView else { return }
         layoutOSC.updateGuidelinesFor(onScreenWidget: widget)
         refreshSelectionOverlay()
@@ -3599,6 +3754,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard presentationMode.allowsEditingGesturesAndSnapping else { return }
         beginOnboardingWidgetDrag(touches)
         let liveTouchCount = event?.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled }.count ?? touches.count
         if liveTouchCount > 1 || OnScreenWidgetView.editorPinchInProgress {
@@ -3639,6 +3795,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard presentationMode.allowsEditingGesturesAndSnapping else { return }
         let liveTouchCount = event?.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled }.count ?? touches.count
         if liveTouchCount > 1 || OnScreenWidgetView.editorPinchInProgress {
             cancelPendingLongPress()
@@ -3668,6 +3825,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard presentationMode.allowsEditingGesturesAndSnapping else { return }
         endOnboardingWidgetDrag(touches)
         widgetPanelStack.isUserInteractionEnabled = true
         let legacyMoved = layoutOSC.legacyLayerDidMove
@@ -3976,6 +4134,12 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
 
     private func refreshSelectionOverlay() {
         guard isViewLoaded else { return }
+        guard presentationMode.allowsEditingChrome else {
+            selectionOverlayView.isHidden = true
+            quickActionBar.hide(animated: false)
+            return
+        }
+        selectionOverlayView.isHidden = false
         selectionOverlayView.frame = view.bounds
         view.insertSubview(selectionOverlayView, belowSubview: widgetPanelStack)
         view.bringSubviewToFront(toolbarRootView)
@@ -4128,6 +4292,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     // MARK: Two-Finger Proportional Pinch Resize
 
     @objc private func handleEditorPinch(_ recognizer: UIPinchGestureRecognizer) {
+        guard presentationMode.allowsEditingGesturesAndSnapping else { return }
         switch recognizer.state {
         case .began:
             guard selectionController.selectedTarget != .none else { return }
@@ -4258,6 +4423,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     // MARK: Long-Press Quick Action Bar
 
     @objc private func handleEditorLongPress(_ recognizer: UILongPressGestureRecognizer) {
+        guard presentationMode.allowsEditingGesturesAndSnapping else { return }
         switch recognizer.state {
         case .began:
             guard !OnScreenWidgetView.editorPinchInProgress else { return }

@@ -873,6 +873,7 @@ final class GridOverlayView: UIView {
     }
 
     private func commonInit() {
+        isHidden = true
         isUserInteractionEnabled = false
         backgroundColor = .clear
         isOpaque = false
@@ -907,8 +908,13 @@ final class GridOverlayView: UIView {
         updateStrokeColors()
     }
 
-    func applyPreferences(_ config: GridSnapConfiguration, canvasRect: CGRect) {
-        isHidden = !config.showGrid
+    var hasRenderedGridPaths: Bool {
+        minorGridLayer.path != nil || majorGridLayer.path != nil || borderLayer.path != nil
+    }
+
+    func applyPreferences(_ config: GridSnapConfiguration, canvasRect: CGRect, allowed: Bool = true) {
+        let shouldShow = allowed && config.showGrid
+        isHidden = !shouldShow
         self.gridSpacing = GridSnapConfiguration.clampedSpacing(config.gridSpacing)
         self.canvasRect = canvasRect
         rebuildGridPaths()

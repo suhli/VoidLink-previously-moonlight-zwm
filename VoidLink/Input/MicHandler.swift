@@ -58,6 +58,8 @@ public class MicHandler: NSObject {
 #else
     private var engine = AVAudioEngine()
     private var iosResumeAfterPlaybackReset = false
+    private var iosInterrupted = false
+    private var iosInterruptionGeneration: UInt64 = 0
     private let iosControlQueue = DispatchQueue(label: "mic.capture.control", qos: .userInitiated)
     private let iosControlQueueKey = DispatchSpecificKey<Bool>()
 #endif
@@ -295,8 +297,13 @@ public class MicHandler: NSObject {
         }
         switch type {
         case .began:
+            iosInterruptionGeneration &+= 1
+            iosInterrupted = true
             self.stopTapping(stopEngine: true)
         case .ended:
+            iosInterruptionGeneration &+= 1
+            let endedGeneration = iosInterruptionGeneration
+            iosInterrupted = false
             do {
                 try configureEngine()
             } catch {
@@ -305,7 +312,10 @@ public class MicHandler: NSObject {
             DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 guard let self else { return }
                 self.iosControlQueue.async {
-                    guard !self.iosDisposed, !self.bufferQueue.sync(execute: { self.micMuted }) else { return }
+                    guard !self.iosDisposed,
+                          !self.iosInterrupted,
+                          self.iosInterruptionGeneration == endedGeneration,
+                          !self.bufferQueue.sync(execute: { self.micMuted }) else { return }
                     self.startTapping()
                     Connection.ensureAudioPlaybackActive(forReason: "mic_interruption_ended")
                 }
