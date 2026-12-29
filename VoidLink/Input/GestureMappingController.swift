@@ -221,6 +221,7 @@ struct GestureFingerSample: Equatable {
 enum GestureEngineEvent: Equatable {
     case recognized(kind: MappedGestureKind, binding: GestureBinding, touchIds: Set<UInt>)
     case failedToFallback(touchIds: Set<UInt>)
+    case solitaryTapFallback(touchId: UInt, location: CGPoint, beganTimestamp: TimeInterval)
     case gestureEnded(kind: MappedGestureKind, touchIds: Set<UInt>)
     case gestureCancelled(kind: MappedGestureKind?, touchIds: Set<UInt>)
 }
@@ -504,6 +505,15 @@ final class MultiFingerGestureStateMachine {
                 }
             }
 
+            // A solitary pending touch that lifted before a second finger arrived was never a multi-finger gesture.
+            // Report it as a quick tap fallback so features like Floating Joystick double-tap L3/R3 still receive it.
+            if count == 1 {
+                let loc = sample.initialLocation
+                let began = sample.beganTimestamp
+                clearInternalState()
+                return [.solitaryTapFallback(touchId: touchId, location: loc, beganTimestamp: began)]
+            }
+
             // Otherwise fail remaining un-ended touches back cleanly
             activeTouchIds.remove(touchId)
             let remaining = activeTouchIds
@@ -616,6 +626,9 @@ final class GestureMappingController: NSObject {
     var onTouchesFallback: (([TrackedTouchState]) -> Void)?
     /// ObjC-friendly callback when a failed pending touch falls back to a Floating Joystick.
     @objc var onJoystickFallback: ((FloatingJoystickSide, UInt, CGPoint, CGPoint, TimeInterval) -> Void)?
+    /// ObjC-friendly callback when a solitary quick tap lifts during pending gesture collection
+    /// (allows Floating Joystick double-tap L3/R3 to work even when multi-finger gestures are bound).
+    @objc var onSolitaryTapFallback: ((FloatingJoystickSide, CGPoint, TimeInterval) -> Void)?
     /// ObjC-friendly callback when failed pending touches fall back to the legacy mouse/native touch handler.
     @objc var onLegacyTouchFallback: ((NSSet) -> Void)?
     /// Callback invoked when a multi-finger gesture is confirmed so conflicting system/custom tap recognizers can be suppressed.
@@ -791,6 +804,23 @@ final class GestureMappingController: NSObject {
                     if legacySet.count > 0 {
                         onLegacyTouchFallback?(legacySet)
                     }
+                }
+
+            case .solitaryTapFallback(let touchId, let location, let beganTimestamp):
+                stopTimeoutPolling()
+                if let ownershipManager, ownershipManager.arbitrator.config.floatingJoystickEnabled {
+                    let side = ownershipManager.arbitrator.side(for: location, in: stateMachine.canvasBounds)
+                    AppLogger.shared.debug(
+                        .inputGesture,
+                        event: "gesture.solitary_tap_fallback",
+                        "Solitary pending tap lifted and forwarded to floating joystick quick tap",
+                        fields: [
+                            "side": .string(side == .left ? "left" : "right"),
+                            "touch_id": .int(Int64(truncatingIfNeeded: touchId)),
+                        ],
+                        operationId: "touch-\(touchId)"
+                    )
+                    onSolitaryTapFallback?(side, location, beganTimestamp)
                 }
 
             case .gestureEnded(let kind, _):

@@ -303,6 +303,23 @@ final class FloatingJoystickController: NSObject {
     weak var motionHandler: MotionHandler?
     weak var oscProfile: OSCProfile?
 
+    private let inputState: VirtualInputStateManager
+    var doubleTapPulseDuration: TimeInterval = 0.08
+
+    @objc override init() {
+        self.inputState = .shared
+        super.init()
+    }
+
+    @nonobjc init(inputState: VirtualInputStateManager) {
+        self.inputState = inputState
+        super.init()
+    }
+
+    deinit {
+        resetAllSticks()
+    }
+
     private struct ActiveStickSession {
         let touchId: UInt
         let side: FloatingJoystickSide
@@ -321,11 +338,11 @@ final class FloatingJoystickController: NSObject {
     private var lastLeftTapPoint: CGPoint = .zero
     private var lastRightTapTime: TimeInterval = 0
     private var lastRightTapPoint: CGPoint = .zero
-    private let doubleTapWindow: TimeInterval = 0.26
-    private let doubleTapMaxDist: CGFloat = 28.0
+    private let doubleTapWindow: TimeInterval = 0.30
+    private let doubleTapMaxDist: CGFloat = 36.0
     private var l3r3PulseSequence: UInt64 = 0
-    private var pendingLeftClickReleaseWorkItem: DispatchWorkItem?
-    private var pendingRightClickReleaseWorkItem: DispatchWorkItem?
+    private var pendingLeftClickReleaseWorkItems: [UInt64: DispatchWorkItem] = [:]
+    private var pendingRightClickReleaseWorkItems: [UInt64: DispatchWorkItem] = [:]
 
     // Transient widget & legacy layer suppression state (never mutates profile!)
     private var suppressedWidgetOriginalHidden: [ObjectIdentifier: (widget: OnScreenWidgetView, wasHidden: Bool, wasUserInteractionEnabled: Bool)] = [:]
@@ -600,50 +617,73 @@ final class FloatingJoystickController: NSObject {
         }
     }
 
+    @objc(handleQuickTapSide:location:timestamp:)
+    func handleQuickTap(side: FloatingJoystickSide, location: CGPoint, timestamp: TimeInterval) {
+        guard config.enabled, config.doubleTapL3R3 else { return }
+        let axisConfig = (side == .left) ? config.left : config.right
+        guard axisConfig.enabled else { return }
+        if side == .left, leftSession != nil { return }
+        if side == .right, rightSession != nil { return }
+        checkDoubleTapL3R3(side: side, location: location, timestamp: timestamp)
+    }
+
     @objc(endStickSide:touchId:)
     func endStick(side: FloatingJoystickSide, touchId: UInt) {
         if side == .left {
             guard leftSession?.touchId == touchId else { return }
-            clearStick(.left)
+            clearStick(.left, cancelPendingClickPulses: false)
         } else {
             guard rightSession?.touchId == touchId else { return }
-            clearStick(.right)
+            clearStick(.right, cancelPendingClickPulses: false)
         }
     }
 
-    func clearStick(_ side: FloatingJoystickSide) {
+    @nonobjc func clearStick(_ side: FloatingJoystickSide, cancelPendingClickPulses: Bool = true) {
         let hadSession = (side == .left) ? (leftSession != nil) : (rightSession != nil)
         if side == .left {
             leftStickGeneration &+= 1
             leftSession = nil
             leftIndicator.hideIndicator()
-            pendingLeftClickReleaseWorkItem?.cancel()
-            pendingLeftClickReleaseWorkItem = nil
             sendClearStick(isLeft: true)
-            VirtualInputStateManager.shared.releaseAll(forOwnerIdPrefix: "floatingStick.left.")
+            if cancelPendingClickPulses {
+                lastLeftTapTime = 0
+                for item in pendingLeftClickReleaseWorkItems.values {
+                    item.cancel()
+                }
+                pendingLeftClickReleaseWorkItems.removeAll()
+                inputState.releaseAll(forOwnerIdPrefix: "floatingStick.left.")
+            }
         } else {
             rightStickGeneration &+= 1
             rightSession = nil
             rightIndicator.hideIndicator()
-            pendingRightClickReleaseWorkItem?.cancel()
-            pendingRightClickReleaseWorkItem = nil
             sendClearStick(isLeft: false)
-            VirtualInputStateManager.shared.releaseAll(forOwnerIdPrefix: "floatingStick.right.")
+            if cancelPendingClickPulses {
+                lastRightTapTime = 0
+                for item in pendingRightClickReleaseWorkItems.values {
+                    item.cancel()
+                }
+                pendingRightClickReleaseWorkItems.removeAll()
+                inputState.releaseAll(forOwnerIdPrefix: "floatingStick.right.")
+            }
         }
         if hadSession {
             AppLogger.shared.debug(
                 .inputJoystick,
                 event: "joystick.stick.cleared",
                 "Floating joystick centered and cleared",
-                fields: ["side": .string(side == .left ? "left" : "right")]
+                fields: [
+                    "side": .string(side == .left ? "left" : "right"),
+                    "cancelled_click_pulses": .bool(cancelPendingClickPulses),
+                ]
             )
         }
     }
 
     @objc(resetAllSticks)
     func resetAllSticks() {
-        clearStick(.left)
-        clearStick(.right)
+        clearStick(.left, cancelPendingClickPulses: true)
+        clearStick(.right, cancelPendingClickPulses: true)
     }
 
     private func checkDoubleTapL3R3(side: FloatingJoystickSide, location: CGPoint, timestamp: TimeInterval) {
@@ -652,37 +692,58 @@ final class FloatingJoystickController: NSObject {
         let dt = timestamp - lastTime
         let dist = hypot(location.x - lastPoint.x, location.y - lastPoint.y)
 
-        if side == .left {
-            lastLeftTapTime = timestamp
-            lastLeftTapPoint = location
-        } else {
-            lastRightTapTime = timestamp
-            lastRightTapPoint = location
-        }
+        if lastTime > 0 && dt > 0 && dt <= doubleTapWindow && dist <= doubleTapMaxDist {
+            // Reset tap tracking so a triple-tap doesn't trigger two back-to-back clicks.
+            if side == .left {
+                lastLeftTapTime = 0
+                lastLeftTapPoint = .zero
+            } else {
+                lastRightTapTime = 0
+                lastRightTapPoint = .zero
+            }
 
-        if dt > 0 && dt <= doubleTapWindow && dist <= doubleTapMaxDist {
             let flag = (side == .left) ? Int32(LS_CLK_FLAG) : Int32(RS_CLK_FLAG)
             l3r3PulseSequence &+= 1
             let pulseId = l3r3PulseSequence
             let capturedSessionGen = OnScreenControls.currentInputSessionGeneration()
             let owner = (side == .left) ? "floatingStick.left.l3.p\(pulseId)" : "floatingStick.right.r3.p\(pulseId)"
             let source = InputSourceToken(kind: .normalTouch, ownerId: owner)
-            VirtualInputStateManager.shared.press(.gamepadButton(flag), source: source)
+            inputState.press(.gamepadButton(flag), source: source)
             let releaseWork = DispatchWorkItem { [weak self] in
-                guard capturedSessionGen == OnScreenControls.currentInputSessionGeneration() else { return }
-                VirtualInputStateManager.shared.release(.gamepadButton(flag), source: source)
                 if side == .left {
-                    self?.pendingLeftClickReleaseWorkItem = nil
+                    self?.pendingLeftClickReleaseWorkItems.removeValue(forKey: pulseId)
                 } else {
-                    self?.pendingRightClickReleaseWorkItem = nil
+                    self?.pendingRightClickReleaseWorkItems.removeValue(forKey: pulseId)
                 }
+                guard capturedSessionGen == OnScreenControls.currentInputSessionGeneration() else { return }
+                self?.inputState.release(.gamepadButton(flag), source: source)
             }
             if side == .left {
-                pendingLeftClickReleaseWorkItem = releaseWork
+                pendingLeftClickReleaseWorkItems[pulseId] = releaseWork
             } else {
-                pendingRightClickReleaseWorkItem = releaseWork
+                pendingRightClickReleaseWorkItems[pulseId] = releaseWork
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: releaseWork)
+            let delay = max(0.01, doubleTapPulseDuration)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: releaseWork)
+            AppLogger.shared.debug(
+                .inputJoystick,
+                event: "joystick.double_tap.triggered",
+                "Floating joystick double-tap triggered stick click",
+                fields: [
+                    "side": .string(side == .left ? "left" : "right"),
+                    "dt_ms": .double(dt * 1000.0),
+                    "pulse_ms": .double(delay * 1000.0),
+                ]
+            )
+            return
+        }
+
+        if side == .left {
+            lastLeftTapTime = timestamp
+            lastLeftTapPoint = location
+        } else {
+            lastRightTapTime = timestamp
+            lastRightTapPoint = location
         }
     }
 

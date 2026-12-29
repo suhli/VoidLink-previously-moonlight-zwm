@@ -46389,6 +46389,23 @@
         }
       }
     },
+    "Hold Target to Trigger (Release Stops)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold Target to Trigger (Release Stops)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按住图标触发（松手即停）"
+          }
+        }
+      }
+    },
     "Hold Trigger: %dms": {
       "extractionState": "manual",
       "localizations": {

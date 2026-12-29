@@ -669,6 +669,7 @@ class OSCProfilesManager: NSObject {
         buttonState.stickIndicatorOffset = widgetView.stickIndicatorOffset
         buttonState.longPressLockEnabled = widgetView.longPressLockEnabled
         buttonState.continuousAutoTapEnabled = widgetView.continuousAutoTapEnabled
+        buttonState.holdTargetToTrigger = widgetView.holdTargetToTrigger
         buttonState.longPressTriggerDurationMs = widgetView.longPressTriggerDurationMs
         buttonState.continuousAutoTapIntervalMs = widgetView.continuousAutoTapIntervalMs
         buttonState.continuousAutoTapHoldDurationMs = widgetView.continuousAutoTapHoldDurationMs

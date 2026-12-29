@@ -9,6 +9,21 @@ import CoreGraphics
 import XCTest
 @testable import VoidLink
 
+private final class MockFloatingJoystickSink: LogicalInputSink {
+    var events: [String] = []
+    var pressedButtons: Set<Int32> = []
+
+    func setGamepadButton(_ flag: Int32, pressed: Bool) {
+        events.append("btn:\(flag):\(pressed ? "down" : "up")")
+        if pressed { pressedButtons.insert(flag) } else { pressedButtons.remove(flag) }
+    }
+
+    func setLeftTrigger(_ value: UInt8) {}
+    func setRightTrigger(_ value: UInt8) {}
+    func setKeyboardKey(_ keyCode: Int16, pressed: Bool) {}
+    func setMouseButton(_ button: Int32, pressed: Bool) {}
+}
+
 final class FloatingJoystickAndOwnershipTests: XCTestCase {
     private let canvas = CGRect(x: 0, y: 0, width: 800, height: 400)
 
@@ -135,5 +150,95 @@ final class FloatingJoystickAndOwnershipTests: XCTestCase {
         XCTAssertEqual(moved1?.state.ownership, .leftFloatingJoystick)
         XCTAssertEqual(moved1?.state.initialLocation, CGPoint(x: 120, y: 250))
         XCTAssertTrue(moved1?.promotedFromPending == true)
+    }
+
+    func testDoubleTapR3PulseSurvivesQuickFingerLiftAndClearsOnHardReset() {
+        let sink = MockFloatingJoystickSink()
+        let inputState = VirtualInputStateManager(sink: sink)
+        let controller = FloatingJoystickController(inputState: inputState)
+        controller.config = FloatingJoystickConfig(enabled: true, doubleTapL3R3: true)
+        controller.doubleTapPulseDuration = 0.05
+
+        let r3Key = LogicalInputKey.gamepadButton(Int32(RS_CLK_FLAG))
+        let tapPoint = CGPoint(x: 640, y: 240)
+
+        // Tap 1 down & lift
+        controller.beginStick(side: .right, touchId: 101, origin: tapPoint, currentPoint: tapPoint, timestamp: 1.00)
+        controller.endStick(side: .right, touchId: 101)
+        XCTAssertFalse(inputState.isPressed(r3Key))
+
+        // Tap 2 down triggers R3; immediate lift MUST NOT cancel the in-flight 50ms pulse
+        controller.beginStick(side: .right, touchId: 102, origin: tapPoint, currentPoint: tapPoint, timestamp: 1.14)
+        XCTAssertTrue(inputState.isPressed(r3Key))
+        controller.endStick(side: .right, touchId: 102)
+        XCTAssertTrue(inputState.isPressed(r3Key))
+
+        // Wait for scheduled pulse release
+        let releasedExp = expectation(description: "R3 pulse releases after pulse duration")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) {
+            releasedExp.fulfill()
+        }
+        wait(for: [releasedExp], timeout: 1.0)
+        XCTAssertFalse(inputState.isPressed(r3Key))
+
+        // Hard reset (layout switch / disconnect) MUST cancel pending pulse immediately
+        controller.beginStick(side: .right, touchId: 103, origin: tapPoint, currentPoint: tapPoint, timestamp: 2.00)
+        controller.endStick(side: .right, touchId: 103)
+        controller.beginStick(side: .right, touchId: 104, origin: tapPoint, currentPoint: tapPoint, timestamp: 2.12)
+        XCTAssertTrue(inputState.isPressed(r3Key))
+        controller.resetAllSticks()
+        XCTAssertFalse(inputState.isPressed(r3Key))
+    }
+
+    func testDoubleTapR3WorksWithBoundMultiFingerGesturesViaSolitaryTapFallback() {
+        let sink = MockFloatingJoystickSink()
+        let inputState = VirtualInputStateManager(sink: sink)
+        let joystick = FloatingJoystickController(inputState: inputState)
+        let gestures = GestureMappingController(inputState: inputState)
+        let ownership = TouchOwnershipManager()
+
+        let profile = OSCProfile(name: "DoubleTapGestureProfile", buttonStates: NSMutableArray(), isSelected: true)
+        profile.floatingJoystickEnabled = true
+        profile.floatingLeftJoystickEnabled = true
+        profile.floatingRightJoystickEnabled = true
+        profile.floatingJoystickSplitRatio = 0.5
+        profile.floatingJoystickDoubleTapL3R3 = true
+        let gestureCfg = GestureMappingConfiguration(bindings: [
+            .twoFingerSwipeDown: GestureBinding(commandString: "LB", outputMode: .pulse),
+        ])
+        gestureCfg.apply(to: profile)
+
+        joystick.configure(with: profile, overlayContainer: nil, motionHandler: nil)
+        joystick.doubleTapPulseDuration = 0.05
+        gestures.configure(with: profile, canvasBounds: canvas, ownershipManager: ownership)
+        ownership.updateConfiguration(
+            profile: profile,
+            hasBoundGestures: gestures.hasAnyBinding,
+            maxCoarrivalWindow: gestures.maxCoarrivalWindow,
+            maxHorizontalSpacing: gestures.maxHorizontalSpacing,
+            maxVerticalDeviation: gestures.maxVerticalDeviation
+        )
+        gestures.onSolitaryTapFallback = { side, location, timestamp in
+            joystick.handleQuickTap(side: side, location: location, timestamp: timestamp)
+        }
+
+        let r3Key = LogicalInputKey.gamepadButton(Int32(RS_CLK_FLAG))
+        let pt = CGPoint(x: 650, y: 220)
+
+        // Two rapid right-side taps that lift inside the 100ms gesture co-arrival window
+        gestures.handlePendingTouchBegan(touchId: 201, location: pt, timestamp: 5.00)
+        gestures.handleTouchEnded(touchId: 201, timestamp: 5.04)
+        XCTAssertFalse(inputState.isPressed(r3Key))
+
+        gestures.handlePendingTouchBegan(touchId: 202, location: CGPoint(x: pt.x + 4, y: pt.y - 3), timestamp: 5.15)
+        gestures.handleTouchEnded(touchId: 202, timestamp: 5.19)
+        XCTAssertTrue(inputState.isPressed(r3Key))
+
+        let releasedExp = expectation(description: "R3 quick-tap pulse releases")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) {
+            releasedExp.fulfill()
+        }
+        wait(for: [releasedExp], timeout: 1.0)
+        XCTAssertFalse(inputState.isPressed(r3Key))
     }
 }

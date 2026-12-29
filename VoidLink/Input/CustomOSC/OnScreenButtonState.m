@@ -19,6 +19,7 @@
     if ((self = [super init])) {
         _longPressLockEnabled = NO;
         _continuousAutoTapEnabled = NO;
+        _holdTargetToTrigger = NO;
         _longPressTriggerDurationMs = 450;
         _continuousAutoTapIntervalMs = 100;
         _continuousAutoTapHoldDurationMs = 25;
@@ -94,6 +95,7 @@
     [encoder encodeFloat:self.walkKeyThreshold forKey:@"walkKeyThreshold"];
     [encoder encodeBool:self.longPressLockEnabled forKey:@"longPressLockEnabled"];
     [encoder encodeBool:self.continuousAutoTapEnabled forKey:@"continuousAutoTapEnabled"];
+    [encoder encodeBool:self.holdTargetToTrigger forKey:@"holdTargetToTrigger"];
     [encoder encodeInt:self.longPressTriggerDurationMs forKey:@"longPressTriggerDurationMs"];
     [encoder encodeInt:self.continuousAutoTapIntervalMs forKey:@"continuousAutoTapIntervalMs"];
     [encoder encodeInt:self.continuousAutoTapHoldDurationMs forKey:@"continuousAutoTapHoldDurationMs"];
@@ -161,6 +163,7 @@
         self.walkKeyThreshold = [decoder containsValueForKey:@"walkKeyThreshold"] ? [decoder decodeFloatForKey:@"walkKeyThreshold"] : 0.08;
         self.longPressLockEnabled = [decoder containsValueForKey:@"longPressLockEnabled"] ? [decoder decodeBoolForKey:@"longPressLockEnabled"] : NO;
         self.continuousAutoTapEnabled = [decoder containsValueForKey:@"continuousAutoTapEnabled"] ? [decoder decodeBoolForKey:@"continuousAutoTapEnabled"] : NO;
+        self.holdTargetToTrigger = [decoder containsValueForKey:@"holdTargetToTrigger"] ? [decoder decodeBoolForKey:@"holdTargetToTrigger"] : NO;
         self.longPressTriggerDurationMs = [decoder containsValueForKey:@"longPressTriggerDurationMs"] ? (uint16_t)[decoder decodeIntForKey:@"longPressTriggerDurationMs"] : 450;
         self.continuousAutoTapIntervalMs = [decoder containsValueForKey:@"continuousAutoTapIntervalMs"] ? (uint16_t)[decoder decodeIntForKey:@"continuousAutoTapIntervalMs"] : 100;
         self.continuousAutoTapHoldDurationMs = [decoder containsValueForKey:@"continuousAutoTapHoldDurationMs"] ? (uint16_t)[decoder decodeIntForKey:@"continuousAutoTapHoldDurationMs"] : 25;

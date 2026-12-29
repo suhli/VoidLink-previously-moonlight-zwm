@@ -479,6 +479,7 @@ final class VirtualInputCleanupBridge: NSObject {
 struct ButtonActivationConfig: Equatable {
     var longPressLockEnabled: Bool
     var continuousAutoTapEnabled: Bool
+    var holdTargetToTrigger: Bool
     var longPressTriggerDurationMs: UInt16
     var continuousAutoTapIntervalMs: UInt16
     var continuousAutoTapHoldDurationMs: UInt16
@@ -487,6 +488,7 @@ struct ButtonActivationConfig: Equatable {
     init(
         longPressLockEnabled: Bool = false,
         continuousAutoTapEnabled: Bool = false,
+        holdTargetToTrigger: Bool = false,
         longPressTriggerDurationMs: UInt16 = 450,
         continuousAutoTapIntervalMs: UInt16 = 100,
         continuousAutoTapHoldDurationMs: UInt16 = 25,
@@ -494,6 +496,7 @@ struct ButtonActivationConfig: Equatable {
     ) {
         self.longPressLockEnabled = longPressLockEnabled
         self.continuousAutoTapEnabled = continuousAutoTapEnabled
+        self.holdTargetToTrigger = holdTargetToTrigger
         self.longPressTriggerDurationMs = max(200, min(2000, longPressTriggerDurationMs))
         let clampedInterval = max(50, min(10000, continuousAutoTapIntervalMs))
         self.continuousAutoTapIntervalMs = clampedInterval
@@ -914,12 +917,41 @@ final class ButtonActivationController: NSObject {
 
     /// Call on `touchesEnded` / `touchesCancelled`.
     /// - If cancelled, always releases normal press and tears down overlay without locking/auto-tapping.
-    /// - If ended while hovering a target icon, transitions cleanly to `.locked` (zero release gap!)
+    /// - When `config.holdTargetToTrigger` is enabled, lifting the finger ALWAYS stops any active
+    ///   hold-target mode and releases all inputs (never stays latched after release).
+    /// - Otherwise, if ended while hovering a target icon, transitions cleanly to `.locked` (zero release gap!)
     ///   or `.continuousAutoTap`!
     /// - Otherwise releases normal press as usual (long press alone NEVER auto-locks).
     func handleTouchEnded(touch: UITouch?, locationInContainer: CGPoint?, cancelled: Bool) {
         guard touch == nil || activeTouch == nil || touch === activeTouch else { return }
         cancelPendingLongPress()
+
+        if config.holdTargetToTrigger {
+            let previousMode = activeMode
+            dismissTargetOverlay()
+            activeTouch = nil
+            stopAutoTapTimerOnly(releaseInputs: true)
+            inputState.releaseAll(forSource: lockSourceToken)
+            inputState.releaseAll(forSource: normalSourceToken)
+            stateLock.lock()
+            let wasActive = (activeMode != .idle)
+            activeMode = .idle
+            stateLock.unlock()
+            if wasActive {
+                refreshBadgeVisual()
+                AppLogger.shared.debug(
+                    .inputActivation,
+                    event: "activation.hold_target.released",
+                    "Stopped hold-to-trigger mode on touch end",
+                    fields: [
+                        "owner_id": .string(ownerId),
+                        "prev_mode": .string(String(describing: previousMode)),
+                        "cancelled": .bool(cancelled),
+                    ]
+                )
+            }
+            return
+        }
 
         if isTargetOverlayVisible, let loc = locationInContainer, !cancelled {
             updateTargetHover(at: loc)
@@ -946,6 +978,12 @@ final class ButtonActivationController: NSObject {
         target: ButtonActivationTargetKind?
     ) {
         self.logicalKeys = keys
+        if config.holdTargetToTrigger {
+            applyHoldTargetHoverTransition(from: hoveredTarget, to: target)
+            hoveredTarget = target
+            handleTouchEnded(touch: nil, locationInContainer: nil, cancelled: false)
+            return
+        }
         switch target {
         case .lock:
             enterLockedMode()
@@ -953,6 +991,52 @@ final class ButtonActivationController: NSObject {
             enterContinuousAutoTapMode()
         case .none:
             inputState.releaseAll(forSource: normalSourceToken)
+        }
+    }
+
+    /// Pure programmatic helper for unit testing hold-to-trigger hover transitions while touch remains active.
+    func simulateHoldTargetHover(
+        keys: [LogicalInputKey],
+        target: ButtonActivationTargetKind?
+    ) {
+        self.logicalKeys = keys
+        let previous = hoveredTarget
+        hoveredTarget = target
+        if config.holdTargetToTrigger, previous != target {
+            applyHoldTargetHoverTransition(from: previous, to: target)
+        }
+    }
+
+    private func applyHoldTargetHoverTransition(
+        from previous: ButtonActivationTargetKind?,
+        to next: ButtonActivationTargetKind?
+    ) {
+        guard previous != next else { return }
+        switch next {
+        case .lock:
+            enterLockedMode()
+        case .continuousAutoTap:
+            enterContinuousAutoTapMode()
+        case .none:
+            stopAutoTapTimerOnly(releaseInputs: true)
+            inputState.releaseAll(forSource: lockSourceToken)
+            inputState.releaseAll(forSource: normalSourceToken)
+            stateLock.lock()
+            let wasActive = (activeMode != .idle)
+            activeMode = .idle
+            stateLock.unlock()
+            if wasActive {
+                refreshBadgeVisual()
+            }
+            AppLogger.shared.debug(
+                .inputActivation,
+                event: "activation.hold_target.exited",
+                "Finger moved off hold-to-trigger target; stopped active trigger",
+                fields: [
+                    "owner_id": .string(ownerId),
+                    "prev_target": .string(String(describing: previous)),
+                ]
+            )
         }
     }
 
@@ -1179,11 +1263,16 @@ final class ButtonActivationController: NSObject {
     }
 
     private func updateTargetHover(at point: CGPoint) {
+        let previous = hoveredTarget
 #if !os(tvOS)
-        hoveredTarget = overlayView?.updateHover(at: point)
+        let next = overlayView?.updateHover(at: point)
 #else
-        hoveredTarget = targetPlacements.first(where: { $0.contains(point) })?.kind
+        let next = targetPlacements.first(where: { $0.contains(point) })?.kind
 #endif
+        hoveredTarget = next
+        if config.holdTargetToTrigger, previous != next {
+            applyHoldTargetHoverTransition(from: previous, to: next)
+        }
     }
 
     private func dismissTargetOverlay() {

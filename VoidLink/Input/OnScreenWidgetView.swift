@@ -683,6 +683,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
     @objc public var autoTapRepeats: UInt32 = 0;
     @objc public var longPressLockEnabled: Bool = false { didSet { syncButtonActivationConfig() } }
     @objc public var continuousAutoTapEnabled: Bool = false { didSet { syncButtonActivationConfig() } }
+    @objc public var holdTargetToTrigger: Bool = false { didSet { syncButtonActivationConfig() } }
     @objc public var longPressTriggerDurationMs: UInt16 = 450 { didSet { syncButtonActivationConfig() } }
     @objc public var continuousAutoTapIntervalMs: UInt16 = 100 { didSet { syncButtonActivationConfig() } }
     @objc public var continuousAutoTapHoldDurationMs: UInt16 = 25 { didSet { syncButtonActivationConfig() } }
@@ -882,6 +883,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
         ButtonActivationConfig(
             longPressLockEnabled: longPressLockEnabled,
             continuousAutoTapEnabled: continuousAutoTapEnabled,
+            holdTargetToTrigger: holdTargetToTrigger,
             longPressTriggerDurationMs: longPressTriggerDurationMs,
             continuousAutoTapIntervalMs: continuousAutoTapIntervalMs,
             continuousAutoTapHoldDurationMs: continuousAutoTapHoldDurationMs,
@@ -6503,6 +6505,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
                 widgetView.walkKeyThreshold = buttonState.walkKeyThreshold
                 widgetView.longPressLockEnabled = buttonState.longPressLockEnabled
                 widgetView.continuousAutoTapEnabled = buttonState.continuousAutoTapEnabled
+                widgetView.holdTargetToTrigger = buttonState.holdTargetToTrigger
                 widgetView.longPressTriggerDurationMs = buttonState.longPressTriggerDurationMs
                 widgetView.continuousAutoTapIntervalMs = buttonState.continuousAutoTapIntervalMs
                 widgetView.continuousAutoTapHoldDurationMs = buttonState.continuousAutoTapHoldDurationMs

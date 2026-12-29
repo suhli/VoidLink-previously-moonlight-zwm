@@ -131,4 +131,17 @@ final class GestureMappingStateMachineTests: XCTestCase {
         XCTAssertEqual(cancelEvts, [.gestureCancelled(kind: .twoFingerPress, touchIds: [1, 2])])
         XCTAssertEqual(sm.phase, .idle)
     }
+
+    func testSolitaryQuickTapEmitsSolitaryTapFallback() {
+        let cfg = GestureMappingConfiguration(bindings: [
+            .twoFingerSwipeDown: GestureBinding(commandString: "LB", outputMode: .pulse)
+        ])
+        let sm = MultiFingerGestureStateMachine(config: cfg, canvasBounds: canvas)
+
+        let pt = CGPoint(x: 620, y: 200)
+        XCTAssertTrue(sm.handleTouchBegan(touchId: 9, location: pt, timestamp: 4.00).isEmpty)
+        let evts = sm.handleTouchEnded(touchId: 9, timestamp: 4.04)
+        XCTAssertEqual(evts, [.solitaryTapFallback(touchId: 9, location: pt, beganTimestamp: 4.00)])
+        XCTAssertEqual(sm.phase, .idle)
+    }
 }

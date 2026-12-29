@@ -1138,4 +1138,83 @@ final class ButtonActivationTests: XCTestCase {
         XCTAssertEqual(ctrl.activeMode, .idle)
         XCTAssertFalse(manager.isPressed(key))
     }
+
+    func testHoldTargetToTriggerActivatesOnHoverAndStopsOnExitOrRelease() {
+        let sink = MockLogicalInputSink()
+        let manager = VirtualInputStateManager(sink: sink)
+        let controller = ButtonActivationController(
+            ownerId: "widget:hold-target-1",
+            hostWidget: nil,
+            config: ButtonActivationConfig(
+                longPressLockEnabled: true,
+                continuousAutoTapEnabled: true,
+                holdTargetToTrigger: true,
+                continuousAutoTapIntervalMs: 50,
+                continuousAutoTapHoldDurationMs: 15
+            ),
+            inputState: manager
+        )
+        let key = LogicalInputKey.gamepadButton(Int32(A_FLAG))
+
+        // 1. Touch begins -> normal press active, mode idle
+        let consumed1 = controller.handleTouchBegan(touch: nil, keys: [key], containerView: nil)
+        XCTAssertFalse(consumed1)
+        XCTAssertTrue(manager.isPressed(key))
+        XCTAssertEqual(controller.activeMode, .idle)
+
+        // 2. Slide onto Lock target -> transfers seamlessly with zero release gap while held
+        controller.simulateHoldTargetHover(keys: [key], target: .lock)
+        XCTAssertEqual(controller.activeMode, .locked)
+        XCTAssertTrue(manager.isPressed(key))
+        XCTAssertEqual(sink.events.map(\.desc), ["btn:\(A_FLAG):down"])
+
+        // 3. Slide off Lock target -> immediately stops & releases while finger is still down
+        controller.simulateHoldTargetHover(keys: [key], target: nil)
+        XCTAssertEqual(controller.activeMode, .idle)
+        XCTAssertFalse(manager.isPressed(key))
+        XCTAssertEqual(sink.events.map(\.desc), ["btn:\(A_FLAG):down", "btn:\(A_FLAG):up"])
+
+        // 4. Slide onto Continuous Auto-Tap target -> starts auto-tap immediately while held
+        controller.simulateHoldTargetHover(keys: [key], target: .continuousAutoTap)
+        XCTAssertEqual(controller.activeMode, .continuousAutoTap)
+
+        // 5. Release finger while hovering Auto-Tap -> immediately stops and NEVER latches
+        controller.handleTouchEnded(touch: nil, locationInContainer: nil, cancelled: false)
+        XCTAssertEqual(controller.activeMode, .idle)
+        XCTAssertFalse(manager.isPressed(key))
+
+        // 6. Slide onto Lock target in a new touch, then release -> stops immediately, next tap is NOT consumed
+        XCTAssertFalse(controller.handleTouchBegan(touch: nil, keys: [key], containerView: nil))
+        controller.simulateHoldTargetHover(keys: [key], target: .lock)
+        XCTAssertEqual(controller.activeMode, .locked)
+        controller.handleTouchEnded(touch: nil, locationInContainer: nil, cancelled: false)
+        XCTAssertEqual(controller.activeMode, .idle)
+        XCTAssertFalse(manager.isPressed(key))
+
+        let consumedNextTap = controller.handleTouchBegan(touch: nil, keys: [key], containerView: nil)
+        XCTAssertFalse(consumedNextTap)
+        XCTAssertTrue(manager.isPressed(key))
+        controller.handleTouchEnded(touch: nil, locationInContainer: nil, cancelled: false)
+        XCTAssertFalse(manager.isPressed(key))
+    }
+
+    func testHoldTargetToTriggerPersistsInOnScreenButtonState() throws {
+        let state = OnScreenButtonState(
+            buttonName: "OSCA",
+            buttonType: UInt8(OnScreenWidgetType.customOnScreenWidget.rawValue),
+            andPosition: CGPoint(x: 0.5, y: 0.5)
+        )
+        XCTAssertFalse(state.holdTargetToTrigger)
+        state.longPressLockEnabled = true
+        state.continuousAutoTapEnabled = true
+        state.holdTargetToTrigger = true
+
+        let encoded = try NSKeyedArchiver.archivedData(withRootObject: state, requiringSecureCoding: true)
+        let decoded = try XCTUnwrap(
+            NSKeyedUnarchiver.unarchivedObject(ofClass: OnScreenButtonState.self, from: encoded)
+        )
+        XCTAssertTrue(decoded.longPressLockEnabled)
+        XCTAssertTrue(decoded.continuousAutoTapEnabled)
+        XCTAssertTrue(decoded.holdTargetToTrigger)
+    }
 }

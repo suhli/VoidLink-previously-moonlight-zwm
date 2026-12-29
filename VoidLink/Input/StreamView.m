@@ -323,6 +323,13 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
                                                   currentPoint:currentPoint
                                                      timestamp:timestamp];
     };
+    gestureMappingController.onSolitaryTapFallback = ^(FloatingJoystickSide side, CGPoint location, NSTimeInterval timestamp) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [strongSelf->floatingJoystickController handleQuickTapSide:side
+                                                           location:location
+                                                          timestamp:timestamp];
+    };
     gestureMappingController.onLegacyTouchFallback = ^(NSSet *fallbackTouches) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf || !strongSelf->touchHandler || fallbackTouches.count == 0) return;
@@ -1206,6 +1213,7 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
                     widgetView.walkKeyThreshold = buttonState.walkKeyThreshold;
                     widgetView.longPressLockEnabled = buttonState.longPressLockEnabled;
                     widgetView.continuousAutoTapEnabled = buttonState.continuousAutoTapEnabled;
+                    widgetView.holdTargetToTrigger = buttonState.holdTargetToTrigger;
                     widgetView.longPressTriggerDurationMs = buttonState.longPressTriggerDurationMs;
                     widgetView.continuousAutoTapIntervalMs = buttonState.continuousAutoTapIntervalMs;
                     widgetView.continuousAutoTapHoldDurationMs = buttonState.continuousAutoTapHoldDurationMs;

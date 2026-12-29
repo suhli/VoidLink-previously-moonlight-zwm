@@ -76,6 +76,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property (nonatomic, assign) BOOL longPressLockEnabled;
 @property (nonatomic, assign) BOOL continuousAutoTapEnabled;
+@property (nonatomic, assign) BOOL holdTargetToTrigger;
 @property (nonatomic, assign) uint16_t longPressTriggerDurationMs;
 @property (nonatomic, assign) uint16_t continuousAutoTapIntervalMs;
 @property (nonatomic, assign) uint16_t continuousAutoTapHoldDurationMs;

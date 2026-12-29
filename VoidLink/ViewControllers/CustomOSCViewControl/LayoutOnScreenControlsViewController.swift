@@ -184,6 +184,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     private var activationConfigStack: UIStackView?
     private let longPressLockSwitch = UISwitch()
     private let continuousAutoTapSwitch = UISwitch()
+    private let holdTargetToTriggerSwitch = UISwitch()
     private let longPressDurationLabel = UILabel()
     private let longPressDurationSlider = UISlider()
     private let continuousIntervalLabel = UILabel()
@@ -1964,6 +1965,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         newWidget.walkKeyThreshold = widget.walkKeyThreshold
         newWidget.longPressLockEnabled = widget.longPressLockEnabled
         newWidget.continuousAutoTapEnabled = widget.continuousAutoTapEnabled
+        newWidget.holdTargetToTrigger = widget.holdTargetToTrigger
         newWidget.longPressTriggerDurationMs = widget.longPressTriggerDurationMs
         newWidget.continuousAutoTapIntervalMs = widget.continuousAutoTapIntervalMs
         newWidget.continuousAutoTapHoldDurationMs = widget.continuousAutoTapHoldDurationMs
@@ -3924,6 +3926,11 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
             toggle: continuousAutoTapSwitch,
             action: #selector(continuousAutoTapSwitchChanged(_:))
         ))
+        container.addArrangedSubview(makeToggleRow(
+            LocalizationHelper.localizedString(forKey: "Hold Target to Trigger (Release Stops)"),
+            toggle: holdTargetToTriggerSwitch,
+            action: #selector(holdTargetToTriggerSwitchChanged(_:))
+        ))
         container.addArrangedSubview(makeSliderRow(
             label: longPressDurationLabel,
             slider: longPressDurationSlider,
@@ -3986,6 +3993,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
 
         longPressLockSwitch.isOn = widgetView.longPressLockEnabled
         continuousAutoTapSwitch.isOn = widgetView.continuousAutoTapEnabled
+        holdTargetToTriggerSwitch.isOn = widgetView.holdTargetToTrigger
 
         let triggerMs = Float(max(200, min(1500, widgetView.longPressTriggerDurationMs)))
         longPressDurationSlider.value = triggerMs
@@ -4015,6 +4023,13 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         guard let selectedWidget else { return }
         layoutUndoManager.recordBeforeChange(captureLayoutSnapshot(actionName: "toggleContinuousAutoTap"))
         selectedWidget.continuousAutoTapEnabled = sender.isOn
+        updateUndoButtonState()
+    }
+
+    @objc private func holdTargetToTriggerSwitchChanged(_ sender: UISwitch) {
+        guard let selectedWidget else { return }
+        layoutUndoManager.recordBeforeChange(captureLayoutSnapshot(actionName: "toggleHoldTargetToTrigger"))
+        selectedWidget.holdTargetToTrigger = sender.isOn
         updateUndoButtonState()
     }
 

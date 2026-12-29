@@ -56,11 +56,11 @@ python3 BuildScripts/check-logging-policy.py
 | --- | --- |
 | [`VoidLinkTests/AppMetadataTests.swift`](../VoidLinkTests/AppMetadataTests.swift) | `AppMetadataLoader`、`AppMetadataModels`、完整版本优先展示、Schema 回退、诊断摘要 |
 | [`VoidLinkTests/AudioPlaybackLifecycleTests.swift`](../VoidLinkTests/AudioPlaybackLifecycleTests.swift) | `VLAudioPlaybackStateTracker`、`VLAudioPlaybackController`（可注入 `VLAudioPlaybackSystemDriver`）：缺失 `ended` 前台恢复、激活失败保持中断与防假 Ready、恢复中并发中断、旧会话晚到回调隔离、AVAudioEngine/SDL2 双后端与背压分离 |
-| [`VoidLinkTests/ButtonActivationTests.swift`](../VoidLinkTests/ButtonActivationTests.swift) | `VirtualInputStateManager` 引用计数、无间隙长按锁定、模拟扳机最大值聚合、双目标布局、`WidgetInputLifecycleRegistry` 并发线程安全、`WidgetDelayedInputCoordinator` 延迟组合键/松开后动作/OSC 重绑/断连重连隔离与统一手柄 Mask 矩阵 |
+| [`VoidLinkTests/ButtonActivationTests.swift`](../VoidLinkTests/ButtonActivationTests.swift) | `VirtualInputStateManager` 引用计数、无间隙长按锁定、按住图标触发（松手即停）与持久化、模拟扳机最大值聚合、双目标布局、`WidgetInputLifecycleRegistry` 并发线程安全、`WidgetDelayedInputCoordinator` 延迟组合键/松开后动作/OSC 重绑/断连重连隔离与统一手柄 Mask 矩阵 |
 | [`VoidLinkTests/DiagnosticsLoggingTests.swift`](../VoidLinkTests/DiagnosticsLoggingTests.swift) | 端到端有界单消费者队列（事件+字节上限、慢盘/满盘/优先级淘汰）、`CircularBuffer`、非阻塞断流与异步 Flush、严格导出范围（空范围不回退、会话隔离、前置上下文、历史 Unknown 元数据）、Attempt/Session 生命周期与过期回调防护、上下文感知去重与定时提交、不消耗状态 `logOnce`、并发配置/Timer 代次保护、实时数值通道、HMAC-SHA256 与截断前脱敏 |
 | [`VoidLinkTests/DiagnosticsBenchmarkTests.swift`](../VoidLinkTests/DiagnosticsBenchmarkTests.swift) | 禁用快路径、单模块 DEBUG、限速 TRACE、多线程并发与环形缓冲回绕、慢速消费者背压、去重与流式 ZIP 并发导出微基准 |
-| [`VoidLinkTests/FloatingJoystickAndOwnershipTests.swift`](../VoidLinkTests/FloatingJoystickAndOwnershipTests.swift) | `FloatingJoystickMath`、`TouchOwnershipArbitrator` 优先级与分界线双摇杆锁定 |
-| [`VoidLinkTests/GestureMappingStateMachineTests.swift`](../VoidLinkTests/GestureMappingStateMachineTests.swift) | `MultiFingerGestureStateMachine` 2/3 指区分、按下/下滑前缀消歧、回退与取消 |
+| [`VoidLinkTests/FloatingJoystickAndOwnershipTests.swift`](../VoidLinkTests/FloatingJoystickAndOwnershipTests.swift) | `FloatingJoystickMath`、`TouchOwnershipArbitrator` 优先级与分界线双摇杆锁定、双击 L3/R3 脉冲在快速抬手后保持与硬重置清理、多指手势共存下的单指快速点按回落 |
+| [`VoidLinkTests/GestureMappingStateMachineTests.swift`](../VoidLinkTests/GestureMappingStateMachineTests.swift) | `MultiFingerGestureStateMachine` 2/3 指区分、按下/下滑前缀消歧、单指快点回落、回退与取消 |
 | [`VoidLinkTests/GridSnapEngineTests.swift`](../VoidLinkTests/GridSnapEngineTests.swift) | `GridSnapEngine` 画布网格吸附、对齐线优先级、滞回防抖、等比尺寸吸附 |
 | [`VoidLinkTests/LayoutEditorLogicTests.swift`](../VoidLinkTests/LayoutEditorLogicTests.swift) | 重叠组件 Z-Order 循环选择、快捷栏边缘避让、`LayoutUndoManager` 合并与容量上限、自适应顶部工具栏、快速切换布局全生命周期无网格/分割线闪烁（iPhone & iPad Storyboard KVO 监控） |
 | [`VoidLinkTests/UpstreamBackportRegressionTests.swift`](../VoidLinkTests/UpstreamBackportRegressionTests.swift) | `FoldedWidgetInteractionPolicy`、4:7 竖屏比例限定、`LayoutSaveConfirmationState`、`OSCProfileSelectionResolver` |
