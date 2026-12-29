@@ -481,6 +481,117 @@ struct GyroButtonOption: Identifiable {
 }
 
 @available(iOS 13.0, *)
+private struct WidgetBatchPresetItem {
+    let cmdString: String
+    let buttonLabel: String
+    let shape: String
+    let gamingWidgetStyle: GamingWidgetStyle?
+
+    init(
+        cmdString: String,
+        buttonLabel: String,
+        shape: String,
+        gamingWidgetStyle: GamingWidgetStyle? = nil
+    ) {
+        self.cmdString = cmdString
+        self.buttonLabel = buttonLabel
+        self.shape = shape
+        self.gamingWidgetStyle = gamingWidgetStyle
+    }
+}
+
+@available(iOS 13.0, *)
+private struct WidgetBatchPreset: Identifiable {
+    let id: String
+    let titleKey: String
+    let previewText: String
+    let symbolName: String
+    let arrangement: String
+    let items: [WidgetBatchPresetItem]
+
+    static let allPresets: [WidgetBatchPreset] = [
+        WidgetBatchPreset(
+            id: "xbox_abxy",
+            titleKey: "Xbox ABXY",
+            previewText: "Y · B · A · X",
+            symbolName: "gamecontroller.fill",
+            arrangement: "diamond",
+            items: [
+                WidgetBatchPresetItem(cmdString: "OSCY", buttonLabel: "Y", shape: "r"),
+                WidgetBatchPresetItem(cmdString: "OSCB", buttonLabel: "B", shape: "r"),
+                WidgetBatchPresetItem(cmdString: "OSCA", buttonLabel: "A", shape: "r"),
+                WidgetBatchPresetItem(cmdString: "OSCX", buttonLabel: "X", shape: "r"),
+            ]
+        ),
+        WidgetBatchPreset(
+            id: "ns_abxy",
+            titleKey: "NS ABXY",
+            previewText: "X · A · B · Y",
+            symbolName: "gamecontroller.fill",
+            arrangement: "diamond",
+            items: [
+                WidgetBatchPresetItem(cmdString: "OSCX", buttonLabel: "X", shape: "r"),
+                WidgetBatchPresetItem(cmdString: "OSCA", buttonLabel: "A", shape: "r"),
+                WidgetBatchPresetItem(cmdString: "OSCB", buttonLabel: "B", shape: "r"),
+                WidgetBatchPresetItem(cmdString: "OSCY", buttonLabel: "Y", shape: "r"),
+            ]
+        ),
+        WidgetBatchPreset(
+            id: "symmetrical_shoulders",
+            titleKey: "Symmetrical Shoulders",
+            previewText: "LT · LB · RT · RB",
+            symbolName: "rectangle.3.offgrid",
+            arrangement: "shoulders",
+            items: [
+                WidgetBatchPresetItem(cmdString: "LT", buttonLabel: "LT", shape: "s"),
+                WidgetBatchPresetItem(cmdString: "LB", buttonLabel: "LB", shape: "s"),
+                WidgetBatchPresetItem(cmdString: "RT", buttonLabel: "RT", shape: "s"),
+                WidgetBatchPresetItem(cmdString: "RB", buttonLabel: "RB", shape: "s"),
+            ]
+        ),
+        WidgetBatchPreset(
+            id: "ps_face_buttons",
+            titleKey: "PS Face Buttons",
+            previewText: "△ · ○ · × · □",
+            symbolName: "gamecontroller.fill",
+            arrangement: "diamond",
+            items: [
+                WidgetBatchPresetItem(cmdString: "OSCY", buttonLabel: "△", shape: "r"),
+                WidgetBatchPresetItem(cmdString: "OSCB", buttonLabel: "○", shape: "r"),
+                WidgetBatchPresetItem(cmdString: "OSCA", buttonLabel: "×", shape: "r"),
+                WidgetBatchPresetItem(cmdString: "OSCX", buttonLabel: "□", shape: "r"),
+            ]
+        ),
+        WidgetBatchPreset(
+            id: "dpad_4way",
+            titleKey: "D-Pad 4-Way",
+            previewText: "↑ · → · ↓ · ←",
+            symbolName: "square.grid.2x2",
+            arrangement: "diamond",
+            items: [
+                WidgetBatchPresetItem(cmdString: "OSCUP", buttonLabel: "↑", shape: "s"),
+                WidgetBatchPresetItem(cmdString: "OSCRIGHT", buttonLabel: "→", shape: "s"),
+                WidgetBatchPresetItem(cmdString: "OSCDOWN", buttonLabel: "↓", shape: "s"),
+                WidgetBatchPresetItem(cmdString: "OSCLEFT", buttonLabel: "←", shape: "s"),
+            ]
+        ),
+        WidgetBatchPreset(
+            id: "wasd_4way",
+            titleKey: "WASD 4-Way",
+            previewText: "W · D · S · A",
+            symbolName: "square.grid.2x2",
+            arrangement: "diamond",
+            items: [
+                WidgetBatchPresetItem(cmdString: "W", buttonLabel: "W", shape: "s"),
+                WidgetBatchPresetItem(cmdString: "D", buttonLabel: "D", shape: "s"),
+                WidgetBatchPresetItem(cmdString: "S", buttonLabel: "S", shape: "s"),
+                WidgetBatchPresetItem(cmdString: "A", buttonLabel: "A", shape: "s"),
+            ]
+        ),
+    ]
+}
+
+@available(iOS 13.0, *)
 struct FunctionalButtonOption: Identifiable {
     let id = UUID()
     let localizationKey: String
@@ -672,6 +783,7 @@ struct WidgetPickerView: View {
     private let triggerIntervalMinimumDuration: Double = 0
     private let triggerIntervalMaximumDuration: Double = 3000
     private let isEditMode: Bool
+    private let allowsBatchCreation: Bool
     private let initialCmdString: String?
     private let initialButtonLabel: String?
     private let initialShape: String?
@@ -726,6 +838,19 @@ struct WidgetPickerView: View {
     @SwiftUI.State private var poolGridInteractionResetToken: Int = 0
     @SwiftUI.State private var poolAutoScrollTargetItemID: UUID? = nil
     @SwiftUI.State private var poolAutoScrollRequestToken: Int = 0
+    @SwiftUI.State private var isBatchMode: Bool = false
+    @SwiftUI.State private var batchCreateAsGroup: Bool = false
+    @SwiftUI.State private var showBatchPresetsSheet: Bool = false
+    @SwiftUI.State private var presetCreateAsGroup: Bool = true
+    @SwiftUI.State private var batchJoystickStyle: GamingWidgetStyle? = nil
+    @SwiftUI.State private var batchKeyboardDirectionPadStyle: GamingWidgetStyle? = nil
+    @SwiftUI.State private var batchControllerDirectionPadStyle: GamingWidgetStyle? = nil
+    @SwiftUI.State private var batchJoystickDoubleTapEnabled: Bool = false
+    @SwiftUI.State private var activeBatchGamingWidgetKind: GamingWidgetKind? = nil
+
+    private var isBatchCreationSupported: Bool {
+        allowsBatchCreation && !isEditMode && onboardingBridge == nil && !isShortcutPickerMode
+    }
 
     private static func restoredTab(from availableTabs: [WidgetPickerTab]) -> WidgetPickerTab {
         if let persistedIdentifier = UserDefaults.standard.string(forKey: lastSelectedTabDefaultsKey),
@@ -738,6 +863,7 @@ struct WidgetPickerView: View {
 
     init(
         isEditMode: Bool = false,
+        allowsBatchCreation: Bool = false,
         initialCmdString: String? = nil,
         initialButtonLabel: String? = nil,
         initialShape: String? = nil,
@@ -758,6 +884,7 @@ struct WidgetPickerView: View {
         let normalizedTabs = baseTabs.isEmpty ? WidgetPickerTab.allCases.filter { $0 != .gamingWidgetStyle } : baseTabs
         let resolvedInitialTab = preferredInitialTab.flatMap { normalizedTabs.contains($0) ? $0 : nil }
         self.isEditMode = isEditMode
+        self.allowsBatchCreation = allowsBatchCreation
         self.initialCmdString = initialCmdString
         self.initialButtonLabel = initialButtonLabel
         self.initialShape = initialShape
@@ -1159,6 +1286,19 @@ struct WidgetPickerView: View {
     }
 
     private func updateTipMessageForCurrentPoolState() {
+        if isBatchMode {
+            if poolItems.isEmpty {
+                setTipMessage(LocalizationHelper.localizedString(forKey: "Tap controls across tabs to add them as independent widgets."))
+            } else {
+                setTipMessage(
+                    LocalizationHelper.localizedString(
+                        forKey: "Selected %d widgets. Tap any item in the pool to remove.",
+                        poolItems.count
+                    )
+                )
+            }
+            return
+        }
         if poolItems.isEmpty {
             resetTipMessage()
         } else if movementPadNeedsWalkKeyTip {
@@ -1205,6 +1345,7 @@ struct WidgetPickerView: View {
             if showGyroPicker {
                 GyroButtonPickerOverlay(
                     options: gyroOptions,
+                    isSelected: isBatchMode ? { selectedCmds.contains($0.cmd) } : nil,
                     onSelect: { option in
                         selectGyroOption(option)
                     },
@@ -1233,6 +1374,11 @@ struct WidgetPickerView: View {
             if showMacroInsertionMenu {
                 macroInsertionSheet
                     .zIndex(1003)
+            }
+
+            if showBatchPresetsSheet {
+                batchPresetsSheet
+                    .zIndex(1004)
             }
         }
         .environment(\.widgetPickerOnboardingBridge, onboardingBridge)
@@ -1334,7 +1480,7 @@ struct WidgetPickerView: View {
                             }
                         }
                     }
-                    .allowsHitTesting(!showGyroPicker && !showCreateWidgetSheet && !showButtonMacroSheet && !showTriggerIntervalSheet && !showMacroInsertionMenu)
+                    .allowsHitTesting(!showGyroPicker && !showCreateWidgetSheet && !showButtonMacroSheet && !showTriggerIntervalSheet && !showMacroInsertionMenu && !showBatchPresetsSheet)
                     .padding(.top, verticalOuterPadding)
                     .padding(.leading, pickerMetrics.outerPadding)
                     .padding(.trailing, pickerMetrics.outerPadding)
@@ -1403,7 +1549,8 @@ struct WidgetPickerView: View {
                         resetToken: resetToken,
                         selectionSyncToken: selectionSyncToken,
                         externalDeselectionCommand: gamepadDeselectionCommand,
-                        externalDeselectionToken: gamepadDeselectionToken
+                        externalDeselectionToken: gamepadDeselectionToken,
+                        allowsDeselectingActiveSingleButton: isBatchMode
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.horizontal, pickerInsetGamepadHorizontal)
@@ -1422,7 +1569,8 @@ struct WidgetPickerView: View {
                         resetToken: resetToken,
                         selectionSyncToken: selectionSyncToken,
                         externalDeselectionCommand: keyboardDeselectionCommand,
-                        externalDeselectionToken: keyboardDeselectionToken
+                        externalDeselectionToken: keyboardDeselectionToken,
+                        allowsDeselectingActiveSingleButton: isBatchMode
                     )
                     .padding(pickerInsetKeyboard)
                     .opacity(contentVisibilityOpacity(for: .keyboard))
@@ -1464,6 +1612,34 @@ struct WidgetPickerView: View {
             }
 
             HStack(spacing: 8) {
+                if isBatchCreationSupported {
+                    Button(action: {
+                        showBatchPresetsSheet = true
+                    }) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "square.grid.2x2.fill")
+                                .font(.system(size: max(modeButtonFontSize - 1, 9), weight: .bold))
+
+                            Text(LocalizationHelper.localizedString(forKey: "Presets"))
+                                .font(.system(size: modeButtonFontSize, weight: .bold, design: .rounded))
+                                .lineLimit(1)
+                        }
+                        .foregroundColor(Color(red: 0.13, green: 0.45, blue: 0.52))
+                        .padding(.horizontal, modeButtonHorizontalPadding)
+                        .frame(height: modeButtonHeight)
+                        .background(
+                            Capsule()
+                                .fill(Color.white.opacity(0.84))
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke(Color(red: 0.18, green: 0.61, blue: 0.67).opacity(0.45), lineWidth: 1)
+                        )
+                        .shadow(color: Color.black.opacity(0.05), radius: 4, x: 0, y: 2)
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                }
+
                 if selectedTab == .gamepad {
                     Button(action: {
                         selectedGamepadType = selectedGamepadType == .xbox ? .ps : .xbox
@@ -1534,8 +1710,72 @@ struct WidgetPickerView: View {
         isContentVisible(for: tab) ? 1 : 0
     }
 
+    private var batchGamingWidgetKinds: [GamingWidgetKind] {
+        guard isBatchMode else { return [] }
+        let orderedKinds: [GamingWidgetKind] = [.joystick, .controllerDirectionPad, .keyboardDirectionPad]
+        let presentKinds = poolItems.compactMap { GamingWidgetKind.forCommand(Self.selectionIdentifier(for: $0.cmd)) }
+        return orderedKinds.filter { kind in presentKinds.contains(kind) }
+    }
+
+    private func reconcileActiveBatchGamingWidgetKind() {
+        let kinds = batchGamingWidgetKinds
+        if let active = activeBatchGamingWidgetKind, kinds.contains(active) {
+            return
+        }
+        activeBatchGamingWidgetKind = kinds.last
+    }
+
+    private func batchStyle(for kind: GamingWidgetKind) -> GamingWidgetStyle {
+        let storedStyle: GamingWidgetStyle?
+        switch kind {
+        case .joystick:
+            storedStyle = batchJoystickStyle
+        case .keyboardDirectionPad:
+            storedStyle = batchKeyboardDirectionPadStyle
+        case .controllerDirectionPad:
+            storedStyle = batchControllerDirectionPadStyle
+        }
+        if let storedStyle,
+           (GamingWidgetStyle.availableStyles(for: kind).contains(storedStyle)
+            || (kind == .joystick && storedStyle == .typeZ)) {
+            return storedStyle
+        }
+        return kind.defaultStyle
+    }
+
+    private func setBatchStyle(_ style: GamingWidgetStyle, for kind: GamingWidgetKind) {
+        switch kind {
+        case .joystick:
+            batchJoystickStyle = style
+            batchJoystickDoubleTapEnabled = (style == .minimal)
+        case .keyboardDirectionPad:
+            batchKeyboardDirectionPadStyle = style
+        case .controllerDirectionPad:
+            batchControllerDirectionPadStyle = style
+        }
+    }
+
+    private func batchStyleTabTitle(for kind: GamingWidgetKind) -> String {
+        switch kind {
+        case .joystick:
+            return LocalizationHelper.localizedString(forKey: "Joystick Style")
+        case .keyboardDirectionPad:
+            return LocalizationHelper.localizedString(forKey: "Keyboard D-Pad Style")
+        case .controllerDirectionPad:
+            return LocalizationHelper.localizedString(forKey: "Gamepad D-Pad Style")
+        }
+    }
+
     private var gamingWidgetKind: GamingWidgetKind? {
-        guard !isShortcutPickerMode, let first = poolItems.first else { return nil }
+        guard !isShortcutPickerMode else { return nil }
+        if isBatchMode {
+            let kinds = batchGamingWidgetKinds
+            if let active = activeBatchGamingWidgetKind, kinds.contains(active) {
+                return active
+            }
+            return kinds.last
+        }
+        guard let first = poolItems.first else { return nil }
         return GamingWidgetKind.forCommand(Self.selectionIdentifier(for: first.cmd))
     }
 
@@ -1543,6 +1783,9 @@ struct WidgetPickerView: View {
     private var offersGamingWidgetStyles: Bool { gamingWidgetKind != nil }
     private var resolvedGamingWidgetStyle: GamingWidgetStyle {
         guard let kind = gamingWidgetKind else { return .brokenRing }
+        if isBatchMode {
+            return batchStyle(for: kind)
+        }
         if let selectedGamingWidgetStyle,
            (GamingWidgetStyle.availableStyles(for: kind).contains(selectedGamingWidgetStyle)
             || (kind == .joystick && selectedGamingWidgetStyle == .typeZ)) {
@@ -1553,7 +1796,10 @@ struct WidgetPickerView: View {
 
     // NULL is the persisted opt-out; bare pads retain the runtime's default LS/RS press.
     private var joystickDoubleTapEnabled: Bool {
-        !poolItems.contains { Self.selectionIdentifier(for: $0.cmd) == "NULL" }
+        if isBatchMode {
+            return batchJoystickDoubleTapEnabled
+        }
+        return !poolItems.contains { Self.selectionIdentifier(for: $0.cmd) == "NULL" }
     }
 
     private var joystickDoubleTapBinding: Binding<Bool> {
@@ -1564,15 +1810,23 @@ struct WidgetPickerView: View {
     }
 
     private func synchronizePoolSelections() {
-        let activeItems = releaseNodeIndex.map { Array(poolItems.dropFirst($0 + 1)) } ?? poolItems
+        let activeItems = (!isBatchMode ? releaseNodeIndex.map { Array(poolItems.dropFirst($0 + 1)) } : nil) ?? poolItems
         selectedCmds = activeItems.filter { $0.source != .interval }
             .map { Self.selectionIdentifier(for: $0.cmd) }
         selectedGyroCommand = poolItems.first(where: { gyroCommands.contains($0.cmd) })?.cmd
+        if isBatchMode {
+            reconcileActiveBatchGamingWidgetKind()
+        }
         selectionSyncToken += 1
         updateTipMessageForCurrentPoolState()
     }
 
     private func setJoystickDoubleTapEnabled(_ enabled: Bool) {
+        if isBatchMode {
+            batchJoystickDoubleTapEnabled = enabled
+            updateTipMessageForCurrentPoolState()
+            return
+        }
         guard isAnalogStickSelection, let pad = poolItems.first else { return }
         if enabled {
             poolItems.removeAll { Self.selectionIdentifier(for: $0.cmd) == "NULL" }
@@ -1596,6 +1850,36 @@ struct WidgetPickerView: View {
     private var gamingWidgetStylePicker: some View {
         ScrollView(.vertical) {
             VStack(spacing: 12) {
+                if isBatchMode && batchGamingWidgetKinds.count > 1 {
+                    HStack(spacing: 8) {
+                        ForEach(batchGamingWidgetKinds.indices, id: \.self) { index in
+                            let kind = batchGamingWidgetKinds[index]
+                            let isCurrentKind = gamingWidgetKind == kind
+                            Button(action: {
+                                activeBatchGamingWidgetKind = kind
+                            }) {
+                                Text(batchStyleTabTitle(for: kind))
+                                    .font(.system(size: pickerMetrics.usePhoneLayout ? 10 : 12, weight: .bold, design: .rounded))
+                                    .foregroundColor(isCurrentKind ? .white : Color.black.opacity(0.66))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                                    .padding(.horizontal, 10)
+                                    .frame(height: pickerMetrics.usePhoneLayout ? 24 : 30)
+                                    .background(
+                                        Capsule()
+                                            .fill(
+                                                isCurrentKind
+                                                    ? Color(red: 0.16, green: 0.54, blue: 0.60)
+                                                    : Color.white.opacity(0.78)
+                                            )
+                                    )
+                            }
+                            .buttonStyle(PlainButtonStyle())
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+
                 ForEach(gamingWidgetKind.map { GamingWidgetStyle.availableStyles(for: $0) } ?? [], id: \.rawValue) { style in
                     GamingWidgetStyleOptionRow(
                         style: style,
@@ -1607,8 +1891,12 @@ struct WidgetPickerView: View {
                         var transaction = Transaction(animation: nil)
                         transaction.disablesAnimations = true
                         withTransaction(transaction) {
-                            selectedGamingWidgetStyle = style
-                            if isAnalogStickSelection { setJoystickDoubleTapEnabled(style == .minimal) }
+                            if isBatchMode, let kind = gamingWidgetKind {
+                                setBatchStyle(style, for: kind)
+                            } else {
+                                selectedGamingWidgetStyle = style
+                                if isAnalogStickSelection { setJoystickDoubleTapEnabled(style == .minimal) }
+                            }
                         }
                     }
                 }
@@ -1691,16 +1979,84 @@ struct WidgetPickerView: View {
         let poolChipFontSize = isPadPortrait ? 12.0 : metrics.chipFontSize
         let poolGridWidth: CGFloat? = isPadPortrait ? min(240, PublicUtils.currentScreen.bounds.width * 0.34) : nil
 
+        let batchToggleFontSize = isPadPortrait ? 11.0 : max(metrics.tabFontSize, 9.0)
+        let batchToggleHeight = isPadPortrait ? 26.0 : max(metrics.tabHeight, 20.0)
+
         return VStack(alignment: .leading, spacing: metrics.poolSectionSpacing) {
             VStack(alignment: .leading, spacing: poolHeaderSpacing) {
-                Text(LocalizationHelper.localizedString(forKey: "Widget Pool"))
-                    .font(.system(size: poolTitleFontSize, weight: .bold, design: .rounded))
-                    .foregroundColor(Color.black.opacity(0.82))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                
+                HStack(alignment: .center, spacing: 6) {
+                    Text(isBatchMode
+                         ? LocalizationHelper.localizedString(forKey: "Batch Add")
+                         : LocalizationHelper.localizedString(forKey: "Widget Pool"))
+                        .font(.system(size: poolTitleFontSize, weight: .bold, design: .rounded))
+                        .foregroundColor(Color.black.opacity(0.82))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
 
-                Text(LocalizationHelper.localizedString(forKey: "Selected widgets are queued here in tap order."))
+                    if isBatchMode {
+                        Text("\(poolItems.count)")
+                            .font(.system(size: max(batchToggleFontSize, 10), weight: .bold, design: .rounded))
+                            .foregroundColor(poolItems.isEmpty ? Color.black.opacity(0.55) : .white)
+                            .padding(.horizontal, 6)
+                            .frame(minWidth: 20, minHeight: max(batchToggleHeight - 4, 16))
+                            .background(
+                                Capsule()
+                                    .fill(
+                                        poolItems.isEmpty
+                                            ? Color.white.opacity(0.72)
+                                            : Color(red: 0.16, green: 0.54, blue: 0.60)
+                                    )
+                            )
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if isBatchCreationSupported {
+                        Button(action: {
+                            if isBatchMode {
+                                exitBatchMode()
+                            } else {
+                                enterBatchMode()
+                            }
+                        }) {
+                            HStack(spacing: 4) {
+                                Image(systemName: isBatchMode ? "checkmark.circle.fill" : "plus.square.on.square")
+                                    .font(.system(size: max(batchToggleFontSize - 1, 8.5), weight: .bold))
+                                Text(LocalizationHelper.localizedString(forKey: isBatchMode ? "Single" : "Batch"))
+                                    .font(.system(size: batchToggleFontSize, weight: .bold, design: .rounded))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                            }
+                            .foregroundColor(isBatchMode ? .white : Color(red: 0.13, green: 0.45, blue: 0.52))
+                            .padding(.horizontal, metrics.usePhoneLayout ? 7 : 10)
+                            .frame(height: batchToggleHeight)
+                            .background(
+                                Capsule()
+                                    .fill(
+                                        isBatchMode
+                                            ? Color(red: 0.16, green: 0.54, blue: 0.60)
+                                            : Color.white.opacity(0.82)
+                                    )
+                            )
+                            .overlay(
+                                Capsule()
+                                    .stroke(
+                                        isBatchMode
+                                            ? Color.white.opacity(0.25)
+                                            : Color(red: 0.18, green: 0.61, blue: 0.67).opacity(0.45),
+                                        lineWidth: 1
+                                    )
+                            )
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                    }
+                }
+
+                Text(
+                    isBatchMode
+                        ? LocalizationHelper.localizedString(forKey: "Selected %d", poolItems.count)
+                        : LocalizationHelper.localizedString(forKey: "Selected widgets are queued here in tap order.")
+                )
                     .font(.system(size: poolSubtitleFontSize, weight: .medium, design: .rounded))
                     .foregroundColor(Color.black.opacity(0.48))
                     .lineLimit(metrics.usePhoneLayout ? 1 : 2)
@@ -1738,10 +2094,10 @@ struct WidgetPickerView: View {
                     .overlay(
                         Group {
                             if selectedGyroCommand != nil {
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                RoundedRectangle(cornerRadius: metrics.chipCornerRadius, style: .continuous)
                                     .stroke(Color.orange.opacity(0.75), lineWidth: 1.4)
                                     .background(
-                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        RoundedRectangle(cornerRadius: metrics.chipCornerRadius, style: .continuous)
                                             .fill(
                                                 LinearGradient(
                                                     gradient: Gradient(colors: [
@@ -1753,69 +2109,151 @@ struct WidgetPickerView: View {
                                                 )
                                             )
                                     )
-                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: metrics.chipCornerRadius, style: .continuous))
                                     .allowsHitTesting(false)
                             }
                         }
                     )
-                    PoolActionChip(
-                        title: "Insert macro".localized,
-                        isPrimary: false,
-                        height: poolChipHeight,
-                        fontSize: poolChipFontSize,
-                        cornerRadius: metrics.chipCornerRadius
-                    ) {
-                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                        showMacroInsertionMenu = true
+
+                    if isBatchMode {
+                        Button(action: {
+                            batchCreateAsGroup.toggle()
+                        }) {
+                            HStack(spacing: 4) {
+                                Image(systemName: batchCreateAsGroup ? "link.circle.fill" : "link")
+                                    .font(.system(size: max(poolChipFontSize - 1, 9), weight: .bold))
+                                Text(LocalizationHelper.localizedString(forKey: "Group"))
+                                    .font(.system(size: poolChipFontSize, weight: .bold, design: .rounded))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                            }
+                            .foregroundColor(batchCreateAsGroup ? .white : Color.black.opacity(0.66))
+                            .padding(.horizontal, 6)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: poolChipHeight)
+                            .background(
+                                RoundedRectangle(cornerRadius: metrics.chipCornerRadius, style: .continuous)
+                                    .fill(
+                                        batchCreateAsGroup
+                                            ? LinearGradient(
+                                                gradient: Gradient(colors: [
+                                                    Color(red: 0.18, green: 0.61, blue: 0.67),
+                                                    Color(red: 0.14, green: 0.46, blue: 0.52)
+                                                ]),
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            )
+                                            : LinearGradient(
+                                                gradient: Gradient(colors: [
+                                                    Color.white.opacity(0.82),
+                                                    Color.white.opacity(0.58)
+                                                ]),
+                                                startPoint: .top,
+                                                endPoint: .bottom
+                                            )
+                                    )
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: metrics.chipCornerRadius, style: .continuous)
+                                    .stroke(Color.white.opacity(batchCreateAsGroup ? 0.22 : 0.76), lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                    } else {
+                        PoolActionChip(
+                            title: "Insert macro".localized,
+                            isPrimary: false,
+                            height: poolChipHeight,
+                            fontSize: poolChipFontSize,
+                            cornerRadius: metrics.chipCornerRadius
+                        ) {
+                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                            showMacroInsertionMenu = true
+                        }
                     }
                 }
             }
 
-            HStack(spacing: metrics.usePhoneLayout ? 8 : 12) {
-                PoolActionChip(
-                    title: isShortcutPickerMode
-                        ? LocalizationHelper.localizedString(forKey: "Create shortcut")
-                        : (isEditMode
-                            ? WidgetPickerSubmissionAction.create.poolActionTitle
-                            : LocalizationHelper.localizedString(forKey: "Create widget")),
-                    isPrimary: true,
-                    height: poolChipHeight,
-                    fontSize: poolChipFontSize,
-                    cornerRadius: metrics.chipCornerRadius
-                ) {
-                    presentCreateWidgetSheet(for: .create)
-                }
-                .widgetPickerOnboardingAnchor("create")
-
-                if isEditMode {
+            HStack(spacing: metrics.usePhoneLayout ? 6 : 12) {
+                if isBatchMode {
                     PoolActionChip(
-                        title: WidgetPickerSubmissionAction.modify.poolActionTitle,
+                        title: poolItems.isEmpty
+                            ? LocalizationHelper.localizedString(forKey: "Batch Add")
+                            : LocalizationHelper.localizedString(forKey: "Add (%d)", poolItems.count),
+                        isPrimary: true,
+                        height: poolChipHeight,
+                        fontSize: poolChipFontSize,
+                        cornerRadius: metrics.chipCornerRadius
+                    ) {
+                        submitBatchPayload()
+                    }
+                    .opacity(poolItems.isEmpty ? 0.55 : 1.0)
+
+                    PoolActionChip(
+                        title: LocalizationHelper.localizedString(forKey: "Reset"),
                         isPrimary: false,
                         height: poolChipHeight,
                         fontSize: poolChipFontSize,
                         cornerRadius: metrics.chipCornerRadius
                     ) {
-                        presentCreateWidgetSheet(for: .modify)
+                        clearBatchSelections()
                     }
-                    .widgetPickerOnboardingAnchor("modify")
-                }
 
-                PoolActionChip(
-                    title: LocalizationHelper.localizedString(forKey: "Reset"),
-                    isPrimary: false,
-                    height: poolChipHeight,
-                    fontSize: poolChipFontSize,
-                    cornerRadius: metrics.chipCornerRadius
-                ) {
-                    selectedCmds.removeAll()
-                    poolItems.removeAll()
-                    selectedGyroCommand = nil
-                    showGyroPicker = false
-                    resetTipMessage()
-                    resetToken += 1
-                    selectionSyncToken += 1
+                    PoolActionChip(
+                        title: LocalizationHelper.localizedString(forKey: "Cancel"),
+                        isPrimary: false,
+                        height: poolChipHeight,
+                        fontSize: poolChipFontSize,
+                        cornerRadius: metrics.chipCornerRadius
+                    ) {
+                        exitBatchMode()
+                    }
+                } else {
+                    PoolActionChip(
+                        title: isShortcutPickerMode
+                            ? LocalizationHelper.localizedString(forKey: "Create shortcut")
+                            : (isEditMode
+                                ? WidgetPickerSubmissionAction.create.poolActionTitle
+                                : LocalizationHelper.localizedString(forKey: "Create widget")),
+                        isPrimary: true,
+                        height: poolChipHeight,
+                        fontSize: poolChipFontSize,
+                        cornerRadius: metrics.chipCornerRadius
+                    ) {
+                        presentCreateWidgetSheet(for: .create)
+                    }
+                    .widgetPickerOnboardingAnchor("create")
+
+                    if isEditMode {
+                        PoolActionChip(
+                            title: WidgetPickerSubmissionAction.modify.poolActionTitle,
+                            isPrimary: false,
+                            height: poolChipHeight,
+                            fontSize: poolChipFontSize,
+                            cornerRadius: metrics.chipCornerRadius
+                        ) {
+                            presentCreateWidgetSheet(for: .modify)
+                        }
+                        .widgetPickerOnboardingAnchor("modify")
+                    }
+
+                    PoolActionChip(
+                        title: LocalizationHelper.localizedString(forKey: "Reset"),
+                        isPrimary: false,
+                        height: poolChipHeight,
+                        fontSize: poolChipFontSize,
+                        cornerRadius: metrics.chipCornerRadius
+                    ) {
+                        selectedCmds.removeAll()
+                        poolItems.removeAll()
+                        selectedGyroCommand = nil
+                        showGyroPicker = false
+                        resetTipMessage()
+                        resetToken += 1
+                        selectionSyncToken += 1
+                    }
+                    .widgetPickerOnboardingAnchor("reset")
                 }
-                .widgetPickerOnboardingAnchor("reset")
             }
             .widgetPickerOnboardingAnchor("pool.actions")
         }
@@ -1889,6 +2327,28 @@ struct WidgetPickerView: View {
 
     private func appendCommand(_ cmd: String, source: WidgetPoolSource) {
         guard !cmd.isEmpty else { return }
+        if isBatchMode {
+            let identifier = Self.selectionIdentifier(for: cmd)
+            guard !selectedCmds.contains(identifier) else { return }
+            let item = WidgetPoolItem(
+                cmd: identifier,
+                source: source,
+                visualKind: visualKind(for: identifier, source: source),
+                staysAtTail: false,
+                displayText: keyboardPoolDisplayText(for: identifier, source: source)
+            )
+            selectedCmds.append(identifier)
+            poolItems.append(item)
+            if let kind = GamingWidgetKind.forCommand(identifier) {
+                activeBatchGamingWidgetKind = kind
+            }
+            selectedGyroCommand = poolItems.first(where: { gyroCommands.contains($0.cmd) })?.cmd
+            selectionSyncToken += 1
+            poolAutoScrollTargetItemID = item.id
+            poolAutoScrollRequestToken += 1
+            updateTipMessageForCurrentPoolState()
+            return
+        }
         if isAnalogStickSelection {
             if Self.selectionIdentifier(for: cmd) == "NULL" {
                 setJoystickDoubleTapEnabled(false)
@@ -2177,6 +2637,10 @@ struct WidgetPickerView: View {
             rebalanceTriggerIntervalItems()
         }
 
+        selectedGyroCommand = poolItems.first(where: { gyroCommands.contains($0.cmd) })?.cmd
+        if isBatchMode {
+            reconcileActiveBatchGamingWidgetKind()
+        }
         updateTipMessageForCurrentPoolState()
         selectionSyncToken += 1
     }
@@ -2210,6 +2674,10 @@ struct WidgetPickerView: View {
     }
 
     private func handlePoolItemTap(_ item: WidgetPoolItem) {
+        if isBatchMode {
+            removePoolItem(item)
+            return
+        }
         if item.cmd == "|" { removePoolItem(item); synchronizePoolSelections(); return }
         if isTriggerIntervalItem(item) {
             prepareTriggerIntervalSheet(for: item)
@@ -2626,6 +3094,22 @@ struct WidgetPickerView: View {
 
     private func canSelectCommand(_ cmd: String, source: WidgetPoolSource) -> Bool {
         if onboardingBridge?.allowsSelection(cmd) == false { return false }
+        if isBatchMode {
+            let identifier = Self.selectionIdentifier(for: cmd)
+            guard !selectedCmds.contains(identifier) else { return false }
+            let candidate = WidgetPoolItem(
+                cmd: identifier,
+                source: source,
+                visualKind: visualKind(for: identifier, source: source),
+                staysAtTail: false,
+                displayText: keyboardPoolDisplayText(for: identifier, source: source)
+            )
+            if occupiedSlots + candidate.span > maxPoolSlots {
+                setTipMessage(LocalizationHelper.localizedString(forKey: "Widget pool is full"), type: .error)
+                return false
+            }
+            return true
+        }
         if selectedCmds.contains(Self.selectionIdentifier(for: cmd)) {
             return canAppendDuplicateCommand(cmd, source: source)
         }
@@ -2813,6 +3297,10 @@ struct WidgetPickerView: View {
     }
 
     private func handleGyroButtonTap() {
+        if isBatchMode {
+            showGyroPicker = true
+            return
+        }
         if let selectedGyroCommand {
             removeCommand(selectedGyroCommand, source: .functional)
             self.selectedGyroCommand = nil
@@ -2822,6 +3310,15 @@ struct WidgetPickerView: View {
     }
 
     private func selectGyroOption(_ option: GyroButtonOption) {
+        if isBatchMode {
+            if selectedCmds.contains(option.cmd) {
+                removeCommand(option.cmd, source: .functional)
+            } else if canSelectCommand(option.cmd, source: .functional) {
+                appendCommand(option.cmd, source: .functional)
+            }
+            showGyroPicker = false
+            return
+        }
         guard canSelectCommand(option.cmd, source: .functional) else {
             showGyroPicker = false
             return
@@ -3715,6 +4212,324 @@ struct WidgetPickerView: View {
         setCreateWidgetSheetVisible(false)
     }
 
+    private func enterBatchMode() {
+        guard isBatchCreationSupported else { return }
+        let carriedWasJoystick = isAnalogStickSelection
+        let carriedDoubleTap = joystickDoubleTapEnabled
+        let carriedSingleKind = gamingWidgetKind
+        let carriedSingleStyle = selectedGamingWidgetStyle
+
+        var seenCommands: Set<String> = []
+        var convertedItems: [WidgetPoolItem] = []
+        for item in poolItems {
+            guard item.source != .interval else { continue }
+            let identifier = Self.selectionIdentifier(for: item.cmd)
+            if carriedWasJoystick && identifier == "NULL" { continue }
+            guard !identifier.isEmpty, seenCommands.insert(identifier).inserted else { continue }
+            let resolvedDisplay: String? = item.source == .keyboard ? baseDisplayLabel(for: item) : nil
+            convertedItems.append(
+                WidgetPoolItem(
+                    cmd: identifier,
+                    source: item.source,
+                    visualKind: visualKind(for: identifier, source: item.source),
+                    staysAtTail: false,
+                    displayText: resolvedDisplay
+                )
+            )
+        }
+
+        poolItems = convertedItems
+        batchJoystickStyle = nil
+        batchKeyboardDirectionPadStyle = nil
+        batchControllerDirectionPadStyle = nil
+        batchJoystickDoubleTapEnabled = carriedWasJoystick ? carriedDoubleTap : false
+        if let carriedSingleKind, let carriedSingleStyle {
+            setBatchStyle(carriedSingleStyle, for: carriedSingleKind)
+            if carriedSingleKind == .joystick {
+                batchJoystickDoubleTapEnabled = carriedDoubleTap
+            }
+        }
+        activeBatchGamingWidgetKind = nil
+        batchCreateAsGroup = false
+        showCreateWidgetSheet = false
+        showButtonMacroSheet = false
+        showTriggerIntervalSheet = false
+        showMacroInsertionMenu = false
+        showGyroPicker = false
+        isBatchMode = true
+        synchronizePoolSelections()
+    }
+
+    private func clearBatchSelections() {
+        selectedCmds.removeAll()
+        poolItems.removeAll()
+        selectedGyroCommand = nil
+        batchJoystickStyle = nil
+        batchKeyboardDirectionPadStyle = nil
+        batchControllerDirectionPadStyle = nil
+        batchJoystickDoubleTapEnabled = false
+        activeBatchGamingWidgetKind = nil
+        showGyroPicker = false
+        resetToken += 1
+        selectionSyncToken += 1
+        updateTipMessageForCurrentPoolState()
+    }
+
+    private func exitBatchMode() {
+        isBatchMode = false
+        batchCreateAsGroup = false
+        showBatchPresetsSheet = false
+        selectedCmds.removeAll()
+        poolItems.removeAll()
+        selectedGyroCommand = nil
+        batchJoystickStyle = nil
+        batchKeyboardDirectionPadStyle = nil
+        batchControllerDirectionPadStyle = nil
+        batchJoystickDoubleTapEnabled = false
+        activeBatchGamingWidgetKind = nil
+        showGyroPicker = false
+        resetToken += 1
+        selectionSyncToken += 1
+        resetTipMessage()
+    }
+
+    private func makeBatchItemPayload(for item: WidgetPoolItem) -> [String: Any] {
+        let baseCommand = Self.selectionIdentifier(for: item.cmd)
+        let isPadItem = isPad(item)
+        let gamingKind = GamingWidgetKind.forCommand(baseCommand)
+        let resolvedCmdString: String
+        if gamingKind == .joystick {
+            resolvedCmdString = batchJoystickDoubleTapEnabled ? baseCommand : "\(baseCommand)-NULL"
+        } else {
+            resolvedCmdString = baseCommand
+        }
+
+        let resolvedLabel: String
+        if isPadItem {
+            resolvedLabel = ""
+        } else {
+            resolvedLabel = defaultLabelPart(for: item) ?? baseCommand
+        }
+
+        let resolvedShape: String
+        if isPadItem {
+            resolvedShape = ""
+        } else {
+            resolvedShape = item.source == .gamepad
+                ? WidgetCreateShape.round.rawValue
+                : WidgetCreateShape.square.rawValue
+        }
+
+        var payload: [String: Any] = [
+            "cmdString": resolvedCmdString,
+            "buttonLabel": resolvedLabel,
+            "shape": resolvedShape,
+            "pickerAction": WidgetPickerSubmissionAction.create.payloadValue,
+            "shortcutIdentifier": shortcutIdentifier ?? ""
+        ]
+        if let gamingKind {
+            payload[WidgetAdditionalPayload.payloadKey] = WidgetAdditionalPayload(
+                gamingWidgetStyle: batchStyle(for: gamingKind)
+            ).dictionary
+        }
+        return payload
+    }
+
+    private func makePresetItemPayload(for presetItem: WidgetBatchPresetItem) -> [String: Any] {
+        var payload: [String: Any] = [
+            "cmdString": presetItem.cmdString,
+            "buttonLabel": presetItem.buttonLabel,
+            "shape": presetItem.shape,
+            "pickerAction": WidgetPickerSubmissionAction.create.payloadValue,
+            "shortcutIdentifier": shortcutIdentifier ?? ""
+        ]
+        if let gamingWidgetStyle = presetItem.gamingWidgetStyle {
+            payload[WidgetAdditionalPayload.payloadKey] = WidgetAdditionalPayload(
+                gamingWidgetStyle: gamingWidgetStyle
+            ).dictionary
+        }
+        return payload
+    }
+
+    private func submitBatchPayload() {
+        guard !poolItems.isEmpty else {
+            setTipMessage(LocalizationHelper.localizedString(forKey: "Select at least one control before adding"), type: .error)
+            return
+        }
+
+        let itemPayloads: [NSDictionary] = poolItems.map { makeBatchItemPayload(for: $0) as NSDictionary }
+        let payload: [String: Any] = [
+            "pickerAction": "batch",
+            "items": itemPayloads,
+            "grouped": batchCreateAsGroup && itemPayloads.count > 1,
+            "arrangement": "grid"
+        ]
+        persistCurrentTabSelection()
+        lastCreatedWidgetPayload = payload
+        onWidgetCreated?(payload)
+    }
+
+    private func submitPreset(_ preset: WidgetBatchPreset) {
+        let itemPayloads: [NSDictionary] = preset.items.map { makePresetItemPayload(for: $0) as NSDictionary }
+        let payload: [String: Any] = [
+            "pickerAction": "batch",
+            "items": itemPayloads,
+            "grouped": presetCreateAsGroup && itemPayloads.count > 1,
+            "arrangement": preset.arrangement
+        ]
+        showBatchPresetsSheet = false
+        persistCurrentTabSelection()
+        lastCreatedWidgetPayload = payload
+        onWidgetCreated?(payload)
+    }
+
+    private var batchPresetsSheet: some View {
+        let usePhoneLayout = pickerMetrics.usePhoneLayout
+        let contentSpacing: CGFloat = usePhoneLayout ? 8 : 14
+        let actionHeight: CGFloat = usePhoneLayout ? 32 : 42
+        let actionFontSize: CGFloat = usePhoneLayout ? 12 : 14
+        let cardPadding: CGFloat = usePhoneLayout ? 12 : 18
+        let cardMaxWidth: CGFloat = usePhoneLayout ? 340 : 440
+        let cardCornerRadius: CGFloat = usePhoneLayout ? 20 : 26
+        let horizontalInset: CGFloat = usePhoneLayout ? 14 : 24
+
+        return GeometryReader { proxy in
+            let maxListHeight = max(
+                110,
+                min(usePhoneLayout ? 200 : 340, proxy.size.height - (usePhoneLayout ? 130 : 200))
+            )
+
+            ZStack {
+                Color.black.opacity(0.28)
+                    .edgesIgnoringSafeArea(.all)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        showBatchPresetsSheet = false
+                    }
+
+                VStack(alignment: .leading, spacing: contentSpacing) {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(LocalizationHelper.localizedString(forKey: "Quick Presets"))
+                                .font(.system(size: usePhoneLayout ? 14 : 18, weight: .bold, design: .rounded))
+                                .foregroundColor(Color.black.opacity(0.84))
+                            Text(LocalizationHelper.localizedString(forKey: "Choose a preset to add grouped controls right away."))
+                                .font(.system(size: usePhoneLayout ? 10 : 12, weight: .medium, design: .rounded))
+                                .foregroundColor(Color.black.opacity(0.54))
+                                .lineLimit(2)
+                        }
+
+                        Spacer(minLength: 8)
+
+                        Button(action: {
+                            presetCreateAsGroup.toggle()
+                        }) {
+                            HStack(spacing: 4) {
+                                Image(systemName: presetCreateAsGroup ? "link.circle.fill" : "link")
+                                    .font(.system(size: usePhoneLayout ? 11 : 13, weight: .bold))
+                                Text(LocalizationHelper.localizedString(forKey: "Create as group"))
+                                    .font(.system(size: usePhoneLayout ? 10.5 : 12.5, weight: .bold, design: .rounded))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                            }
+                            .foregroundColor(presetCreateAsGroup ? .white : Color.black.opacity(0.68))
+                            .padding(.horizontal, usePhoneLayout ? 8 : 10)
+                            .frame(height: usePhoneLayout ? 26 : 32)
+                            .background(
+                                Capsule()
+                                    .fill(
+                                        presetCreateAsGroup
+                                            ? Color(red: 0.16, green: 0.54, blue: 0.60)
+                                            : Color.white.opacity(0.88)
+                                    )
+                            )
+                            .overlay(
+                                Capsule()
+                                    .stroke(
+                                        presetCreateAsGroup
+                                            ? Color.white.opacity(0.25)
+                                            : Color.black.opacity(0.12),
+                                        lineWidth: 1
+                                    )
+                            )
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                    }
+
+                    ScrollView(.vertical, showsIndicators: true) {
+                        VStack(spacing: usePhoneLayout ? 6 : 8) {
+                            ForEach(WidgetBatchPreset.allPresets) { preset in
+                                Button(action: {
+                                    submitPreset(preset)
+                                }) {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: preset.symbolName)
+                                            .font(.system(size: usePhoneLayout ? 13 : 16, weight: .semibold))
+                                            .foregroundColor(Color(red: 0.14, green: 0.48, blue: 0.54))
+                                            .frame(width: usePhoneLayout ? 24 : 30)
+
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(LocalizationHelper.localizedString(forKey: preset.titleKey))
+                                                .font(.system(size: usePhoneLayout ? 12.5 : 14.5, weight: .bold, design: .rounded))
+                                                .foregroundColor(Color.black.opacity(0.82))
+                                                .lineLimit(1)
+                                            Text(preset.previewText)
+                                                .font(.system(size: usePhoneLayout ? 10 : 12, weight: .semibold, design: .rounded))
+                                                .foregroundColor(Color.black.opacity(0.50))
+                                                .lineLimit(1)
+                                        }
+
+                                        Spacer(minLength: 6)
+
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: usePhoneLayout ? 11 : 13, weight: .bold))
+                                            .foregroundColor(Color.black.opacity(0.32))
+                                    }
+                                    .padding(.horizontal, usePhoneLayout ? 10 : 14)
+                                    .frame(height: usePhoneLayout ? 40 : 50)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .fill(Color.white.opacity(0.92))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .stroke(Color.white.opacity(0.96), lineWidth: 1)
+                                    )
+                                }
+                                .buttonStyle(PlainButtonStyle())
+                            }
+                        }
+                    }
+                    .frame(maxHeight: maxListHeight)
+
+                    PoolActionChip(
+                        title: LocalizationHelper.localizedString(forKey: "Cancel"),
+                        isPrimary: false,
+                        height: actionHeight,
+                        fontSize: actionFontSize,
+                        cornerRadius: 14
+                    ) {
+                        showBatchPresetsSheet = false
+                    }
+                }
+                .padding(cardPadding)
+                .frame(maxWidth: cardMaxWidth)
+                .background(
+                    RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous)
+                        .fill(Color(red: 0.94, green: 0.97, blue: 0.98).opacity(0.98))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous)
+                                .stroke(Color.white.opacity(0.96), lineWidth: 1.1)
+                        )
+                )
+                .shadow(color: Color.black.opacity(0.12), radius: 24, x: 0, y: 12)
+                .padding(.horizontal, horizontalInset)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        .widgetPickerIgnoreKeyboardSafeAreaWhenAvailable()
+    }
+
     private func makeWidgetPayload() -> [String: Any] {
         var payload: [String: Any] = [
             "cmdString": buildCmdString(),
@@ -4534,6 +5349,9 @@ struct PoolActionChip: View {
             Text(title)
                 .font(.system(size: fontSize, weight: .bold, design: .rounded))
                 .foregroundColor(isPrimary ? .white : Color.black.opacity(0.66))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(.horizontal, 4)
                 .frame(maxWidth: .infinity)
                 .frame(height: height)
                 .background(
@@ -4580,6 +5398,7 @@ private extension View {
 @available(iOS 13.0, *)
 struct GyroButtonPickerOverlay: View {
     let options: [GyroButtonOption]
+    var isSelected: ((GyroButtonOption) -> Bool)? = nil
     let onSelect: (GyroButtonOption) -> Void
     let onCancel: () -> Void
 
@@ -4603,10 +5422,17 @@ struct GyroButtonPickerOverlay: View {
 
                 VStack(spacing: 10) {
                     ForEach(options) { option in
+                        let selected = isSelected?(option) == true
                         Button(action: {
                             onSelect(option)
                         }) {
                             HStack(spacing: 12) {
+                                if selected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 15, weight: .bold))
+                                        .foregroundColor(Color(red: 1.00, green: 0.90, blue: 0.52))
+                                }
+
                                 Text(option.description)
                                     .font(.system(size: 15, weight: .semibold, design: .rounded))
                                     .foregroundColor(.white)
@@ -4621,10 +5447,10 @@ struct GyroButtonPickerOverlay: View {
                             .frame(height: 44)
                             .background(
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(Color.white.opacity(0.10))
+                                    .fill(Color.white.opacity(selected ? 0.22 : 0.10))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .stroke(Color.white.opacity(0.16), lineWidth: 1)
+                                            .stroke(selected ? Color(red: 1.00, green: 0.90, blue: 0.52).opacity(0.75) : Color.white.opacity(0.16), lineWidth: 1)
                                     )
                             )
                         }

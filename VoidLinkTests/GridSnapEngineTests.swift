@@ -6,6 +6,7 @@
 //
 
 import CoreGraphics
+import UIKit
 import XCTest
 @testable import VoidLink
 
@@ -174,4 +175,234 @@ final class GridSnapEngineTests: XCTestCase {
         let high = GridSnapConfiguration(gridSpacing: 999)
         XCTAssertEqual(high.gridSpacing, GridSnapConfiguration.maxSpacing)
     }
+}
+
+final class LayoutGroupingAndUndoTests: XCTestCase {
+    func testLayoutUndoSnapshotDetectsGroupIDAndRotationChangesForWidgetsAndLegacyLayers() {
+        let baseWidget = LayoutWidgetUndoRecord(
+            sequence: 1,
+            zIndex: 0,
+            isHidden: false,
+            storedCenter: CGPoint(x: 120, y: 180),
+            encodedButtonState: Data([1]),
+            layoutGroupID: "group-1",
+            layoutRotationDegrees: 0
+        )
+        let baseLegacy = LayoutLegacyLayerUndoRecord(
+            name: "aButton",
+            position: CGPoint(x: 200, y: 240),
+            isHidden: false,
+            sizeFactor: 1.0,
+            opacity: 0.8,
+            vibrationStyle: 0,
+            layoutGroupID: "group-1",
+            layoutRotationDegrees: 0
+        )
+        let baseSnapshot = LayoutEditorSnapshot(
+            actionName: "initial",
+            widgets: [baseWidget],
+            legacyLayers: [baseLegacy],
+            selectedGroupID: "group-1"
+        )
+
+        // Selection metadata / actionName differences must not count as layout content changes.
+        let sameContentDifferentSelection = LayoutEditorSnapshot(
+            actionName: "otherAction",
+            widgets: [baseWidget],
+            legacyLayers: [baseLegacy],
+            selectedGroupID: nil
+        )
+        XCTAssertTrue(baseSnapshot.hasSameLayoutContent(as: sameContentDifferentSelection))
+
+        // Changing widget group ID or rotation must be detected.
+        let regroupedWidget = LayoutWidgetUndoRecord(
+            sequence: 1,
+            zIndex: 0,
+            isHidden: false,
+            storedCenter: CGPoint(x: 120, y: 180),
+            encodedButtonState: Data([1]),
+            layoutGroupID: "group-2",
+            layoutRotationDegrees: 0
+        )
+        let rotatedWidget = LayoutWidgetUndoRecord(
+            sequence: 1,
+            zIndex: 0,
+            isHidden: false,
+            storedCenter: CGPoint(x: 120, y: 180),
+            encodedButtonState: Data([1]),
+            layoutGroupID: "group-1",
+            layoutRotationDegrees: 30
+        )
+        XCTAssertFalse(baseSnapshot.hasSameLayoutContent(as: LayoutEditorSnapshot(
+            actionName: "regroup",
+            widgets: [regroupedWidget],
+            legacyLayers: [baseLegacy]
+        )))
+        XCTAssertFalse(baseSnapshot.hasSameLayoutContent(as: LayoutEditorSnapshot(
+            actionName: "rotateWidget",
+            widgets: [rotatedWidget],
+            legacyLayers: [baseLegacy]
+        )))
+
+        // Changing legacy layer group ID or rotation must be detected.
+        let rotatedLegacy = LayoutLegacyLayerUndoRecord(
+            name: "aButton",
+            position: CGPoint(x: 200, y: 240),
+            isHidden: false,
+            sizeFactor: 1.0,
+            opacity: 0.8,
+            vibrationStyle: 0,
+            layoutGroupID: nil,
+            layoutRotationDegrees: -45
+        )
+        XCTAssertFalse(baseSnapshot.hasSameLayoutContent(as: LayoutEditorSnapshot(
+            actionName: "ungroupAndRotateLegacy",
+            widgets: [baseWidget],
+            legacyLayers: [rotatedLegacy]
+        )))
+    }
+
+    func testLayoutUndoRecordIfChangedRecordsSingleEntryOnlyWhenChanged() {
+        let undo = LayoutUndoManager(maxHistoryCount: 10)
+        let before = LayoutEditorSnapshot(
+            actionName: "arrange",
+            widgets: [
+                LayoutWidgetUndoRecord(
+                    sequence: 1,
+                    zIndex: 0,
+                    isHidden: false,
+                    storedCenter: CGPoint(x: 100, y: 100),
+                    encodedButtonState: Data([1]),
+                    layoutGroupID: "grp-a",
+                    layoutRotationDegrees: 0
+                ),
+            ],
+            legacyLayers: [],
+            selectedGroupID: "grp-a"
+        )
+        let afterChanged = LayoutEditorSnapshot(
+            actionName: "arrange",
+            widgets: [
+                LayoutWidgetUndoRecord(
+                    sequence: 1,
+                    zIndex: 0,
+                    isHidden: false,
+                    storedCenter: CGPoint(x: 150, y: 120),
+                    encodedButtonState: Data([2]),
+                    layoutGroupID: "grp-a",
+                    layoutRotationDegrees: 15
+                ),
+            ],
+            legacyLayers: [],
+            selectedGroupID: "grp-a"
+        )
+
+        // No-op confirmation must not create an undo record.
+        XCTAssertFalse(undo.recordIfChanged(before: before, after: before))
+        XCTAssertFalse(undo.canUndo)
+
+        // Real arrangement change records exactly one undo entry preserving group metadata.
+        XCTAssertTrue(undo.recordIfChanged(before: before, after: afterChanged))
+        XCTAssertEqual(undo.historyCount, 1)
+
+        // Duplicate identical before-snapshot on top is ignored.
+        XCTAssertFalse(undo.recordIfChanged(before: before, after: afterChanged))
+        XCTAssertEqual(undo.historyCount, 1)
+
+        let restored = undo.performUndo { snap in
+            XCTAssertEqual(snap.selectedGroupID, "grp-a")
+            XCTAssertEqual(snap.widgets.first?.layoutGroupID, "grp-a")
+            XCTAssertEqual(snap.widgets.first?.layoutRotationDegrees, 0)
+            // Re-entrant transaction commit while restoring must be ignored.
+            XCTAssertFalse(undo.recordIfChanged(before: afterChanged, after: before))
+        }
+        XCTAssertNotNil(restored)
+        XCTAssertFalse(undo.canUndo)
+    }
+
+    #if !os(tvOS)
+    func testABXYSwapMatchesExactFourFacesAndSwapsSymmetrically() {
+        func makeLegacyLayer(name: String) -> CALayer {
+            let layer = CALayer()
+            layer.name = name
+            return layer
+        }
+
+        let a = EditorSelectionTarget.legacyLayer(makeLegacyLayer(name: "aButton"))
+        let b = EditorSelectionTarget.legacyLayer(makeLegacyLayer(name: "bButton"))
+        let x = EditorSelectionTarget.legacyLayer(makeLegacyLayer(name: "xButton"))
+        let y = EditorSelectionTarget.legacyLayer(makeLegacyLayer(name: "yButton"))
+        let l1 = EditorSelectionTarget.legacyLayer(makeLegacyLayer(name: "l1Button"))
+
+        XCTAssertNotNil(LayoutABXYSwapHelper.matchedTargets(in: [y, b, a, x]))
+        XCTAssertNil(LayoutABXYSwapHelper.matchedTargets(in: [a, b, x]))
+        XCTAssertNil(LayoutABXYSwapHelper.matchedTargets(in: [a, b, x, l1]))
+        XCTAssertNil(LayoutABXYSwapHelper.matchedTargets(in: [a, b, x, y, l1]))
+
+        let xboxPositions: [LayoutABXYFace: (center: CGPoint, angle: CGFloat)] = [
+            .y: (CGPoint(x: 200, y: 100), 10),
+            .b: (CGPoint(x: 260, y: 160), 20),
+            .a: (CGPoint(x: 200, y: 220), 30),
+            .x: (CGPoint(x: 140, y: 160), 40),
+        ]
+        let nsPositions = LayoutABXYSwapHelper.swappedPositionsAndAngles(from: xboxPositions)
+        XCTAssertEqual(nsPositions[.a]?.center, xboxPositions[.b]?.center)
+        XCTAssertEqual(nsPositions[.b]?.center, xboxPositions[.a]?.center)
+        XCTAssertEqual(nsPositions[.x]?.center, xboxPositions[.y]?.center)
+        XCTAssertEqual(nsPositions[.y]?.center, xboxPositions[.x]?.center)
+        XCTAssertEqual(nsPositions[.a]?.angle, 20)
+        XCTAssertEqual(nsPositions[.b]?.angle, 30)
+        XCTAssertEqual(nsPositions[.x]?.angle, 10)
+        XCTAssertEqual(nsPositions[.y]?.angle, 40)
+
+        // Swapping twice is an exact involution restoring original coordinates and angles.
+        let roundTrip = LayoutABXYSwapHelper.swappedPositionsAndAngles(from: nsPositions)
+        for face in LayoutABXYFace.allCases {
+            XCTAssertEqual(roundTrip[face]?.center, xboxPositions[face]?.center)
+            XCTAssertEqual(roundTrip[face]?.angle, xboxPositions[face]?.angle)
+        }
+    }
+
+    func testSelectionControllerGroupAndMultiSelectionState() {
+        let controller = WidgetSelectionController()
+        let layerA = CALayer()
+        layerA.name = "aButton"
+        let layerB = CALayer()
+        layerB.name = "bButton"
+        let layerX = CALayer()
+        layerX.name = "xButton"
+
+        let targetA = EditorSelectionTarget.legacyLayer(layerA)
+        let targetB = EditorSelectionTarget.legacyLayer(layerB)
+        let targetX = EditorSelectionTarget.legacyLayer(layerX)
+
+        // Selecting a group with >= 2 unique members tracks activeGroupID and all members.
+        controller.selectGroup(id: "grp-1", members: [targetA, targetB, targetA])
+        XCTAssertEqual(controller.activeGroupID, "grp-1")
+        XCTAssertEqual(controller.selectedTargets, [targetA, targetB])
+        XCTAssertEqual(controller.selectedTarget, .none)
+
+        // Single-member drill-down retains focusedSingleMemberGroupID and clears activeGroupID.
+        controller.select(targetA, resetCycle: true, focusedFromGroupID: "grp-1")
+        XCTAssertNil(controller.activeGroupID)
+        XCTAssertEqual(controller.focusedSingleMemberGroupID, "grp-1")
+        XCTAssertEqual(controller.selectedTarget, targetA)
+
+        // Multi-selection toggle adds and removes cleanly.
+        controller.isMultiSelectMode = true
+        controller.setMultiSelection([targetA])
+        XCTAssertTrue(controller.toggleMultiSelection(targetX))
+        XCTAssertEqual(controller.selectedTargets, [targetA, targetX])
+        XCTAssertFalse(controller.toggleMultiSelection(targetA))
+        XCTAssertEqual(controller.selectedTargets, [targetX])
+
+        // Clearing selection with exitMultiSelect resets all temporary selection state.
+        controller.clearSelection(exitMultiSelect: true)
+        XCTAssertFalse(controller.isMultiSelectMode)
+        XCTAssertNil(controller.activeGroupID)
+        XCTAssertNil(controller.focusedSingleMemberGroupID)
+        XCTAssertTrue(controller.selectedTargets.isEmpty)
+        XCTAssertEqual(controller.selectedTarget, .none)
+    }
+    #endif
 }

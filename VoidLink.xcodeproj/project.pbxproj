@@ -47,6 +47,7 @@
 		2B7A10022FFB000100000001 /* SettingsTouchVelocityPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B7A10012FFB000100000001 /* SettingsTouchVelocityPreview.swift */; };
 		3A4A3A112F0C000100000001 /* ProfileSelectorViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A4A3A102F0C000100000001 /* ProfileSelectorViewController.swift */; };
 		3A4A3A132F0C000100000003 /* LayoutOnScreenControlsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A4A3A122F0C000100000002 /* LayoutOnScreenControlsViewController.swift */; };
+		3A4A3A152F0C000100000002 /* LayoutGroupActionBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A4A3A142F0C000100000001 /* LayoutGroupActionBar.swift */; };
 		840751B32BF49C050096B657 /* CustomTapGestureRecognizer.m in Sources */ = {isa = PBXBuildFile; fileRef = 840751B22BF49C050096B657 /* CustomTapGestureRecognizer.m */; platformFilter = ios; };
 		84203F232C5F24C00032EEED /* OnScreenWidgetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84203F222C5F24C00032EEED /* OnScreenWidgetView.swift */; };
 		84351B0E2C29ACCB00A77989 /* LayoutOnScreenControls.m in Sources */ = {isa = PBXBuildFile; fileRef = 84351B072C29ACCA00A77989 /* LayoutOnScreenControls.m */; };
@@ -323,6 +324,9 @@
 		E1A000020000000000000002 /* WidgetSelectionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000020000000000000001 /* WidgetSelectionController.swift */; };
 		E1A000030000000000000002 /* WidgetQuickActionBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000030000000000000001 /* WidgetQuickActionBar.swift */; };
 		E1A000040000000000000002 /* LayoutUndoManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000040000000000000001 /* LayoutUndoManager.swift */; };
+		E1A0000A0000000000000002 /* LayoutArrangement.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A0000A0000000000000001 /* LayoutArrangement.swift */; };
+		E1A0000A0000000000000003 /* LayoutArrangement.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A0000A0000000000000001 /* LayoutArrangement.swift */; };
+		E1A0000B0000000000000002 /* LayoutArrangementPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A0000B0000000000000001 /* LayoutArrangementPanel.swift */; };
 		E1A000050000000000000002 /* ButtonActivationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000050000000000000001 /* ButtonActivationController.swift */; };
 		E1A000050000000000000003 /* ButtonActivationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000050000000000000001 /* ButtonActivationController.swift */; };
 		E1A000060000000000000002 /* TouchOwnershipManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A000060000000000000001 /* TouchOwnershipManager.swift */; };
@@ -473,6 +477,7 @@
 		2B7A10012FFB000100000001 /* SettingsTouchVelocityPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsTouchVelocityPreview.swift; sourceTree = "<group>"; };
 		3A4A3A102F0C000100000001 /* ProfileSelectorViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileSelectorViewController.swift; sourceTree = "<group>"; };
 		3A4A3A122F0C000100000002 /* LayoutOnScreenControlsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutOnScreenControlsViewController.swift; sourceTree = "<group>"; };
+		3A4A3A142F0C000100000001 /* LayoutGroupActionBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutGroupActionBar.swift; sourceTree = "<group>"; };
 		693B3A9A218638CD00982F7B /* Settings.bundle */ = {isa = PBXFileReference; lastKnownFileType = "wrapper.plug-in"; path = Settings.bundle; sourceTree = "<group>"; };
 		840751B12BF49B5A0096B657 /* CustomTapGestureRecognizer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CustomTapGestureRecognizer.h; sourceTree = "<group>"; };
 		840751B22BF49C050096B657 /* CustomTapGestureRecognizer.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = CustomTapGestureRecognizer.m; sourceTree = "<group>"; };
@@ -703,6 +708,8 @@
 		E1A000020000000000000001 /* WidgetSelectionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSelectionController.swift; sourceTree = "<group>"; };
 		E1A000030000000000000001 /* WidgetQuickActionBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetQuickActionBar.swift; sourceTree = "<group>"; };
 		E1A000040000000000000001 /* LayoutUndoManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutUndoManager.swift; sourceTree = "<group>"; };
+		E1A0000A0000000000000001 /* LayoutArrangement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutArrangement.swift; sourceTree = "<group>"; };
+		E1A0000B0000000000000001 /* LayoutArrangementPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutArrangementPanel.swift; sourceTree = "<group>"; };
 		E1A000050000000000000001 /* ButtonActivationController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ButtonActivationController.swift; sourceTree = "<group>"; };
 		E1A000060000000000000001 /* TouchOwnershipManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TouchOwnershipManager.swift; sourceTree = "<group>"; };
 		E1A000070000000000000001 /* FloatingJoystickController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingJoystickController.swift; sourceTree = "<group>"; };
@@ -857,6 +864,7 @@
 			children = (
 				84351B2E2C29AD6600A77989 /* Table */,
 				3A4A3A122F0C000100000002 /* LayoutOnScreenControlsViewController.swift */,
+				3A4A3A142F0C000100000001 /* LayoutGroupActionBar.swift */,
 				187F4B232E04633100EECC59 /* WidgetPanelStackView.h */,
 				187F4B272E04658A00EECC59 /* WidgetPanelStackView.m */,
 				84351B2A2C29AD6000A77989 /* ToolBarContainerView.h */,
@@ -1185,6 +1193,8 @@
 				E1A000020000000000000001 /* WidgetSelectionController.swift */,
 				E1A000030000000000000001 /* WidgetQuickActionBar.swift */,
 				E1A000040000000000000001 /* LayoutUndoManager.swift */,
+				E1A0000A0000000000000001 /* LayoutArrangement.swift */,
+				E1A0000B0000000000000001 /* LayoutArrangementPanel.swift */,
 			);
 			path = LayoutEditor;
 			sourceTree = "<group>";
@@ -1758,6 +1768,7 @@
 			files = (
 				C0DE12380000000000000003 /* IMEHelper.swift in Sources */,
 				E1A000010000000000000003 /* GridSnapEngine.swift in Sources */,
+				E1A0000A0000000000000003 /* LayoutArrangement.swift in Sources */,
 				E1A000050000000000000003 /* ButtonActivationController.swift in Sources */,
 				E1A000060000000000000003 /* TouchOwnershipManager.swift in Sources */,
 				E1A000070000000000000003 /* FloatingJoystickController.swift in Sources */,
@@ -1934,6 +1945,8 @@
 				E1A000020000000000000002 /* WidgetSelectionController.swift in Sources */,
 				E1A000030000000000000002 /* WidgetQuickActionBar.swift in Sources */,
 				E1A000040000000000000002 /* LayoutUndoManager.swift in Sources */,
+				E1A0000A0000000000000002 /* LayoutArrangement.swift in Sources */,
+				E1A0000B0000000000000002 /* LayoutArrangementPanel.swift in Sources */,
 				E1A000050000000000000002 /* ButtonActivationController.swift in Sources */,
 				E1A000060000000000000002 /* TouchOwnershipManager.swift in Sources */,
 				E1A000070000000000000002 /* FloatingJoystickController.swift in Sources */,
@@ -2082,6 +2095,7 @@
 				FB4A23B81A9D3637004D2EF2 /* LoadingFrameViewController.m in Sources */,
 				FB9AFD3A1A7E05CE00872C98 /* ServerInfoResponse.m in Sources */,
 				3A4A3A132F0C000100000003 /* LayoutOnScreenControlsViewController.swift in Sources */,
+				3A4A3A152F0C000100000002 /* LayoutGroupActionBar.swift in Sources */,
 				18341A042DEB662C0094E5F2 /* FixedTintImageView.m in Sources */,
 				18416EA42EBB3DCE00AE0124 /* UITouchUtil.swift in Sources */,
 				FB89463119F646E200339C8A /* StreamManager.m in Sources */,

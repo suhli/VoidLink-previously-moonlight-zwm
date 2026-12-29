@@ -10,6 +10,7 @@
 //
 
 #import <Foundation/Foundation.h>
+#import <QuartzCore/QuartzCore.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -82,6 +83,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) uint16_t continuousAutoTapHoldDurationMs;
 @property (nonatomic, assign) uint32_t continuousAutoTapRepeatCount;
 
+@property (nonatomic, copy, nullable) NSString *layoutGroupID;
+@property (nonatomic, assign) CGFloat layoutRotationDegrees;
+
 
 // @property (nonatomic, assign) BOOL hasValidPosition;
 
@@ -119,9 +123,24 @@ typedef NS_ENUM(NSInteger, RevealMode) {
 
 - (id) initWithButtonName:(NSString*)name buttonType:(uint8_t)buttonType andPosition:(CGPoint)position;
 
++ (nullable NSString *)normalizedLayoutGroupID:(nullable NSString *)groupID;
++ (CGFloat)normalizedLayoutRotationDegrees:(CGFloat)degrees;
+
 + (BOOL) supportsSecureCoding;
 - (void) encodeWithCoder:(NSCoder*)encoder;
 - (id) initWithCoder:(NSCoder*)decoder;
+
+@end
+
+@interface CALayer (VoidLinkLayoutMetadata)
+
+@property (nonatomic, copy, nullable) NSString *layoutGroupID;
+@property (nonatomic, assign) CGFloat layoutRotationDegrees;
+
+- (void)applyLayoutMetadataFromButtonState:(OnScreenButtonState *)buttonState
+    NS_SWIFT_NAME(applyLayoutMetadata(from:));
+- (void)copyLayoutMetadataToButtonState:(OnScreenButtonState *)buttonState
+    NS_SWIFT_NAME(copyLayoutMetadata(to:));
 
 @end
 

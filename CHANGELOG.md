@@ -11,6 +11,9 @@ Release sections below are organized by actual Git Release Tags verified on `ori
 Commits on `dev` after tag `v3.5.23-cus.rc2` (`88cf2bee`).
 
 ### Added
+- **Layout editor groups, batch creation and arrangement** (pending macOS and device verification)
+  - Create independent controls in a batch, optionally group them, or start with Xbox, Nintendo Switch and shoulder-button presets. Group membership survives a profile reload. Members keep their own input mappings and can be edited individually.
+  - Preview placements in a temporary region, including diamonds, angled lines and mirrored pairs. Apply the result as one undo step or cancel to restore the original geometry. Only the resulting control properties and flat group membership are saved.
 - **2026-12-29 — Per-Button "Hold Target to Trigger (Release Stops)" Option for Long-Press Lock & Continuous Auto-Tap**:
   - Added per-widget `holdTargetToTrigger` option (`OnScreenButtonState`, `OnScreenWidgetView`, `OSCProfilesManager`, `StreamView`, `ButtonActivationController`, `LayoutOnScreenControlsViewController`, and EN/zh-Hans strings in `Localizable.xcstrings`): when enabled, sliding onto the popped-up Lock or Continuous Auto-Tap target icon triggers immediately while held on that target and stops automatically when sliding off or releasing the finger (without latching); default remains `false` to preserve existing latch-on-release behavior.
   - Added unit tests in `VoidLinkTests/ButtonActivationTests.swift` covering hold-target hover transitions, immediate stop on exit/release, and `OnScreenButtonState` secure-coding persistence.

@@ -425,8 +425,13 @@ static float L3_Y;
 
 - (void)regenLayerPool{
     for(CALayer* layer in self.OSCButtonLayerPool){
+        layer.layoutGroupID = nil;
+        layer.layoutRotationDegrees = 0;
         [layer removeFromSuperlayer];
     }
+    _dPadBackground.layoutGroupID = nil;
+    _dPadBackground.layoutRotationDegrees = 0;
+    [_dPadBackground removeFromSuperlayer];
     [self.OSCButtonLayerPool removeAllObjects];
     [self.OSCButtonLayerPool addObject:_aButton];
     [self.OSCButtonLayerPool addObject:_bButton];
@@ -448,6 +453,10 @@ static float L3_Y;
     [self.OSCButtonLayerPool addObject:_rightStickBackground];
     [self.OSCButtonLayerPool addObject:_leftStick];
     [self.OSCButtonLayerPool addObject:_rightStick];
+    for (CALayer *layer in self.OSCButtonLayerPool) {
+        layer.layoutGroupID = nil;
+        layer.layoutRotationDegrees = 0;
+    }
 }
 
 - (void) showLegacyWidgetsWith:(OSCProfile* )profile {
@@ -953,14 +962,29 @@ static float L3_Y;
 - (void) positionAndResizeSingleControllerLayers:(OSCProfile *)profile {
     for (NSData *buttonStateEncoded in profile.buttonStatesEncoded) {
         OnScreenButtonState *buttonStateDecoded = [profilesManager unarchiveButtonStateEncoded:buttonStateEncoded];
+        if (buttonStateDecoded.widgetType != LegacyOnScreenControls) {
+            continue;
+        }
+        if ([buttonStateDecoded.name isEqualToString:@"dPad"] && !self.isLayingOut && !buttonStateDecoded.isHidden) {
+            // In streaming mode the four dPad buttons are direct sublayers of _view.layer anchored at D_PAD_CENTER.
+            [self._dPadBackground applyLayoutMetadataFromButtonState:buttonStateDecoded];
+            if ([self.OSCButtonLayerPool containsObject:self._upButton]) {
+                [self._upButton applyLayoutMetadataFromButtonState:buttonStateDecoded];
+                [self._downButton applyLayoutMetadataFromButtonState:buttonStateDecoded];
+                [self._leftButton applyLayoutMetadataFromButtonState:buttonStateDecoded];
+                [self._rightButton applyLayoutMetadataFromButtonState:buttonStateDecoded];
+            }
+        }
         for (CALayer *buttonLayer in self.OSCButtonLayerPool) {    // iterate through each button layer on screen and position and hide/unhide each according to the instructions of its associated 'buttonState'
             if ([buttonLayer.name isEqualToString:buttonStateDecoded.name]) {
-                if ([buttonLayer.name isEqualToString:@"upButton"] == NO &&
-                    [buttonLayer.name isEqualToString:@"rightButton"] == NO &&
-                    [buttonLayer.name isEqualToString:@"downButton"] == NO &&
-                    [buttonLayer.name isEqualToString:@"leftButton"] == NO &&
-                    [buttonLayer.name isEqualToString:@"leftStick"] == NO &&
-                    [buttonLayer.name isEqualToString:@"rightStick"] == NO) {   // Don't move these buttons since they've already been positioned correctly in the 'drawButtons' and 'drawSticks' methods called before this method is called. The 'buttonStateDecoded' object associated with these buttons contains positions relative to a parent CALayer which only exists on 'LayoutOnScreenControls'. These positions relative to the parent layers would translate incorrectly when placed on the game stream VC's 'view' layer
+                BOOL isChildCompositeSublayer =
+                    [buttonLayer.name isEqualToString:@"upButton"] ||
+                    [buttonLayer.name isEqualToString:@"rightButton"] ||
+                    [buttonLayer.name isEqualToString:@"downButton"] ||
+                    [buttonLayer.name isEqualToString:@"leftButton"] ||
+                    [buttonLayer.name isEqualToString:@"leftStick"] ||
+                    [buttonLayer.name isEqualToString:@"rightStick"];
+                if (!isChildCompositeSublayer) {   // Don't move these buttons since they've already been positioned correctly in the 'drawButtons' and 'drawSticks' methods called before this method is called. The 'buttonStateDecoded' object associated with these buttons contains positions relative to a parent CALayer which only exists on 'LayoutOnScreenControls'. These positions relative to the parent layers would translate incorrectly when placed on the game stream VC's 'view' layer
                     buttonStateDecoded.position = [self denormalizeWidgetPosition:buttonStateDecoded.position];
                     buttonLayer.position = buttonStateDecoded.position;
                 }
@@ -990,6 +1014,16 @@ static float L3_Y;
                     CGFloat sizeFactor = buttonStateDecoded.oscLayerSizeFactor;
                     if(sizeFactor == 0) sizeFactor = 1.0; // dealing with invalid sizefactor
                     [self resizeControllerLayerWith:buttonLayer and:sizeFactor];
+                }
+                if (!isChildCompositeSublayer) {
+                    [buttonLayer applyLayoutMetadataFromButtonState:buttonStateDecoded];
+                    if (!self.isLayingOut) {
+                        if (buttonLayer == self._leftStickBackground) {
+                            [self._leftStick applyLayoutMetadataFromButtonState:buttonStateDecoded];
+                        } else if (buttonLayer == self._rightStickBackground) {
+                            [self._rightStick applyLayoutMetadataFromButtonState:buttonStateDecoded];
+                        }
+                    }
                 }
             }
         }
@@ -1270,7 +1304,8 @@ static float L3_Y;
             if (yLoc > lsMaxY) yLoc = lsMaxY;
             if (yLoc < lsMinY) yLoc = lsMinY;
             
-            _leftStick.frame = CGRectMake(xLoc - LEFT_STICK_INNER_SIZE / 2, yLoc - LEFT_STICK_INNER_SIZE / 2, LEFT_STICK_INNER_SIZE, LEFT_STICK_INNER_SIZE);
+            _leftStick.bounds = CGRectMake(0, 0, LEFT_STICK_INNER_SIZE, LEFT_STICK_INNER_SIZE);
+            _leftStick.position = CGPointMake(xLoc, yLoc);
             
             float xStickVal = (xLoc - LS_CENTER_X) / (lsMaxX - LS_CENTER_X);
             float yStickVal = (yLoc - LS_CENTER_Y) / (lsMaxY - LS_CENTER_Y);
@@ -1287,7 +1322,8 @@ static float L3_Y;
             if (yLoc > rsMaxY) yLoc = rsMaxY;
             if (yLoc < rsMinY) yLoc = rsMinY;
             
-            _rightStick.frame = CGRectMake(xLoc - RIGHT_STICK_INNER_SIZE / 2, yLoc - RIGHT_STICK_INNER_SIZE / 2, RIGHT_STICK_INNER_SIZE, RIGHT_STICK_INNER_SIZE);
+            _rightStick.bounds = CGRectMake(0, 0, RIGHT_STICK_INNER_SIZE, RIGHT_STICK_INNER_SIZE);
+            _rightStick.position = CGPointMake(xLoc, yLoc);
             
             float xStickVal = (xLoc - RS_CENTER_X) / (rsMaxX - RS_CENTER_X);
             float yStickVal = (yLoc - RS_CENTER_Y) / (rsMaxY - RS_CENTER_Y);
@@ -1726,7 +1762,8 @@ static float L3_Y;
             _r2Button.shadowOpacity = 0.0;
             updated = true;
         } else if (touch == _lsTouch) {
-            _leftStick.frame = CGRectMake(LS_CENTER_X - LEFT_STICK_INNER_SIZE / 2, LS_CENTER_Y - LEFT_STICK_INNER_SIZE / 2, LEFT_STICK_INNER_SIZE, LEFT_STICK_INNER_SIZE);
+            _leftStick.bounds = CGRectMake(0, 0, LEFT_STICK_INNER_SIZE, LEFT_STICK_INNER_SIZE);
+            _leftStick.position = CGPointMake(LS_CENTER_X, LS_CENTER_Y);
             _leftStick.opacity = [_originalControllerLayerOpacityDict[_leftStick.name] floatValue];
             _leftStick.shadowOpacity = 0.0;
             _leftStick.opacity = _leftStickOpacity; // reset stick to half transparent
@@ -1736,7 +1773,8 @@ static float L3_Y;
             _lsTouch = nil;
             updated = true;
         } else if (touch == _rsTouch) {
-            _rightStick.frame = CGRectMake(RS_CENTER_X - RIGHT_STICK_INNER_SIZE / 2, RS_CENTER_Y - RIGHT_STICK_INNER_SIZE / 2, RIGHT_STICK_INNER_SIZE, RIGHT_STICK_INNER_SIZE);
+            _rightStick.bounds = CGRectMake(0, 0, RIGHT_STICK_INNER_SIZE, RIGHT_STICK_INNER_SIZE);
+            _rightStick.position = CGPointMake(RS_CENTER_X, RS_CENTER_Y);
             _rightStick.opacity = [_originalControllerLayerOpacityDict[_rightStick.name] floatValue];
             _rightStick.shadowOpacity = 0.0;
             _rightStick.opacity = _rightStickOpacity;
@@ -1776,58 +1814,81 @@ static float L3_Y;
         for (NSString *key in _activeCustomOscButtonPositionDict) {
             NSValue *value = _activeCustomOscButtonPositionDict[key];
             CGPoint buttonPosition = [value CGPointValue];
-            CGFloat xOffset = fabs(touchLocation.x - buttonPosition.x);
-            CGFloat yOffset = fabs(touchLocation.y - buttonPosition.y);
+            CGFloat dx = touchLocation.x - buttonPosition.x;
+            CGFloat dy = touchLocation.y - buttonPosition.y;
             
             CGFloat dzHalfWidth;
             CGFloat dzHalfHeight;
+            CGFloat rotationDegrees = 0.0;
             // CGFloat _oscTapExlusionAreaSizeFactor; // the factor to resize the DZ
             // NSLog(@"_AreaSize: %f", _oscTapExlusionAreaSizeFactor);
 
             if ([key isEqualToString:@"l2Button"]) {
                 dzHalfWidth = _l2Button.bounds.size.width * 0.5 * _oscTapExlusionAreaSizeFactor;
                 dzHalfHeight = _l2Button.bounds.size.height * 0.5 * _oscTapExlusionAreaSizeFactor;
+                rotationDegrees = _l2Button.layoutRotationDegrees;
             } else if ([key isEqualToString:@"l1Button"]) {  // set the same DZ size as other buttons
                 dzHalfWidth = _l2Button.bounds.size.width * 0.5 * _oscTapExlusionAreaSizeFactor;
                 dzHalfHeight = _l2Button.bounds.size.height * 0.5 * _oscTapExlusionAreaSizeFactor;
+                rotationDegrees = _l1Button.layoutRotationDegrees;
             } else if ([key isEqualToString:@"dPad"]) {
                 dzHalfWidth = _leftButton.bounds.size.width * _oscTapExlusionAreaSizeFactor; // dPad specially handled
                 dzHalfHeight = _upButton.bounds.size.height * _oscTapExlusionAreaSizeFactor;
+                rotationDegrees = _dPadBackground.layoutRotationDegrees;
             } else if ([key isEqualToString:@"selectButton"]) {
                 dzHalfWidth = _selectButton.bounds.size.width * 0.5 * _oscTapExlusionAreaSizeFactor;
                 dzHalfHeight = _selectButton.bounds.size.height * 0.5 * _oscTapExlusionAreaSizeFactor;
+                rotationDegrees = _selectButton.layoutRotationDegrees;
             } else if ([key isEqualToString:@"leftStickBackground"]) {
                 dzHalfWidth = _leftStickBackground.bounds.size.width * 0.5 * _oscTapExlusionAreaSizeFactor; // stick backgound size is too big to be the base line
                 dzHalfHeight = _leftStickBackground.bounds.size.height * 0.5 * _oscTapExlusionAreaSizeFactor;
+                rotationDegrees = _leftStickBackground.layoutRotationDegrees;
             } else if ([key isEqualToString:@"rightStickBackground"]) {
                 dzHalfWidth = _rightStickBackground.bounds.size.width * 0.5 * _oscTapExlusionAreaSizeFactor;
                 dzHalfHeight = _rightStickBackground.bounds.size.height * 0.5 * _oscTapExlusionAreaSizeFactor;
+                rotationDegrees = _rightStickBackground.layoutRotationDegrees;
             } else if ([key isEqualToString:@"r2Button"]) {
                 dzHalfWidth = _r2Button.bounds.size.width * 0.5 * _oscTapExlusionAreaSizeFactor;
                 dzHalfHeight = _r2Button.bounds.size.height * 0.5 * _oscTapExlusionAreaSizeFactor;
+                rotationDegrees = _r2Button.layoutRotationDegrees;
             } else if ([key isEqualToString:@"r1Button"]) { // set the same DZ size as other buttons
                 dzHalfWidth = _l2Button.bounds.size.width * 0.5 * _oscTapExlusionAreaSizeFactor;
                 dzHalfHeight = _l2Button.bounds.size.height * 0.5 * _oscTapExlusionAreaSizeFactor;
+                rotationDegrees = _r1Button.layoutRotationDegrees;
             } else if ([key isEqualToString:@"aButton"]) {
                 dzHalfWidth = _aButton.bounds.size.width * 0.5 * _oscTapExlusionAreaSizeFactor;
                 dzHalfHeight = _aButton.bounds.size.height * 0.5 * _oscTapExlusionAreaSizeFactor;
+                rotationDegrees = _aButton.layoutRotationDegrees;
             } else if ([key isEqualToString:@"bButton"]) {
                 dzHalfWidth = _bButton.bounds.size.width * 0.5 * _oscTapExlusionAreaSizeFactor;
                 dzHalfHeight = _bButton.bounds.size.height * 0.5 * _oscTapExlusionAreaSizeFactor;
+                rotationDegrees = _bButton.layoutRotationDegrees;
             } else if ([key isEqualToString:@"xButton"]) {
                 dzHalfWidth = _xButton.bounds.size.width * 0.5 * _oscTapExlusionAreaSizeFactor;
                 dzHalfHeight = _xButton.bounds.size.height * 0.5 * _oscTapExlusionAreaSizeFactor;
+                rotationDegrees = _xButton.layoutRotationDegrees;
             } else if ([key isEqualToString:@"yButton"]) {
                 dzHalfWidth = _yButton.bounds.size.width * 0.5 * _oscTapExlusionAreaSizeFactor;
                 dzHalfHeight = _yButton.bounds.size.height * 0.5 * _oscTapExlusionAreaSizeFactor;
+                rotationDegrees = _yButton.layoutRotationDegrees;
             } else if ([key isEqualToString:@"startButton"]) {
                 dzHalfWidth = _startButton.bounds.size.width * 0.5 * _oscTapExlusionAreaSizeFactor;
                 dzHalfHeight = _startButton.bounds.size.height * 0.5 * _oscTapExlusionAreaSizeFactor;
+                rotationDegrees = _startButton.layoutRotationDegrees;
             } else {
                 dzHalfWidth = _aButton.bounds.size.width * 0.5 * _oscTapExlusionAreaSizeFactor;
                 dzHalfHeight = _aButton.bounds.size.height * 0.5 * _oscTapExlusionAreaSizeFactor;
             }
             
+            CGFloat xOffset = fabs(dx);
+            CGFloat yOffset = fabs(dy);
+            if (rotationDegrees != 0.0) {
+                CGFloat radians = rotationDegrees * (CGFloat)M_PI / 180.0;
+                CGFloat cosAngle = cos(radians);
+                CGFloat sinAngle = sin(radians);
+                xOffset = fabs(dx * cosAngle + dy * sinAngle);
+                yOffset = fabs(-dx * sinAngle + dy * cosAngle);
+            }
             if (xOffset < dzHalfWidth && yOffset < dzHalfHeight) {
                 //NSLog(@"captured in DZ");
                 return true;

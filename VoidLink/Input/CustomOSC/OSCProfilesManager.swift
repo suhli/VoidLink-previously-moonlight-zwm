@@ -580,6 +580,11 @@ class OSCProfilesManager: NSObject {
 
     private func convertOnScreenControllerAndWidgetsToButtonStates(_ oscButtonLayers: NSMutableSet) -> NSMutableArray {
         let buttonStatesEncoded = NSMutableArray()
+        let shouldLogMetadata = AppLogger.shared.isEnabled(level: .debug, category: .layoutPersistence)
+        var legacySavedCount = 0
+        var widgetSavedCount = 0
+        var groupedCount = 0
+        var rotatedCount = 0
 
         for case let oscButtonLayer as CALayer in oscButtonLayers {
             if oscButtonLayer.isHidden {
@@ -592,6 +597,7 @@ class OSCProfilesManager: NSObject {
             buttonState.isHidden = oscButtonLayer.isHidden
             buttonState.oscLayerSizeFactor = OnScreenControls.getControllerLayerSizeFactor(oscButtonLayer)
             buttonState.backgroundAlpha = CGFloat(oscButtonLayer.opacity)
+            oscButtonLayer.copyLayoutMetadata(to: buttonState)
 
             if let style = OnScreenControls.layerVibrationStyleDic()?.object(forKey: layerName) as? NSNumber {
                 buttonState.vibrationStyle = style.uint8Value
@@ -605,14 +611,39 @@ class OSCProfilesManager: NSObject {
 
             if let buttonStateEncoded = try? NSKeyedArchiver.archivedData(withRootObject: buttonState, requiringSecureCoding: true) {
                 buttonStatesEncoded.add(buttonStateEncoded)
+                if shouldLogMetadata {
+                    legacySavedCount += 1
+                    if buttonState.layoutGroupID != nil { groupedCount += 1 }
+                    if buttonState.layoutRotationDegrees != 0 { rotatedCount += 1 }
+                }
             }
         }
 
         widgetSizeTransition = .keepWidgetSize
         for widgetView in OnScreenWidgetView.mapping.values {
-            if let buttonStateEncoded = archiveButtonState(for: widgetView) {
+            let buttonState = makeButtonState(for: widgetView)
+            if let buttonStateEncoded = try? NSKeyedArchiver.archivedData(withRootObject: buttonState, requiringSecureCoding: true) {
                 buttonStatesEncoded.add(buttonStateEncoded)
+                if shouldLogMetadata {
+                    widgetSavedCount += 1
+                    if buttonState.layoutGroupID != nil { groupedCount += 1 }
+                    if buttonState.layoutRotationDegrees != 0 { rotatedCount += 1 }
+                }
             }
+        }
+
+        if shouldLogMetadata && (groupedCount > 0 || rotatedCount > 0) {
+            AppLogger.shared.debug(
+                .layoutPersistence,
+                event: "layout.profile.metadata_serialized",
+                "Serialized layout profile with group or rotation metadata",
+                fields: [
+                    "legacy_count": .int(Int64(legacySavedCount)),
+                    "widget_count": .int(Int64(widgetSavedCount)),
+                    "grouped_count": .int(Int64(groupedCount)),
+                    "rotated_count": .int(Int64(rotatedCount)),
+                ]
+            )
         }
 
         return buttonStatesEncoded
@@ -674,6 +705,8 @@ class OSCProfilesManager: NSObject {
         buttonState.continuousAutoTapIntervalMs = widgetView.continuousAutoTapIntervalMs
         buttonState.continuousAutoTapHoldDurationMs = widgetView.continuousAutoTapHoldDurationMs
         buttonState.continuousAutoTapRepeatCount = widgetView.continuousAutoTapRepeatCount
+        buttonState.layoutGroupID = widgetView.layoutGroupID
+        buttonState.layoutRotationDegrees = widgetView.layoutRotationDegrees
         return buttonState
     }
 

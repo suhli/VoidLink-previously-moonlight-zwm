@@ -1218,6 +1218,8 @@ static const double X1_MOUSE_SPEED_DIVISOR = 2.5;
                     widgetView.continuousAutoTapIntervalMs = buttonState.continuousAutoTapIntervalMs;
                     widgetView.continuousAutoTapHoldDurationMs = buttonState.continuousAutoTapHoldDurationMs;
                     widgetView.continuousAutoTapRepeatCount = buttonState.continuousAutoTapRepeatCount;
+                    widgetView.layoutGroupID = buttonState.layoutGroupID;
+                    widgetView.layoutRotationDegrees = buttonState.layoutRotationDegrees;
                     
                     widgetView.hidden = !OnScreenWidgetView.enableFolderAnimation && widgetView.parentSequence != -1;
                     // Add the widgetView to the view controller's view

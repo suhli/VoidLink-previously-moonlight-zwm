@@ -61,9 +61,9 @@ python3 BuildScripts/check-logging-policy.py
 | [`VoidLinkTests/DiagnosticsBenchmarkTests.swift`](../VoidLinkTests/DiagnosticsBenchmarkTests.swift) | 禁用快路径、单模块 DEBUG、限速 TRACE、多线程并发与环形缓冲回绕、慢速消费者背压、去重与流式 ZIP 并发导出微基准 |
 | [`VoidLinkTests/FloatingJoystickAndOwnershipTests.swift`](../VoidLinkTests/FloatingJoystickAndOwnershipTests.swift) | `FloatingJoystickMath`、`TouchOwnershipArbitrator` 优先级与分界线双摇杆锁定、双击 L3/R3 脉冲在快速抬手后保持与硬重置清理、多指手势共存下的单指快速点按回落 |
 | [`VoidLinkTests/GestureMappingStateMachineTests.swift`](../VoidLinkTests/GestureMappingStateMachineTests.swift) | `MultiFingerGestureStateMachine` 2/3 指区分、按下/下滑前缀消歧、单指快点回落、回退与取消 |
-| [`VoidLinkTests/GridSnapEngineTests.swift`](../VoidLinkTests/GridSnapEngineTests.swift) | `GridSnapEngine` 画布网格吸附、对齐线优先级、滞回防抖、等比尺寸吸附 |
-| [`VoidLinkTests/LayoutEditorLogicTests.swift`](../VoidLinkTests/LayoutEditorLogicTests.swift) | 重叠组件 Z-Order 循环选择、快捷栏边缘避让、`LayoutUndoManager` 合并与容量上限、自适应顶部工具栏、快速切换布局全生命周期无网格/分割线闪烁（iPhone & iPad Storyboard KVO 监控） |
-| [`VoidLinkTests/UpstreamBackportRegressionTests.swift`](../VoidLinkTests/UpstreamBackportRegressionTests.swift) | `FoldedWidgetInteractionPolicy`、4:7 竖屏比例限定、`LayoutSaveConfirmationState`、`OSCProfileSelectionResolver` |
+| [`VoidLinkTests/GridSnapEngineTests.swift`](../VoidLinkTests/GridSnapEngineTests.swift) | `GridSnapEngine` 画布网格吸附、对齐线优先级、滞回防抖、等比尺寸吸附。`LayoutGroupingAndUndoTests` 覆盖多选与组内编辑、分组和角度变化的撤销、Xbox 与 NS 位置切换 |
+| [`VoidLinkTests/LayoutEditorLogicTests.swift`](../VoidLinkTests/LayoutEditorLogicTests.swift) | 重叠组件 Z-Order 循环选择、快捷栏边缘避让、`LayoutUndoManager` 合并与容量上限、自适应顶部工具栏、快速切换布局全生命周期无网格/分割线闪烁（iPhone & iPad Storyboard KVO 监控）、排列预设与几何计算、镜像配对、面板避让 |
+| [`VoidLinkTests/UpstreamBackportRegressionTests.swift`](../VoidLinkTests/UpstreamBackportRegressionTests.swift) | `FoldedWidgetInteractionPolicy`、4:7 竖屏比例限定、`LayoutSaveConfirmationState`、`OSCProfileSelectionResolver`、分组与旋转存档兼容性、导入时分组隔离、旋转后触控方向 |
 
 ### 2. 实际执行方式（本地 macOS & CI）
 
@@ -140,6 +140,10 @@ CI 产出的 `VoidLink-<version>-unsigned.ipa` 需使用个人证书或自签工
 - **本 Fork 定制功能**：
   - `设置 > 其他` 中关闭/开启「自动显示教程引导」，验证自动引导抑制与布局编辑器手动重启入口；各引导模块点击 `End Guide` 立即退出并无残留遮罩或手势拦截；
   - 布局编辑器：网格显示与吸附独立开关、间距预设/自定义、对齐辅助线、单击仅高亮、双指捏合等比缩放、长按快捷操作栏（撤销/删除/详细配置/透明度）、快速双击重叠切换、统一撤销栈、切换嵌入默认布局后取消与确认行为；
+  - 批量添加：在 iPhone 横屏和 iPad 上跨类别选择多个独立控件，分别测试成组与不成组。取消应不改变画布，确认后一次撤销应移除整批。检查单键、组合键、编辑旧控件、引导和编辑器以外的选择器仍按原流程工作。
+  - 分组与存档：用普通按键、摇杆和旧版控件混合成组，整体移动、缩放、旋转，再单独移动一个成员。确认保存重载后仍可整组调整，成员映射和多点触控相互独立。重组不得嵌套，解组保留几何属性。检查旧配置加载、导入导出、文件夹折叠与撤销。
+  - 临时排列：分别对临时多选和已有组调整范围及间距，用非 ABXY 控件测试菱形和斜线。检查 Xbox 从顶部顺时针为 Y、B、A、X，NS 为 X、A、B、Y。检查 LT 与 RT、LB 与 RB 关于画布中线对称，两侧倾角相反。预览取消应准确恢复且不占用撤销记录，确认后一次撤销应恢复操作前的布局。
+  - 临时状态清理：确认镜像后单独移动一侧，另一侧应保持不动。重新进入编辑器或切换配置后，检查没有残留的框选范围、辅助线、配对、临时多选或排列规则。
   - 串流虚拟控制：按键长按锁定与持续连点（单次点击立即解除且不误触发）、自由摇杆模式左右区配置与固定控件非破坏性抑制、2/3 指按下与下滑手势映射、切后台/断流/旋转/切配置/接入实体手柄时的虚拟输入彻底释放；
   - **关于页面（About）**：离线查看来源关系、更新日志、贡献者、开源许可证全文、第三方依赖列表、构建信息（完整 Release 版本与一键复制诊断摘要）；
   - **统一日志与运行时诊断**：在 `设置 > 其他 > 日志与诊断` 与串流工具箱 `日志与诊断` 中切换详细诊断/模块级别、查看实时与历史日志、添加事件标记、导出 `VoidLink-Diagnostics-*.zip` 并核查内容完整性与敏感信息脱敏。

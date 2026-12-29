@@ -11,6 +11,8 @@
 
 #import "OnScreenButtonState.h"
 #import "VoidLink-Swift.h"
+#import <objc/runtime.h>
+#import <math.h>
 
 @implementation OnScreenButtonState
 
@@ -24,8 +26,44 @@
         _continuousAutoTapIntervalMs = 100;
         _continuousAutoTapHoldDurationMs = 25;
         _continuousAutoTapRepeatCount = 0;
+        _layoutGroupID = nil;
+        _layoutRotationDegrees = 0.0;
     }
     return self;
+}
+
++ (nullable NSString *)normalizedLayoutGroupID:(nullable NSString *)groupID {
+    if (![groupID isKindOfClass:[NSString class]]) {
+        return nil;
+    }
+    NSString *trimmed = [groupID stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    return trimmed.length > 0 ? [trimmed copy] : nil;
+}
+
++ (CGFloat)normalizedLayoutRotationDegrees:(CGFloat)degrees {
+    if (!isfinite((double)degrees)) {
+        return 0.0;
+    }
+    double normalized = fmod((double)degrees, 360.0);
+    if (normalized > 180.0) {
+        normalized -= 360.0;
+    } else if (normalized <= -180.0) {
+        normalized += 360.0;
+    }
+    if (fabs(normalized) < 1e-4) {
+        normalized = 0.0;
+    } else if (fabs(fabs(normalized) - 180.0) < 1e-4) {
+        normalized = 180.0;
+    }
+    return (CGFloat)normalized;
+}
+
+- (void)setLayoutGroupID:(nullable NSString *)layoutGroupID {
+    _layoutGroupID = [OnScreenButtonState normalizedLayoutGroupID:layoutGroupID];
+}
+
+- (void)setLayoutRotationDegrees:(CGFloat)layoutRotationDegrees {
+    _layoutRotationDegrees = [OnScreenButtonState normalizedLayoutRotationDegrees:layoutRotationDegrees];
 }
 
 - (id) initWithButtonName:(NSString*)name buttonType:(uint8_t)buttonType andPosition:(CGPoint)position {
@@ -100,6 +138,14 @@
     [encoder encodeInt:self.continuousAutoTapIntervalMs forKey:@"continuousAutoTapIntervalMs"];
     [encoder encodeInt:self.continuousAutoTapHoldDurationMs forKey:@"continuousAutoTapHoldDurationMs"];
     [encoder encodeInt64:self.continuousAutoTapRepeatCount forKey:@"continuousAutoTapRepeatCount"];
+    NSString *normalizedGroupID = [OnScreenButtonState normalizedLayoutGroupID:self.layoutGroupID];
+    if (normalizedGroupID != nil) {
+        [encoder encodeObject:normalizedGroupID forKey:@"layoutGroupID"];
+    }
+    CGFloat normalizedRotation = [OnScreenButtonState normalizedLayoutRotationDegrees:self.layoutRotationDegrees];
+    if (normalizedRotation != 0.0) {
+        [encoder encodeDouble:(double)normalizedRotation forKey:@"layoutRotationDegrees"];
+    }
 }
 
 - (id) initWithCoder:(NSCoder*)decoder {
@@ -168,6 +214,24 @@
         self.continuousAutoTapIntervalMs = [decoder containsValueForKey:@"continuousAutoTapIntervalMs"] ? (uint16_t)[decoder decodeIntForKey:@"continuousAutoTapIntervalMs"] : 100;
         self.continuousAutoTapHoldDurationMs = [decoder containsValueForKey:@"continuousAutoTapHoldDurationMs"] ? (uint16_t)[decoder decodeIntForKey:@"continuousAutoTapHoldDurationMs"] : 25;
         self.continuousAutoTapRepeatCount = [decoder containsValueForKey:@"continuousAutoTapRepeatCount"] ? (uint32_t)[decoder decodeInt64ForKey:@"continuousAutoTapRepeatCount"] : 0;
+        if ([decoder containsValueForKey:@"layoutGroupID"]) {
+            NSString *decodedGroupID = [decoder decodeObjectOfClass:[NSString class] forKey:@"layoutGroupID"];
+            self.layoutGroupID = decodedGroupID;
+        } else {
+            self.layoutGroupID = nil;
+        }
+        if ([decoder containsValueForKey:@"layoutRotationDegrees"]) {
+            double decodedRotation = [decoder decodeDoubleForKey:@"layoutRotationDegrees"];
+            if (!isfinite(decodedRotation)) {
+                VLLogRateLimited(LOG_W, "layout.persistence", @"layout.state.invalid_rotation_decoded", @"layout.invalid_rotation", 1.0,
+                                 @"Sanitized non-finite layoutRotationDegrees while decoding OnScreenButtonState");
+                self.layoutRotationDegrees = 0.0;
+            } else {
+                self.layoutRotationDegrees = (CGFloat)decodedRotation;
+            }
+        } else {
+            self.layoutRotationDegrees = 0.0;
+        }
 
         // Legacy joystick archives have no style identifier. Migrate their visual/input
         // defaults here so every loader receives the same complete broken-ring template.
@@ -186,6 +250,53 @@
 
     }
     return self;
+}
+
+@end
+
+static const void *kVLLayoutGroupIDKey = &kVLLayoutGroupIDKey;
+static const void *kVLLayoutRotationDegreesKey = &kVLLayoutRotationDegreesKey;
+
+@implementation CALayer (VoidLinkLayoutMetadata)
+
+- (nullable NSString *)layoutGroupID {
+    id value = objc_getAssociatedObject(self, kVLLayoutGroupIDKey);
+    return [OnScreenButtonState normalizedLayoutGroupID:[value isKindOfClass:[NSString class]] ? (NSString *)value : nil];
+}
+
+- (void)setLayoutGroupID:(nullable NSString *)layoutGroupID {
+    NSString *normalized = [OnScreenButtonState normalizedLayoutGroupID:layoutGroupID];
+    objc_setAssociatedObject(self, kVLLayoutGroupIDKey, normalized, OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+- (CGFloat)layoutRotationDegrees {
+    id value = objc_getAssociatedObject(self, kVLLayoutRotationDegreesKey);
+    if ([value isKindOfClass:[NSNumber class]]) {
+        return [OnScreenButtonState normalizedLayoutRotationDegrees:(CGFloat)[(NSNumber *)value doubleValue]];
+    }
+    return 0.0;
+}
+
+- (void)setLayoutRotationDegrees:(CGFloat)layoutRotationDegrees {
+    CGFloat normalized = [OnScreenButtonState normalizedLayoutRotationDegrees:layoutRotationDegrees];
+    objc_setAssociatedObject(self, kVLLayoutRotationDegreesKey, @(normalized), OBJC_ASSOCIATION_COPY_NONATOMIC);
+    CGFloat radians = normalized * (CGFloat)M_PI / 180.0;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.transform = (normalized == 0.0)
+        ? CATransform3DIdentity
+        : CATransform3DMakeRotation(radians, 0.0, 0.0, 1.0);
+    [CATransaction commit];
+}
+
+- (void)applyLayoutMetadataFromButtonState:(OnScreenButtonState *)buttonState {
+    self.layoutGroupID = buttonState.layoutGroupID;
+    self.layoutRotationDegrees = buttonState.layoutRotationDegrees;
+}
+
+- (void)copyLayoutMetadataToButtonState:(OnScreenButtonState *)buttonState {
+    buttonState.layoutGroupID = self.layoutGroupID;
+    buttonState.layoutRotationDegrees = self.layoutRotationDegrees;
 }
 
 @end

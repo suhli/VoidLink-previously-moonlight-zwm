@@ -186,6 +186,7 @@ struct AbstractGamepadView: View {
     var selectionSyncToken: Int = 0
     var externalDeselectionCommand: String? = nil
     var externalDeselectionToken: Int = 0
+    var allowsDeselectingActiveSingleButton: Bool = false
 
     init(
         gamepadType: GamepadType = .xbox,
@@ -206,7 +207,8 @@ struct AbstractGamepadView: View {
         resetToken: Int = 0,
         selectionSyncToken: Int = 0,
         externalDeselectionCommand: String? = nil,
-        externalDeselectionToken: Int = 0
+        externalDeselectionToken: Int = 0,
+        allowsDeselectingActiveSingleButton: Bool = false
     ) {
         self.gamepadType = gamepadType
         self.metricsProfile = metricsProfile
@@ -227,6 +229,7 @@ struct AbstractGamepadView: View {
         self.selectionSyncToken = selectionSyncToken
         self.externalDeselectionCommand = externalDeselectionCommand
         self.externalDeselectionToken = externalDeselectionToken
+        self.allowsDeselectingActiveSingleButton = allowsDeselectingActiveSingleButton
     }
     
     @SwiftUI.State private var activeButtons: Set<GamepadToggleTarget> = []
@@ -400,6 +403,14 @@ struct AbstractGamepadView: View {
     private func toggle(_ target: GamepadToggleTarget) {
         if activeButtons.contains(target) {
             if target.widgets.count == 1, let widget = target.widgets.first {
+                if allowsDeselectingActiveSingleButton {
+                    activeButtons.remove(target)
+                    onCommandDeselected?(widget.cmd)
+                    if AbstractGamepadView.selectedCmd == widget.cmd {
+                        AbstractGamepadView.selectedCmd = ""
+                    }
+                    return
+                }
                 if canSelectCommand?(widget.cmd) == false {
                     return
                 }
@@ -538,6 +549,13 @@ struct AbstractGamepadView: View {
     }
     
     private func selectWidget(_ widget: GamepadWidget) {
+        if allowsDeselectingActiveSingleButton, isCommandSelected?(widget.cmd) == true {
+            deselectCommand(widget.cmd)
+            onCommandDeselected?(widget.cmd)
+            pendingWidgetOptions.removeAll()
+            showWidgetPicker = false
+            return
+        }
         let didSelect = applySelectedWidget(widget, sourceIsDPad: pickerSourceIsDPad)
         if !didSelect {
             AbstractGamepadView.tappedWidgets = []
@@ -1093,6 +1111,7 @@ struct AbstractGamepadView: View {
                 if showWidgetPicker {
                     GamepadWidgetPickerOverlay(
                         widgets: pendingWidgetOptions,
+                        isSelected: allowsDeselectingActiveSingleButton ? { isCommandSelected?($0.cmd) == true } : nil,
                         onSelect: { widget in
                             selectWidget(widget)
                         },
@@ -1279,6 +1298,7 @@ struct AbstractGamepadView: View {
 @available(iOS 13.0, *)
 struct GamepadWidgetPickerOverlay: View {
     let widgets: [GamepadWidget]
+    var isSelected: ((GamepadWidget) -> Bool)? = nil
     let onSelect: (GamepadWidget) -> Void
     let onReset: () -> Void
     let onCancel: () -> Void
@@ -1318,10 +1338,17 @@ struct GamepadWidgetPickerOverlay: View {
                     
                     VStack(spacing: optionSpacing) {
                         ForEach(widgets, id: \.self) { widget in
+                            let selected = isSelected?(widget) == true
                             Button(action: {
                                 onSelect(widget)
                             }) {
                                 HStack(spacing: isPhone ? 8 : 12) {
+                                    if selected {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.system(size: optionTitleFontSize, weight: .bold))
+                                            .foregroundColor(Color(red: 1.00, green: 0.90, blue: 0.52))
+                                    }
+
                                     Text(widget.description)
                                         .font(.system(size: optionTitleFontSize, weight: .semibold, design: .rounded))
                                         .foregroundColor(.white)
@@ -1339,10 +1366,10 @@ struct GamepadWidgetPickerOverlay: View {
                                 .frame(height: optionHeight)
                                 .background(
                                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(Color.white.opacity(0.10))
+                                        .fill(Color.white.opacity(selected ? 0.22 : 0.10))
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                                .stroke(Color.white.opacity(0.16), lineWidth: 1)
+                                                .stroke(selected ? Color(red: 1.00, green: 0.90, blue: 0.52).opacity(0.75) : Color.white.opacity(0.16), lineWidth: 1)
                                         )
                                 )
                             }

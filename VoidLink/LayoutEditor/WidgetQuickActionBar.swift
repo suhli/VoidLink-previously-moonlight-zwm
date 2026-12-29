@@ -14,10 +14,15 @@ protocol WidgetQuickActionBarDelegate: AnyObject {
     func quickActionBarDidTapUndo(_ bar: WidgetQuickActionBar)
     func quickActionBarDidTapDelete(_ bar: WidgetQuickActionBar)
     func quickActionBarDidTapDetailConfig(_ bar: WidgetQuickActionBar)
+    func quickActionBarDidTapMultiSelect(_ bar: WidgetQuickActionBar)
     func quickActionBarDidBeginAlphaChange(_ bar: WidgetQuickActionBar)
     func quickActionBar(_ bar: WidgetQuickActionBar, didChangeAlpha alpha: CGFloat)
     func quickActionBarDidEndAlphaChange(_ bar: WidgetQuickActionBar, finalAlpha: CGFloat)
     func quickActionBarDidDismiss(_ bar: WidgetQuickActionBar)
+}
+
+extension WidgetQuickActionBarDelegate {
+    func quickActionBarDidTapMultiSelect(_ bar: WidgetQuickActionBar) {}
 }
 
 /// Compact floating quick action bar triggered by long-pressing a component in the layout editor.
@@ -37,6 +42,7 @@ final class WidgetQuickActionBar: UIView {
     private let undoButton = UIButton(type: .system)
     private let deleteButton = UIButton(type: .system)
     private let detailButton = UIButton(type: .system)
+    private let multiSelectButton = UIButton(type: .system)
     private let closeButton = UIButton(type: .system)
 
     private let alphaIconView = UIImageView()
@@ -129,6 +135,14 @@ final class WidgetQuickActionBar: UIView {
             action: #selector(detailTapped)
         )
         configureButton(
+            multiSelectButton,
+            symbol: "square.on.square",
+            fallbackTitle: LocalizationHelper.localizedString(forKey: "Select"),
+            tint: .systemOrange,
+            accessibility: LocalizationHelper.localizedString(forKey: "Multi-Select"),
+            action: #selector(multiSelectTapped)
+        )
+        configureButton(
             closeButton,
             symbol: "xmark.circle.fill",
             fallbackTitle: "×",
@@ -140,6 +154,7 @@ final class WidgetQuickActionBar: UIView {
         actionsRow.addArrangedSubview(undoButton)
         actionsRow.addArrangedSubview(deleteButton)
         actionsRow.addArrangedSubview(detailButton)
+        actionsRow.addArrangedSubview(multiSelectButton)
         actionsRow.addArrangedSubview(closeButton)
 
         sliderRow.axis = .horizontal
@@ -353,6 +368,10 @@ final class WidgetQuickActionBar: UIView {
 
     @objc private func detailTapped() {
         delegate?.quickActionBarDidTapDetailConfig(self)
+    }
+
+    @objc private func multiSelectTapped() {
+        delegate?.quickActionBarDidTapMultiSelect(self)
     }
 
     @objc private func closeTapped() {

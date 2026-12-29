@@ -172,6 +172,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     private let selectionController = WidgetSelectionController()
     let selectionOverlayView = EditorSelectionOverlayView(frame: .zero)
     let quickActionBar = WidgetQuickActionBar()
+    let groupActionBar = LayoutGroupActionBar()
     private let layoutUndoManager = LayoutUndoManager(maxHistoryCount: 50)
     private var detailPanelExplicitlyOpen = false
     private var editorPinchRecognizer: UIPinchGestureRecognizer?
@@ -179,6 +180,55 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     private var blankTapStartLocation: CGPoint?
     private var blankTapMoved = false
     private var slidersUndoWired = false
+
+    private struct ArrangementTargetBaseline {
+        let target: EditorSelectionTarget
+        let initialGeometry: LayoutItemGeometry
+        let widgetWidthFactor: CGFloat
+        let widgetHeightFactor: CGFloat
+        let widgetComponentFactor: CGFloat
+        let legacySizeFactor: CGFloat
+    }
+
+    private struct ActiveArrangementSession {
+        let panel: LayoutArrangementPanel
+        let baselines: [ArrangementTargetBaseline]
+        let preSnapshot: LayoutEditorSnapshot
+    }
+
+    private struct ActiveGroupDragSession {
+        let anchorTarget: EditorSelectionTarget
+        let initialAnchorCenter: CGPoint
+        let initialTouchLocation: CGPoint
+        let memberInitialCenters: [(target: EditorSelectionTarget, center: CGPoint)]
+        let initialGroupBounds: CGRect
+        var didMove: Bool
+    }
+
+    private struct MultiPinchMemberBaseline {
+        let target: EditorSelectionTarget
+        let initialCenter: CGPoint
+        let initialSize: CGSize
+        let initialAspectRatio: CGFloat
+        let initialComponentFactor: CGFloat
+        let initialLegacySizeFactor: CGFloat
+        let minScale: CGFloat
+        let maxScale: CGFloat
+    }
+
+    private struct ActiveMultiPinchSession {
+        let centroid: CGPoint
+        let members: [MultiPinchMemberBaseline]
+        let minScale: CGFloat
+        let maxScale: CGFloat
+    }
+
+    private var activeArrangementSession: ActiveArrangementSession?
+    private var activeGroupDragSession: ActiveGroupDragSession?
+    private var activeMultiPinchSession: ActiveMultiPinchSession?
+    private var marqueeStartPoint: CGPoint?
+    private var marqueeCurrentRect: CGRect?
+    private var marqueeBaseSelection: [EditorSelectionTarget] = []
 
     // Phase 3: Long-press lock & continuous auto-tap detail panel controls
     private var activationConfigStack: UIStackView?
@@ -356,19 +406,26 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         toolbarRootView?.isHidden = !editing
         toolbarStackView?.isHidden = !editing
         if !editing {
+            resetTemporaryGroupAndMultiSelectionState(rollbackArrangement: true)
             widgetPanelStack?.isHidden = true
             quickActionBar.hide(animated: false)
+            groupActionBar.isHidden = true
             selectionOverlayView.isHidden = true
-            selectionController.clearSelection()
+            selectionController.clearSelection(exitMultiSelect: true)
             layoutOSC?.hideGuidelines()
         } else {
             selectionOverlayView.isHidden = false
+            refreshGroupActionBar()
         }
         editorPinchRecognizer?.isEnabled = presentationMode.allowsEditingGesturesAndSnapping
         editorLongPressRecognizer?.isEnabled = presentationMode.allowsEditingGesturesAndSnapping
         refreshGridOverlay()
         refreshFloatingJoystickDivider()
         refreshSelectionOverlay()
+        repositionGroupActionBar()
+        if let panel = activeArrangementSession?.panel {
+            panel.frame = view.bounds
+        }
     }
 
     @IBOutlet weak var trashCanButton: UIButton!
@@ -783,6 +840,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         floatingJoystickDividerView.isUserInteractionEnabled = false
         selectionOverlayView.isHidden = !presentationMode.allowsEditingChrome
         quickActionBar.hide(animated: false)
+        groupActionBar.isHidden = true
 
         let maskPath = UIBezierPath(
             roundedRect: chevronView.bounds,
@@ -873,6 +931,10 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         refreshGridOverlay()
         refreshFloatingJoystickDivider()
         refreshSelectionOverlay()
+        repositionGroupActionBar()
+        if let panel = activeArrangementSession?.panel {
+            panel.frame = view.bounds
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -917,11 +979,13 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     override func viewWillDisappear(_ animated: Bool) {
         saveConfirmationGeneration &+= 1
         onboardingSaveAlert = nil
+        resetTemporaryGroupAndMultiSelectionState(rollbackArrangement: true)
         if !presentationMode.allowsEditingChrome {
             gridOverlayView.isHidden = true
             floatingJoystickDividerView.isHidden = true
             selectionOverlayView.isHidden = true
             quickActionBar.hide(animated: false)
+            groupActionBar.isHidden = true
         }
         OnScreenWidgetView.editMode = false
         OnScreenWidgetView.isTweakingHighlight = false
@@ -975,6 +1039,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
 
         DispatchQueue.main.async { [weak self] in
             guard let self, self.isViewLoaded, self.view.window != nil, !self.isBeingDismissed else { return }
+            self.resetTemporaryGroupAndMultiSelectionState(rollbackArrangement: true)
             self.hideStickIndicators()
             self.clearOnScreenWidgets()
 
@@ -1008,9 +1073,10 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
             self.saveConfirmationGeneration &+= 1
             self.onboardingSaveAlert = nil
             self.loadWidgets(from: oscProfile)
+            self.cleanupOrphanGroups()
             self.hasSavedSinceLastWidgetReload = false
             self.layoutUndoManager.clear()
-            self.selectionController.clearSelection()
+            self.selectionController.clearSelection(exitMultiSelect: true)
             self.selectedWidget = nil
             self.selectedControllerLayer = nil
             self.widgetViewSelected = false
@@ -1021,6 +1087,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
             self.updateUndoButtonState()
             self.refreshGridOverlay()
             self.refreshSelectionOverlay()
+            self.refreshGroupActionBar()
             self.refreshFloatingJoystickDivider()
 
             if !self.quickSwitchEnabled {
@@ -1181,6 +1248,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     // MARK: - BEGIN Layout editor onboarding restart adapter
 
     private func restartLayoutEditorOnboarding() {
+        resetTemporaryGroupAndMultiSelectionState(rollbackArrangement: true)
         layoutEditorOnboarding?.dismiss()
         layoutEditorOnboarding = nil
         onboardingDragSession = nil
@@ -1200,19 +1268,25 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
 
     @IBAction func loadTapped(_ sender: Any?) {
         // saveTapped(nil)
+        cancelActiveArrangementPanelIfNeeded()
+        cancelActiveGroupInteractions()
         loadJustTapped = true
         presentProfileSelector(with: .selectProfileFromLayoutTool)
     }
 
     @IBAction func importFromOtherButtonTapped(_ sender: Any?) {
         // importFromOtherButton.setTitle(LocalizationHelper.localizedString(forKey: "Import"), for: .normal)
+        cancelActiveArrangementPanelIfNeeded()
+        cancelActiveGroupInteractions()
         presentProfileSelector(with: .pickProfileData) { [weak self] profile in
             guard let self, profile.name != self.profilesManager.getSelectedProfile().name else { return }
             self.layoutUndoManager.recordBeforeChange(self.captureLayoutSnapshot(actionName: "importFolder"))
             let destination = self.selectedWidget
             self.loadWidgets(from: profile, to: destination)
+            self.cleanupOrphanGroups()
             self.updateUndoButtonState()
             self.refreshSelectionOverlay()
+            self.refreshGroupActionBar()
             self.refreshFloatingJoystickDivider()
             if let destination, destination === self.onboardingImportFolderWidget,
                profile.name == self.layoutEditorOnboarding?.layoutEditorOnboardingImportProfileName,
@@ -1224,10 +1298,13 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
 
     @IBAction func clearFolderButtonTapped(_ sender: Any?) {
         if let selectedWidget = selectedWidget {
+            cancelActiveArrangementPanelIfNeeded()
             layoutUndoManager.recordBeforeChange(captureLayoutSnapshot(actionName: "clearFolder"))
             OnScreenWidgetView.clearSubWidgets(for: selectedWidget, recursive: true)
+            cleanupOrphanGroups()
             updateUndoButtonState()
             refreshSelectionOverlay()
+            refreshGroupActionBar()
             if selectedWidget === onboardingImportFolderWidget, selectedWidget.sequenceSet.isEmpty {
                 layoutEditorOnboarding?.layoutEditorOnboardingDidPerform(.importFolderCleared)
             }
@@ -1296,6 +1373,8 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
+        cancelActiveArrangementPanelIfNeeded()
+        cancelActiveGroupInteractions()
         viewWillBeResized = true
         hideStickIndicators()
         if self.profileSelectorLoadingMode == .selectProfileFromLayoutTool {
@@ -1666,7 +1745,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         stickIndicatorOffsetStack.isHidden = !widgetView.hasStickIndicatorOffset
         if widgetView.hasStickIndicatorOffset {
             hideStickIndicators()
-            widgetView.touchBeganLocation = CGPoint(x: widgetView.frame.width / 2, y: widgetView.frame.height / 4)
+            widgetView.touchBeganLocation = CGPoint(x: widgetView.bounds.midX, y: widgetView.bounds.height / 4)
             widgetView.showStickIndicator()
             stickIndicatorOffsetSlider.value = Float(widgetView.stickIndicatorOffset)
             stickIndicatorOffsetSliderMoved(stickIndicatorOffsetSlider)
@@ -1767,12 +1846,32 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     @objc private func widgetViewTapped(_ notification: Notification) {
+        guard activeArrangementSession == nil,
+              activeGroupDragSession == nil,
+              !selectionController.isMultiSelectMode else { return }
         guard let widgetView = notification.object as? OnScreenWidgetView else { return }
+        let groupID = EditorSelectionTarget.widget(widgetView).layoutGroupID
+        if let groupID, visibleGroupMembers(forGroupID: groupID).count >= 2,
+           selectionController.focusedSingleMemberGroupID != groupID,
+           !layoutEditorOnboardingActive {
+            selectGroup(withID: groupID)
+            return
+        }
         applySelectionTarget(.widget(widgetView), openDetailPanel: detailPanelExplicitlyOpen || layoutEditorOnboardingActive)
     }
 
     @objc private func legacyOscLayerTapped(_ notification: Notification) {
+        guard activeArrangementSession == nil,
+              activeGroupDragSession == nil,
+              !selectionController.isMultiSelectMode else { return }
         guard let controllerLayer = notification.object as? CALayer else { return }
+        let groupID = EditorSelectionTarget.legacyLayer(controllerLayer).layoutGroupID
+        if let groupID, visibleGroupMembers(forGroupID: groupID).count >= 2,
+           selectionController.focusedSingleMemberGroupID != groupID,
+           !layoutEditorOnboardingActive {
+            selectGroup(withID: groupID)
+            return
+        }
         applySelectionTarget(.legacyLayer(controllerLayer), openDetailPanel: detailPanelExplicitlyOpen)
     }
 
@@ -1817,6 +1916,8 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     @IBAction func closeTapped(_ sender: Any?) {
+        cancelActiveArrangementPanelIfNeeded()
+        cancelActiveGroupInteractions()
         guard profilesManager.getSelectedProfile().name != "Default",
               !hasSavedSinceLastWidgetReload else {
             dismissLayoutEditor()
@@ -1842,9 +1943,11 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     private func dismissLayoutEditor() {
+        resetTemporaryGroupAndMultiSelectionState(rollbackArrangement: true)
         layoutUndoManager.clear()
-        selectionController.clearSelection()
+        selectionController.clearSelection(exitMultiSelect: true)
         quickActionBar.hide(animated: false)
+        groupActionBar.isHidden = true
         clearSickInput()
         dismiss(animated: true) {
             OnScreenWidgetView.trackPointEnabled = self.originalTrackPointEnabled
@@ -1856,6 +1959,8 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     @IBAction func undoTapped(_ sender: Any?) {
+        cancelActiveArrangementPanelIfNeeded()
+        cancelActiveGroupInteractions()
         guard layoutUndoManager.canUndo else {
             let alert = UIAlertController(
                 title: LocalizationHelper.localizedString(forKey: "Nothing to Undo"),
@@ -1873,6 +1978,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         updateUndoButtonState()
         refreshSelectionOverlay()
         refreshQuickActionBarIfVisible()
+        refreshGroupActionBar()
     }
 
     private func presentInvalidWidgetCommandAlert() {
@@ -1891,6 +1997,10 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     private func isWidgetParamsValid(_ params: NSMutableDictionary) -> Bool {
+        validateAndNormalizeWidgetParams(params, showAlertOnFailure: true)
+    }
+
+    private func validateAndNormalizeWidgetParams(_ params: NSMutableDictionary, showAlertOnFailure: Bool) -> Bool {
         let cmdString = (params["cmdString"] as? String ?? "").uppercased()
         let buttonLabel = params["buttonLabel"] as? String ?? ""
         var widgetShape = (params["shape"] as? String ?? "").lowercased()
@@ -1916,7 +2026,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         else if !validShapes.contains(widgetShape) { invalid = true }
         params["shape"] = widgetShape
 
-        if invalid { presentInvalidWidgetCommandAlert() }
+        if invalid && showAlertOnFailure { presentInvalidWidgetCommandAlert() }
         return !invalid
     }
 
@@ -1998,15 +2108,19 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         if createNew {
             newWidget.setLocation(position: CGPoint(x: 90, y: 130))
             newWidget.sequence = newWidget.getAvailableSequence()
+            newWidget.layoutGroupID = nil
         } else {
             newWidget.setLocation(position: widget.center)
             newWidget.sequenceSet = widget.sequenceSet
             newWidget.parentSequence = widget.parentSequence
+            newWidget.layoutGroupID = widget.layoutGroupID
         }
+        newWidget.layoutRotationDegrees = widget.layoutRotationDegrees
 
         OnScreenWidgetView.set(widget: newWidget, for: newWidget.sequence)
         newWidget.sizeReference = widget.sizeReference
         newWidget.resizeWidgetView()
+        syncWidgetPositionConstraints(newWidget, center: newWidget.storedCenter)
         
         if preservesGamingWidgetSettings && !appliesFullDirectionPadTemplate {
             newWidget.adjustTransparency(alpha: widget.originalBackgroundAlpha, tweakBorderAlpha: false)
@@ -2210,10 +2324,13 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     @IBAction func addTapped(_ sender: Any?) {
+        cancelActiveArrangementPanelIfNeeded()
+        cancelActiveGroupInteractions()
         GenericUtils.autoPopSoftKeyboard = false
         if #available(iOS 13.0, *) {
             let pickerViewController = WidgetPickerViewController()
             pickerViewController.delegate = self
+            pickerViewController.allowsBatchCreation = true
             pickerViewController.tabIdentifiers = ["gamepad", "keyboard", "functional","shortcuts"]
             pickerViewController.initialTabIdentifier = "gamepad"
             if let tour = layoutEditorOnboarding, tour.layoutEditorOnboardingPickerLessonActive {
@@ -2236,8 +2353,12 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
 
     @available(iOS 13.0, *)
     func widgetPickerViewController(_ controller: WidgetPickerViewController, didCreateWidget payload: NSDictionary) {
+        let pickerAction = ((payload["pickerAction"] as? String) ?? "").lowercased()
+        if pickerAction == "batch" {
+            createBatchWidgets(from: payload)
+            return
+        }
         let params = payload.mutableCopy() as? NSMutableDictionary ?? NSMutableDictionary()
-        let pickerAction = ((params["pickerAction"] as? String) ?? "").lowercased()
         params.removeObject(forKey: "pickerAction")
         if pickerAction == "modify", let selectedWidget {
             updateWidget(selectedWidget, params: params, createNew: false)
@@ -2251,6 +2372,8 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     @IBAction func editTapped(_ sender: Any?) {
+        cancelActiveArrangementPanelIfNeeded()
+        cancelActiveGroupInteractions()
         GenericUtils.autoPopSoftKeyboard = false
         guard let selectedWidget else {
             AlertControllerUtil.autoCompletion = true
@@ -2284,6 +2407,9 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     @IBAction func saveTapped(_ sender: Any?) {
+        cancelActiveArrangementPanelIfNeeded()
+        cancelActiveGroupInteractions()
+        cleanupOrphanGroups()
         
         if false {
             let targetProfile = profilesManager.getAllProfiles()[0]
@@ -2722,6 +2848,25 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         }
         let canvas = effectiveEditorCanvasBounds
         layoutOSC.canvasBounds = canvas
+        if let session = activeGroupDragSession, session.anchorTarget == .widget(widget) {
+            let groupMembers = Set(session.memberInitialCenters.map(\.target))
+            let peers = snapPeerRects(excluding: groupMembers)
+            let initialGroupCenter = CGPoint(x: session.initialGroupBounds.midX, y: session.initialGroupBounds.midY)
+            let proposedGroupCenter = CGPoint(
+                x: initialGroupCenter.x + (proposedCenter.x - session.initialAnchorCenter.x),
+                y: initialGroupCenter.y + (proposedCenter.y - session.initialAnchorCenter.y)
+            )
+            let snappedGroupCenter = GridSnapRuntimeCoordinator.shared.snapDraggedWidget(
+                proposedCenter: proposedGroupCenter,
+                widgetSize: session.initialGroupBounds.size,
+                canvasBounds: canvas,
+                peerRects: peers
+            )
+            return CGPoint(
+                x: session.initialAnchorCenter.x + (snappedGroupCenter.x - initialGroupCenter.x),
+                y: session.initialAnchorCenter.y + (snappedGroupCenter.y - initialGroupCenter.y)
+            )
+        }
         let peers = layoutOSC.snapPeerRects(excludingWidget: widget, excludingLayer: nil)
         return GridSnapRuntimeCoordinator.shared.snapDraggedWidget(
             proposedCenter: proposedCenter,
@@ -2737,6 +2882,43 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
             return
         }
         guard let widget = sender as? OnScreenWidgetView else { return }
+        if var session = activeGroupDragSession, session.anchorTarget == .widget(widget) {
+            // Never allow folder capture to swallow one member of a dragged group.
+            OnScreenWidgetView.capturer = nil
+            let rawDelta = CGVector(
+                dx: widget.center.x - session.initialAnchorCenter.x,
+                dy: widget.center.y - session.initialAnchorCenter.y
+            )
+            let delta = clampedGroupDragDelta(rawDelta, for: session)
+            let adjustedAnchorCenter = CGPoint(
+                x: session.initialAnchorCenter.x + delta.dx,
+                y: session.initialAnchorCenter.y + delta.dy
+            )
+            if abs(adjustedAnchorCenter.x - widget.center.x) > 0.01 || abs(adjustedAnchorCenter.y - widget.center.y) > 0.01 {
+                widget.center = adjustedAnchorCenter
+                widget.storedCenter = adjustedAnchorCenter
+            }
+            applyGroupDragDelta(delta, session: session, skipAnchor: true)
+            session.didMove = true
+            activeGroupDragSession = session
+
+            let groupCenter = CGPoint(
+                x: session.initialGroupBounds.midX + delta.dx,
+                y: session.initialGroupBounds.midY + delta.dy
+            )
+            let coordinator = GridSnapRuntimeCoordinator.shared
+            layoutOSC.showGuidelines(
+                atCenter: groupCenter,
+                verticalGuideX: coordinator.lastVerticalGuideX,
+                horizontalGuideY: coordinator.lastHorizontalGuideY,
+                verticalIsSmart: coordinator.lastVerticalIsSmart,
+                horizontalIsSmart: coordinator.lastHorizontalIsSmart
+            )
+            refreshSelectionOverlay()
+            repositionGroupActionBar()
+            updateUndoButtonState()
+            return
+        }
         layoutOSC.updateGuidelinesFor(onScreenWidget: widget)
         refreshSelectionOverlay()
         updateUndoButtonState()
@@ -2812,10 +2994,14 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     }
 
     private func addInnerAnalogSticksToOuterAnalogLayers() {
-        layoutOSC._rightStickBackground.addSublayer(layoutOSC._rightStick)
-        layoutOSC._rightStick.position = CGPoint(x: layoutOSC._rightStickBackground.frame.width / 2, y: layoutOSC._rightStickBackground.frame.height / 2)
-        layoutOSC._leftStickBackground.addSublayer(layoutOSC._leftStick)
-        layoutOSC._leftStick.position = CGPoint(x: layoutOSC._leftStickBackground.frame.width / 2, y: layoutOSC._leftStickBackground.frame.height / 2)
+        if let rightBg = layoutOSC?._rightStickBackground, let rightStick = layoutOSC?._rightStick {
+            rightBg.addSublayer(rightStick)
+            rightStick.position = CGPoint(x: rightBg.bounds.midX, y: rightBg.bounds.midY)
+        }
+        if let leftBg = layoutOSC?._leftStickBackground, let leftStick = layoutOSC?._leftStick {
+            leftBg.addSublayer(leftStick)
+            leftStick.position = CGPoint(x: leftBg.bounds.midX, y: leftBg.bounds.midY)
+        }
     }
 
     
@@ -3757,10 +3943,12 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard presentationMode.allowsEditingGesturesAndSnapping else { return }
+        guard activeArrangementSession == nil else { return }
         beginOnboardingWidgetDrag(touches)
         let liveTouchCount = event?.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled }.count ?? touches.count
         if liveTouchCount > 1 || OnScreenWidgetView.editorPinchInProgress {
             cancelPendingLongPress()
+            cancelActiveGroupInteractions()
             layoutOSC.cancelDrag()
             blankTapStartLocation = nil
             return
@@ -3768,6 +3956,10 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         if let touch = touches.first {
             let loc = touch.location(in: view)
             if !quickActionBar.isHidden, quickActionBar.frame.contains(loc) {
+                blankTapStartLocation = nil
+                return
+            }
+            if !groupActionBar.isHidden, groupActionBar.frame.contains(loc) {
                 blankTapStartLocation = nil
                 return
             }
@@ -3784,13 +3976,54 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
                 blankTapStartLocation = nil
                 return
             }
+
+            if selectionController.isMultiSelectMode {
+                let hits = selectionController.hitTestTargets(at: loc, in: view, layoutOSC: layoutOSC)
+                if let topHit = hits.first {
+                    if case .legacyLayer(let layer) = topHit,
+                       selectionController.selectedTargets.contains(topHit),
+                       selectionController.selectedTargets.count >= 2 {
+                        beginGroupDragSession(
+                            anchorTarget: .legacyLayer(layer),
+                            touchLocation: loc,
+                            targets: selectionController.selectedTargets
+                        )
+                        blankTapStartLocation = nil
+                        return
+                    }
+                    blankTapStartLocation = loc
+                    blankTapMoved = false
+                    return
+                } else {
+                    // Blank canvas drag in Multi-Select mode performs marquee box selection.
+                    marqueeStartPoint = loc
+                    marqueeCurrentRect = nil
+                    marqueeBaseSelection = selectionController.selectedTargets
+                    blankTapStartLocation = loc
+                    blankTapMoved = false
+                    return
+                }
+            }
+
             blankTapStartLocation = loc
             blankTapMoved = false
         }
         if let event {
             let bridgedTouches = Set(touches.map { AnyHashable($0) })
             layoutOSC.touchesBegan(bridgedTouches, with: event)
-            if layoutOSC.layerBeingDragged != nil {
+            if let draggedLayer = layoutOSC.layerBeingDragged {
+                let legacyTarget = EditorSelectionTarget.legacyLayer(draggedLayer)
+                if let groupTargets = eligibleGroupDragTargets(for: legacyTarget),
+                   let touch = touches.first {
+                    layoutOSC.cancelDrag()
+                    beginGroupDragSession(
+                        anchorTarget: legacyTarget,
+                        touchLocation: touch.location(in: view),
+                        targets: groupTargets
+                    )
+                    blankTapStartLocation = nil
+                    return
+                }
                 layoutUndoManager.beginContinuousEdit(beforeSnapshot: captureLayoutSnapshot(actionName: "moveLegacy"))
             }
         }
@@ -3798,13 +4031,86 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard presentationMode.allowsEditingGesturesAndSnapping else { return }
+        guard activeArrangementSession == nil else { return }
         let liveTouchCount = event?.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled }.count ?? touches.count
         if liveTouchCount > 1 || OnScreenWidgetView.editorPinchInProgress {
             cancelPendingLongPress()
+            cancelActiveGroupInteractions()
             layoutOSC.cancelDrag()
             return
         }
         if let touch = touches.first {
+            if let start = marqueeStartPoint {
+                let loc = touch.location(in: view)
+                if hypot(loc.x - start.x, loc.y - start.y) > 6 {
+                    blankTapMoved = true
+                    cancelPendingLongPress()
+                    let rect = CGRect(
+                        x: min(start.x, loc.x),
+                        y: min(start.y, loc.y),
+                        width: abs(loc.x - start.x),
+                        height: abs(loc.y - start.y)
+                    )
+                    marqueeCurrentRect = rect
+                    let hits = selectionController.targetsIntersecting(rect, in: view, layoutOSC: layoutOSC)
+                    selectionController.setMultiSelection(marqueeBaseSelection + hits)
+                    refreshSelectionOverlay()
+                    refreshGroupActionBar()
+                }
+                return
+            }
+
+            if var session = activeGroupDragSession, case .legacyLayer = session.anchorTarget {
+                let loc = touch.location(in: view)
+                let rawDx = loc.x - session.initialTouchLocation.x
+                let rawDy = loc.y - session.initialTouchLocation.y
+                if !session.didMove && hypot(rawDx, rawDy) < 3.0 {
+                    return
+                }
+                if !session.didMove {
+                    session.didMove = true
+                    cancelPendingLongPress()
+                    quickActionBar.hide(animated: false)
+                    GridSnapRuntimeCoordinator.shared.beginDragSession()
+                    layoutUndoManager.beginContinuousEdit(beforeSnapshot: captureLayoutSnapshot(actionName: "moveGroup"))
+                }
+                let canvas = effectiveEditorCanvasBounds
+                layoutOSC.canvasBounds = canvas
+                let groupMembers = Set(session.memberInitialCenters.map(\.target))
+                let peers = snapPeerRects(excluding: groupMembers)
+                let initialGroupCenter = CGPoint(x: session.initialGroupBounds.midX, y: session.initialGroupBounds.midY)
+                let proposedGroupCenter = CGPoint(x: initialGroupCenter.x + rawDx, y: initialGroupCenter.y + rawDy)
+                let snappedGroupCenter = GridSnapRuntimeCoordinator.shared.snapDraggedWidget(
+                    proposedCenter: proposedGroupCenter,
+                    widgetSize: session.initialGroupBounds.size,
+                    canvasBounds: canvas,
+                    peerRects: peers
+                )
+                let snappedDelta = CGVector(
+                    dx: snappedGroupCenter.x - initialGroupCenter.x,
+                    dy: snappedGroupCenter.y - initialGroupCenter.y
+                )
+                let delta = clampedGroupDragDelta(snappedDelta, for: session)
+                applyGroupDragDelta(delta, session: session, skipAnchor: false)
+                activeGroupDragSession = session
+
+                let finalGroupCenter = CGPoint(
+                    x: initialGroupCenter.x + delta.dx,
+                    y: initialGroupCenter.y + delta.dy
+                )
+                let coordinator = GridSnapRuntimeCoordinator.shared
+                layoutOSC.showGuidelines(
+                    atCenter: finalGroupCenter,
+                    verticalGuideX: coordinator.lastVerticalGuideX,
+                    horizontalGuideY: coordinator.lastHorizontalGuideY,
+                    verticalIsSmart: coordinator.lastVerticalIsSmart,
+                    horizontalIsSmart: coordinator.lastHorizontalIsSmart
+                )
+                refreshSelectionOverlay()
+                repositionGroupActionBar()
+                return
+            }
+
             handleWidgetPanelMove(touch)
             if let start = blankTapStartLocation {
                 let loc = touch.location(in: view)
@@ -3815,7 +4121,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
                 }
             }
         }
-        if let event, !widgetPanelMovedByTouch {
+        if let event, !widgetPanelMovedByTouch, !selectionController.isMultiSelectMode {
             let bridgedTouches = Set(touches.map { AnyHashable($0) })
             layoutOSC.touchesMoved(bridgedTouches, with: event)
             if layoutOSC.legacyLayerDidMove {
@@ -3828,17 +4134,65 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard presentationMode.allowsEditingGesturesAndSnapping else { return }
+        guard activeArrangementSession == nil else { return }
         endOnboardingWidgetDrag(touches)
         widgetPanelStack.isUserInteractionEnabled = true
+
+        if marqueeStartPoint != nil {
+            let wasMarqueeDrag = marqueeCurrentRect != nil
+            marqueeStartPoint = nil
+            marqueeCurrentRect = nil
+            marqueeBaseSelection = []
+            blankTapStartLocation = nil
+            blankTapMoved = false
+            refreshSelectionOverlay()
+            refreshGroupActionBar()
+            if wasMarqueeDrag {
+                AppLogger.shared.debug(
+                    .layoutSelection,
+                    event: "layout.multiselect.marquee_completed",
+                    "Completed marquee box selection",
+                    fields: ["selected_count": .int(Int64(selectionController.selectedTargets.count))]
+                )
+            }
+            return
+        }
+
+        if let session = activeGroupDragSession, case .legacyLayer = session.anchorTarget {
+            activeGroupDragSession = nil
+            GridSnapRuntimeCoordinator.shared.endDragSession()
+            layoutOSC.hideGuidelines()
+            if session.didMove {
+                if layoutUndoManager.commitContinuousEdit(afterSnapshot: captureLayoutSnapshot(actionName: "moveGroup")) {
+                    hasSavedSinceLastWidgetReload = false
+                }
+                updateUndoButtonState()
+                refreshSelectionOverlay()
+                refreshGroupActionBar()
+            } else {
+                layoutUndoManager.cancelContinuousEdit()
+                if let touch = touches.first, !OnScreenWidgetView.editorLongPressActive {
+                    handleEditorTap(at: session.initialTouchLocation, timestamp: touch.timestamp)
+                }
+            }
+            blankTapStartLocation = nil
+            blankTapMoved = false
+            widgetPanelMovedByTouch = false
+            return
+        }
+
         let legacyMoved = layoutOSC.legacyLayerDidMove
-        if let event {
+        if let event, !selectionController.isMultiSelectMode {
             let bridgedTouches = Set(touches.map { AnyHashable($0) })
             layoutOSC.touchesEnded(bridgedTouches, with: event)
         }
         if legacyMoved {
-            layoutUndoManager.commitContinuousEdit(afterSnapshot: captureLayoutSnapshot(actionName: "moveLegacy"))
+            if layoutUndoManager.commitContinuousEdit(afterSnapshot: captureLayoutSnapshot(actionName: "moveLegacy")) {
+                hasSavedSinceLastWidgetReload = false
+            }
             updateUndoButtonState()
             refreshSelectionOverlay()
+            refreshGroupActionBar()
         } else {
             layoutUndoManager.cancelContinuousEdit()
             if !widgetPanelMovedByTouch,
@@ -3860,6 +4214,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         endOnboardingWidgetDrag(touches)
+        cancelActiveGroupInteractions()
         if let event {
             let bridgedTouches = Set(touches.map { AnyHashable($0) })
             layoutOSC.touchesCancelled(bridgedTouches, with: event)
@@ -4072,6 +4427,9 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         quickActionBar.delegate = self
         view.addSubview(quickActionBar)
 
+        groupActionBar.delegate = self
+        view.addSubview(groupActionBar)
+
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handleEditorPinch(_:)))
         pinch.cancelsTouchesInView = true
         pinch.delegate = self
@@ -4152,16 +4510,36 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         guard presentationMode.allowsEditingChrome else {
             selectionOverlayView.isHidden = true
             quickActionBar.hide(animated: false)
+            groupActionBar.isHidden = true
             return
         }
         selectionOverlayView.isHidden = false
         selectionOverlayView.frame = view.bounds
         view.insertSubview(selectionOverlayView, belowSubview: widgetPanelStack)
         view.bringSubviewToFront(toolbarRootView)
+        if !groupActionBar.isHidden {
+            view.bringSubviewToFront(groupActionBar)
+        }
         if !quickActionBar.isHidden {
             view.bringSubviewToFront(quickActionBar)
         }
+        if let panel = activeArrangementSession?.panel {
+            view.bringSubviewToFront(panel)
+        }
         let badge: String? = {
+            if let groupID = selectionController.activeGroupID, !selectionController.isMultiSelectMode {
+                let count = selectionController.selectedTargets.filter { $0.isVisible(in: view) }.count
+                if count >= 2 {
+                    return LocalizationHelper.localizedString(forKey: "Group · %d", count)
+                }
+            }
+            if selectionController.isMultiSelectMode {
+                let count = selectionController.selectedTargets.filter { $0.isVisible(in: view) }.count
+                if count > 0 {
+                    return LocalizationHelper.localizedString(forKey: "%d selected", count)
+                }
+                return nil
+            }
             guard let decision = selectionController.lastCycleDecision,
                   decision.candidateCount > 1,
                   let idx = decision.selectedIndex else {
@@ -4171,6 +4549,10 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         }()
         selectionOverlayView.update(
             selectedTarget: selectionController.selectedTarget,
+            selectedTargets: selectionController.selectedTargets,
+            activeGroupID: selectionController.activeGroupID,
+            isMultiSelectMode: selectionController.isMultiSelectMode,
+            marqueeRect: marqueeCurrentRect,
             allWidgets: allCurrentEditorWidgets(),
             in: view,
             overlapBadgeText: badge
@@ -4192,8 +4574,21 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         }
     }
 
-    private func applySelectionTarget(_ target: EditorSelectionTarget, openDetailPanel: Bool) {
-        selectionController.select(target, resetCycle: false)
+    private func applySelectionTarget(
+        _ target: EditorSelectionTarget,
+        openDetailPanel: Bool,
+        focusedFromGroupID: String? = nil
+    ) {
+        let resolvedGroupFocus: String? = {
+            if let focusedFromGroupID { return focusedFromGroupID }
+            if target != .none,
+               let gid = target.layoutGroupID,
+               visibleGroupMembers(forGroupID: gid).count >= 2 {
+                return gid
+            }
+            return nil
+        }()
+        selectionController.select(target, resetCycle: false, focusedFromGroupID: resolvedGroupFocus)
         switch target {
         case .widget(let widgetView):
             selectedWidget = widgetView
@@ -4244,10 +4639,36 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
             layoutOSC.hideGuidelines()
         }
         refreshSelectionOverlay()
+        refreshGroupActionBar()
         updateUndoButtonState()
     }
 
     private func handleEditorTap(at point: CGPoint, timestamp: TimeInterval) {
+        guard activeArrangementSession == nil else { return }
+
+        if selectionController.isMultiSelectMode {
+            let hits = selectionController.hitTestTargets(at: point, in: view, layoutOSC: layoutOSC)
+            if let top = hits.first {
+                let added = selectionController.toggleMultiSelection(top)
+                AppLogger.shared.debug(
+                    .layoutSelection,
+                    event: "layout.multiselect.toggled",
+                    "Toggled item in layout multi-selection",
+                    fields: [
+                        "target_id": .string(top.identifier ?? "none"),
+                        "added": .bool(added),
+                        "selected_count": .int(Int64(selectionController.selectedTargets.count)),
+                    ]
+                )
+                refreshSelectionOverlay()
+                refreshGroupActionBar()
+            }
+            return
+        }
+
+        let previousGroupID = selectionController.activeGroupID
+        let previousFocusedGroupID = selectionController.focusedSingleMemberGroupID
+
         let (target, decision) = selectionController.handleTap(
             at: point,
             timestamp: timestamp,
@@ -4261,6 +4682,42 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         if !quickActionBar.isHidden {
             quickActionBar.hide(animated: true)
         }
+
+        if !layoutEditorOnboardingActive,
+           !decision.didCycle,
+           let gid = target.layoutGroupID,
+           visibleGroupMembers(forGroupID: gid).count >= 2 {
+            if previousGroupID == gid {
+                // Tapping a member while its group is already selected drills into single-member editing.
+                AppLogger.shared.debug(
+                    .layoutSelection,
+                    event: "layout.group.single_member_focused",
+                    "Drilled down into single-member edit within group",
+                    fields: [
+                        "target_id": .string(target.identifier ?? "none"),
+                    ]
+                )
+                applySelectionTarget(
+                    target,
+                    openDetailPanel: detailPanelExplicitlyOpen,
+                    focusedFromGroupID: gid
+                )
+                return
+            } else if previousFocusedGroupID == gid {
+                // Already editing single members inside this group -> switch single focus to tapped member.
+                applySelectionTarget(
+                    target,
+                    openDetailPanel: detailPanelExplicitlyOpen,
+                    focusedFromGroupID: gid
+                )
+                return
+            } else {
+                // First tap on a grouped item selects the whole group.
+                selectGroup(withID: gid)
+                return
+            }
+        }
+
         // Single-tap / double-tap cycling ONLY selects & highlights; never auto-opens detail panel.
         applySelectionTarget(target, openDetailPanel: detailPanelExplicitlyOpen || layoutEditorOnboardingActive)
         if decision.didCycle {
@@ -4271,33 +4728,83 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     // MARK: OnScreenWidgetLayoutUpdateDelegate Phase 2 hooks
 
     @objc func activeEditWidgetForTouch(at point: CGPoint, hitWidget: OnScreenWidgetView) -> OnScreenWidgetView? {
+        if activeArrangementSession != nil {
+            return hitWidget
+        }
+        if selectionController.isMultiSelectMode || selectionController.activeGroupID != nil {
+            return hitWidget
+        }
         if case .widget(let currentSelected) = selectionController.selectedTarget,
            !currentSelected.isHidden,
            currentSelected.superview === view,
-           currentSelected.frame.contains(point) {
+           currentSelected.bounds.contains(currentSelected.convert(point, from: view)) {
             return currentSelected
         }
         return hitWidget
     }
 
     @objc func widgetDidBeginEditDrag(_ widget: OnScreenWidgetView) {
+        guard activeArrangementSession == nil else {
+            widget.cancelEditInteraction()
+            return
+        }
         cancelPendingLongPress()
         quickActionBar.hide(animated: false)
-        if selectionController.selectedTarget != .widget(widget) {
-            applySelectionTarget(.widget(widget), openDetailPanel: detailPanelExplicitlyOpen || layoutEditorOnboardingActive)
+
+        let widgetTarget = EditorSelectionTarget.widget(widget)
+        if let groupTargets = eligibleGroupDragTargets(for: widgetTarget) {
+            beginGroupDragSession(
+                anchorTarget: widgetTarget,
+                touchLocation: widget.storedCenter,
+                targets: groupTargets
+            )
+            layoutUndoManager.beginContinuousEdit(beforeSnapshot: captureLayoutSnapshot(actionName: "moveGroup"))
+            refreshSelectionOverlay()
+            refreshGroupActionBar()
+            return
+        }
+
+        if selectionController.isMultiSelectMode {
+            // In Multi-Select mode, dragging an unselected widget should not clobber the active multi-selection.
+            layoutUndoManager.beginContinuousEdit(beforeSnapshot: captureLayoutSnapshot(actionName: "move"))
+            return
+        }
+
+        if selectionController.selectedTarget != widgetTarget {
+            applySelectionTarget(widgetTarget, openDetailPanel: detailPanelExplicitlyOpen || layoutEditorOnboardingActive)
         }
         layoutUndoManager.beginContinuousEdit(beforeSnapshot: captureLayoutSnapshot(actionName: "move"))
     }
 
     @objc func widgetDidEndEditDrag(_ widget: OnScreenWidgetView, moved: Bool) {
         layoutOSC.hideGuidelines()
+        if let session = activeGroupDragSession, session.anchorTarget == .widget(widget) {
+            activeGroupDragSession = nil
+            syncWidgetPositionConstraints(widget, center: widget.storedCenter)
+            if moved {
+                if layoutUndoManager.commitContinuousEdit(afterSnapshot: captureLayoutSnapshot(actionName: "moveGroup")) {
+                    hasSavedSinceLastWidgetReload = false
+                }
+                updateUndoButtonState()
+            } else {
+                layoutUndoManager.cancelContinuousEdit()
+            }
+            refreshSelectionOverlay()
+            refreshGroupActionBar()
+            return
+        }
+
         if moved {
-            layoutUndoManager.commitContinuousEdit(afterSnapshot: captureLayoutSnapshot(actionName: "move"))
+            syncWidgetPositionConstraints(widget, center: widget.storedCenter)
+            if layoutUndoManager.commitContinuousEdit(afterSnapshot: captureLayoutSnapshot(actionName: "move")) {
+                hasSavedSinceLastWidgetReload = false
+            }
             updateUndoButtonState()
         } else {
             layoutUndoManager.cancelContinuousEdit()
         }
         refreshSelectionOverlay()
+        refreshGroupActionBar()
     }
 
     @objc func widgetDidTapWithoutDrag(_ widget: OnScreenWidgetView, at point: CGPoint, timestamp: TimeInterval) {
@@ -4308,8 +4815,22 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
 
     @objc private func handleEditorPinch(_ recognizer: UIPinchGestureRecognizer) {
         guard presentationMode.allowsEditingGesturesAndSnapping else { return }
+        guard activeArrangementSession == nil else { return }
         switch recognizer.state {
         case .began:
+            let multiTargets = selectionController.selectedTargets.filter { $0.isVisible(in: view) }
+            if multiTargets.count >= 2 {
+                OnScreenWidgetView.editorPinchInProgress = true
+                cancelPendingLongPress()
+                cancelActiveGroupInteractions()
+                selectedWidget?.cancelEditInteraction()
+                layoutOSC.cancelDrag()
+                quickActionBar.hide(animated: false)
+                layoutUndoManager.beginContinuousEdit(beforeSnapshot: captureLayoutSnapshot(actionName: "pinchResizeGroup"))
+                activeMultiPinchSession = makeMultiPinchSession(for: multiTargets)
+                return
+            }
+
             guard selectionController.selectedTarget != .none else { return }
             OnScreenWidgetView.editorPinchInProgress = true
             cancelPendingLongPress()
@@ -4364,6 +4885,13 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
             }
 
         case .changed:
+            if let multiSession = activeMultiPinchSession {
+                applyMultiPinchScale(recognizer.scale, session: multiSession)
+                refreshSelectionOverlay()
+                repositionGroupActionBar()
+                return
+            }
+
             guard let session = activePinchSession else { return }
             let scale = max(0.1, recognizer.scale)
             let proposed = CGSize(
@@ -4381,6 +4909,7 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
             switch selectionController.selectedTarget {
             case .widget(let w):
                 w.applyProportionalSize(snapped, preserveCenter: session.initialCenter)
+                syncWidgetPositionConstraints(w, center: session.initialCenter)
                 if w.hasComponent, session.initialSize.width > 0 {
                     let appliedScale = snapped.width / session.initialSize.width
                     let compMin = CGFloat(componentSizeSlider.minimumValue)
@@ -4418,17 +4947,31 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
             refreshSelectionOverlay()
 
         case .ended, .cancelled, .failed:
-            if activePinchSession != nil {
-                selectedWidget?.isBeingResized = false
-                layoutUndoManager.commitContinuousEdit(afterSnapshot: captureLayoutSnapshot(actionName: "pinchResize"))
+            if let multiSession = activeMultiPinchSession {
+                for member in multiSession.members {
+                    if case .widget(let w) = member.target {
+                        w.isBeingResized = false
+                    }
+                }
+                if layoutUndoManager.commitContinuousEdit(afterSnapshot: captureLayoutSnapshot(actionName: "pinchResizeGroup")) {
+                    hasSavedSinceLastWidgetReload = false
+                }
                 updateUndoButtonState()
+                activeMultiPinchSession = nil
+            } else if activePinchSession != nil {
+                selectedWidget?.isBeingResized = false
+                if layoutUndoManager.commitContinuousEdit(afterSnapshot: captureLayoutSnapshot(actionName: "pinchResize")) {
+                    hasSavedSinceLastWidgetReload = false
+                }
+                updateUndoButtonState()
+                activePinchSession = nil
             }
-            activePinchSession = nil
             GridSnapRuntimeCoordinator.shared.endResizeSession()
             DispatchQueue.main.async {
                 OnScreenWidgetView.editorPinchInProgress = false
             }
             refreshSelectionOverlay()
+            refreshGroupActionBar()
 
         default:
             break
@@ -4439,19 +4982,22 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
 
     @objc private func handleEditorLongPress(_ recognizer: UILongPressGestureRecognizer) {
         guard presentationMode.allowsEditingGesturesAndSnapping else { return }
+        guard activeArrangementSession == nil else { return }
+        guard !selectionController.isMultiSelectMode else { return }
         switch recognizer.state {
         case .began:
             guard !OnScreenWidgetView.editorPinchInProgress else { return }
             let location = recognizer.location(in: view)
             if (!toolbarRootView.isHidden && toolbarRootView.convert(toolbarRootView.bounds, to: view).contains(location))
                 || (!widgetPanelStack.isHidden && widgetPanelStack.frame.contains(location))
-                || (!quickActionBar.isHidden && quickActionBar.frame.contains(location)) {
+                || (!quickActionBar.isHidden && quickActionBar.frame.contains(location))
+                || (!groupActionBar.isHidden && groupActionBar.frame.contains(location)) {
                 return
             }
 
             let target: EditorSelectionTarget
             if selectionController.selectedTarget != .none,
-               selectionController.selectedTarget.frame(in: view).contains(location) {
+               selectionController.selectedTarget.containsPoint(location, in: view) {
                 target = selectionController.selectedTarget
             } else if let topHit = selectionController.hitTestTargets(at: location, in: view, layoutOSC: layoutOSC).first {
                 target = topHit
@@ -4491,33 +5037,53 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
     // MARK: Deletion (Undoable, Non-Blocking)
 
     private func deleteSelectedTarget() {
-        let target = selectionController.selectedTarget
-        guard target != .none else { return }
+        let targets = currentEffectiveSelectedTargets()
+        guard !targets.isEmpty else { return }
+        deleteTargets(targets)
+    }
 
-        layoutUndoManager.recordBeforeChange(captureLayoutSnapshot(actionName: "delete"))
+    private func deleteTargets(_ targets: [EditorSelectionTarget]) {
+        let liveTargets = targets.filter { $0 != .none }
+        guard !liveTargets.isEmpty else { return }
 
-        switch target {
-        case .widget(let widget):
-            OnScreenWidgetView.setFree(widget: widget)
-            OnScreenWidgetView.removeWidgetFromMappings(key: widget.sequence)
-            widget.removeFromSuperview()
-            onScreenWidgetViews.remove(widget)
-        case .legacyLayer(let layer):
-            layer.isHidden = true
-            if layer.name == "dPad" {
-                layoutOSC._upButton.isHidden = true
-                layoutOSC._rightButton.isHidden = true
-                layoutOSC._downButton.isHidden = true
-                layoutOSC._leftButton.isHidden = true
+        cancelActiveArrangementPanelIfNeeded()
+        cancelActiveGroupInteractions()
+        layoutUndoManager.recordBeforeChange(captureLayoutSnapshot(actionName: liveTargets.count > 1 ? "deleteSelection" : "delete"))
+
+        for target in liveTargets {
+            switch target {
+            case .widget(let widget):
+                widget.layoutGroupID = nil
+                OnScreenWidgetView.setFree(widget: widget)
+                OnScreenWidgetView.removeWidgetFromMappings(key: widget.sequence)
+                widget.removeFromSuperview()
+                onScreenWidgetViews.remove(widget)
+            case .legacyLayer(let layer):
+                layer.layoutGroupID = nil
+                layer.isHidden = true
+                if layer.name == "dPad" {
+                    layoutOSC?._upButton?.isHidden = true
+                    layoutOSC?._rightButton?.isHidden = true
+                    layoutOSC?._downButton?.isHidden = true
+                    layoutOSC?._leftButton?.isHidden = true
+                }
+                if layer.name == "leftStickBackground" { layoutOSC?._leftStick?.isHidden = true }
+                if layer.name == "rightStickBackground" { layoutOSC?._rightStick?.isHidden = true }
+            case .none:
+                break
             }
-            if layer.name == "leftStickBackground" { layoutOSC._leftStick.isHidden = true }
-            if layer.name == "rightStickBackground" { layoutOSC._rightStick.isHidden = true }
-        case .none:
-            break
         }
 
+        cleanupOrphanGroups()
+        hasSavedSinceLastWidgetReload = false
         quickActionBar.hide(animated: true)
-        applySelectionTarget(.none, openDetailPanel: false)
+        if selectionController.isMultiSelectMode {
+            selectionController.setMultiSelection([])
+            refreshSelectionOverlay()
+            refreshGroupActionBar()
+        } else {
+            applySelectionTarget(.none, openDetailPanel: false)
+        }
         updateUndoButtonState()
     }
 
@@ -4535,23 +5101,29 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
                 zIndex: idx,
                 isHidden: widget.isHidden,
                 storedCenter: widget.storedCenter,
-                encodedButtonState: encoded
+                encodedButtonState: encoded,
+                layoutGroupID: normalizedGroupID(widget.layoutGroupID),
+                layoutRotationDegrees: normalizedRotationDegrees(widget.layoutRotationDegrees)
             ))
         }
 
         var legacyRecords: [LayoutLegacyLayerUndoRecord] = []
         let vibDic = OnScreenControls.layerVibrationStyleDic()
-        for case let layer as CALayer in layoutOSC.oscButtonLayerPool {
-            guard let name = layer.name, !name.isEmpty else { continue }
-            let vibStyle = (vibDic?.object(forKey: name) as? NSNumber)?.uint8Value ?? UInt8(UIImpactFeedbackGenerator.FeedbackStyle.light.rawValue)
-            legacyRecords.append(LayoutLegacyLayerUndoRecord(
-                name: name,
-                position: layer.position,
-                isHidden: layer.isHidden,
-                sizeFactor: OnScreenControls.getControllerLayerSizeFactor(layer),
-                opacity: layer.opacity,
-                vibrationStyle: vibStyle
-            ))
+        if let layerPool = layoutOSC?.oscButtonLayerPool {
+            for case let layer as CALayer in layerPool {
+                guard let name = layer.name, !name.isEmpty else { continue }
+                let vibStyle = (vibDic?.object(forKey: name) as? NSNumber)?.uint8Value ?? UInt8(UIImpactFeedbackGenerator.FeedbackStyle.light.rawValue)
+                legacyRecords.append(LayoutLegacyLayerUndoRecord(
+                    name: name,
+                    position: layer.position,
+                    isHidden: layer.isHidden,
+                    sizeFactor: OnScreenControls.getControllerLayerSizeFactor(layer),
+                    opacity: layer.opacity,
+                    vibrationStyle: vibStyle,
+                    layoutGroupID: normalizedGroupID(layer.layoutGroupID),
+                    layoutRotationDegrees: normalizedRotationDegrees(layer.layoutRotationDegrees)
+                ))
+            }
         }
         legacyRecords.sort { $0.name < $1.name }
 
@@ -4576,11 +5148,14 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
             unfoldedExclusiveFolderSequence: OnScreenWidgetView.unfoldedExclusiveFolderSequence,
             postExclusiveUnfoldedSequences: OnScreenWidgetView.postExclusiveUnfoldedSequences,
             selectedWidgetSequence: selWidgetSeq,
-            selectedLegacyLayerName: selLegacyName
+            selectedLegacyLayerName: selLegacyName,
+            selectedGroupID: selectionController.activeGroupID
         )
     }
 
     private func restoreLayoutSnapshot(_ snapshot: LayoutEditorSnapshot) {
+        cancelActiveArrangementPanelIfNeeded()
+        cancelActiveGroupInteractions()
         hideStickIndicators()
         clearOnScreenWidgets()
 
@@ -4593,32 +5168,36 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
         tempProfile.unfoldedExclusiveFolderSequence = snapshot.unfoldedExclusiveFolderSequence
         tempProfile.postExclusiveUnfoldedSequences = Set(snapshot.postExclusiveUnfoldedSequences.map { NSNumber(value: $0) })
 
-        let hiddenMap = Dictionary(uniqueKeysWithValues: snapshot.widgets.map { ($0.sequence, $0.isHidden) })
-        let centerMap = Dictionary(uniqueKeysWithValues: snapshot.widgets.map { ($0.sequence, $0.storedCenter) })
+        let recordMap = Dictionary(uniqueKeysWithValues: snapshot.widgets.map { ($0.sequence, $0) })
 
         _ = OnScreenWidgetView.loadWidgets(from: tempProfile, to: nil) { widgetView, buttonState in
             widgetView.layoutUpdateDelegate = self
             widgetView.editorLayoutBounds = self.editorWidgetLayoutBounds
             self.view.insertSubview(widgetView, belowSubview: self.selectionOverlayView)
-            let restoredCenter = centerMap[widgetView.sequence] ?? self.denormalizeWidgetPosition(buttonState.position)
+            let restoredCenter = recordMap[widgetView.sequence]?.storedCenter ?? self.denormalizeWidgetPosition(buttonState.position)
             widgetView.setLocation(position: restoredCenter)
             widgetView.sizeReference = self.getCurrentWidgetSizeReference().rawValue
             self.onScreenWidgetViews.add(widgetView)
         }
 
-        // Restore exact Z-order and hidden state from snapshot
+        // Restore exact Z-order, hidden state, group ID, rotation, and synced positioning constraints
         for record in snapshot.widgets.sorted(by: { $0.zIndex < $1.zIndex }) {
             if let w = OnScreenWidgetView.mapping[record.sequence] {
                 view.insertSubview(w, belowSubview: selectionOverlayView)
-                if let wasHidden = hiddenMap[record.sequence] {
-                    w.isHidden = wasHidden
-                }
+                w.isHidden = record.isHidden
+                w.layoutGroupID = record.layoutGroupID
+                w.layoutRotationDegrees = record.layoutRotationDegrees
+                syncWidgetPositionConstraints(w, center: record.storedCenter)
+                w.isBeingResized = false
             }
         }
         OnScreenWidgetView.unfoldedExclusiveFolderSequence = snapshot.unfoldedExclusiveFolderSequence
         OnScreenWidgetView.postExclusiveUnfoldedSequences = snapshot.postExclusiveUnfoldedSequences
 
-        // Restore Legacy OSC layers
+        // Restore Legacy OSC layers including group ID and rotation (skip composite child sublayers to avoid double-rotation)
+        let compositeChildLayerNames: Set<String> = [
+            "upButton", "downButton", "leftButton", "rightButton", "leftStick", "rightStick",
+        ]
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for legacy in snapshot.legacyLayers {
@@ -4627,22 +5206,1086 @@ final class LayoutOnScreenControlsViewController: UIViewController, OnScreenWidg
                 layoutOSC.resizeControllerLayer(with: layer, and: legacy.sizeFactor)
                 layer.position = legacy.position
                 layer.opacity = legacy.opacity
+                if !compositeChildLayerNames.contains(legacy.name) {
+                    layer.layoutGroupID = legacy.layoutGroupID
+                    layer.layoutRotationDegrees = legacy.layoutRotationDegrees
+                } else {
+                    layer.layoutGroupID = nil
+                    layer.layoutRotationDegrees = 0
+                }
                 OnScreenControls.layerVibrationStyleDic()?.setObject(NSNumber(value: legacy.vibrationStyle), forKey: legacy.name as NSString)
             }
+        }
+        if !snapshot.legacyLayers.isEmpty {
+            addInnerAnalogSticksToOuterAnalogLayers()
         }
         CATransaction.commit()
 
         view.bringSubviewToFront(toolbarRootView)
+        selectionController.isMultiSelectMode = false
 
-        if let seq = snapshot.selectedWidgetSequence, let restoredWidget = OnScreenWidgetView.mapping[seq] {
+        if let groupID = snapshot.selectedGroupID,
+           visibleGroupMembers(forGroupID: groupID).count >= 2 {
+            selectGroup(withID: groupID)
+        } else if let seq = snapshot.selectedWidgetSequence, let restoredWidget = OnScreenWidgetView.mapping[seq] {
             applySelectionTarget(.widget(restoredWidget), openDetailPanel: detailPanelExplicitlyOpen)
         } else if let name = snapshot.selectedLegacyLayerName, let restoredLayer = layoutOSC.controllerLayer(fromName: name), !restoredLayer.isHidden {
             applySelectionTarget(.legacyLayer(restoredLayer), openDetailPanel: detailPanelExplicitlyOpen)
         } else {
             applySelectionTarget(.none, openDetailPanel: false)
         }
+        refreshGroupActionBar()
     }
-    
+
+    // MARK: - Multi-Select, Grouping, Batch Creation, ABXY Swap & Arrangement Integration
+
+    private func normalizedGroupID(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
+    private func normalizedRotationDegrees(_ raw: CGFloat) -> CGFloat {
+        guard raw.isFinite else { return 0 }
+        var normalized = raw.truncatingRemainder(dividingBy: 360)
+        if normalized > 180 { normalized -= 360 }
+        if normalized <= -180 { normalized += 360 }
+        if abs(normalized) < 0.001 { return 0 }
+        return normalized
+    }
+
+    private func allSelectableVisibleTargets() -> [EditorSelectionTarget] {
+        var targets: [EditorSelectionTarget] = []
+        for subview in view.subviews {
+            guard let widget = subview as? OnScreenWidgetView, !widget.isHidden else { continue }
+            targets.append(.widget(widget))
+        }
+        for layer in WidgetSelectionController.selectableLegacyLayers(from: layoutOSC, in: view) {
+            targets.append(.legacyLayer(layer))
+        }
+        return targets
+    }
+
+    private func allLiveGroupableTargets() -> [EditorSelectionTarget] {
+        var targets: [EditorSelectionTarget] = []
+        for widget in OnScreenWidgetView.mapping.values {
+            targets.append(.widget(widget))
+        }
+        for layer in WidgetSelectionController.selectableLegacyLayers(from: layoutOSC, in: view) {
+            targets.append(.legacyLayer(layer))
+        }
+        return targets
+    }
+
+    private func visibleGroupMembers(forGroupID groupID: String) -> [EditorSelectionTarget] {
+        guard let normalized = normalizedGroupID(groupID) else { return [] }
+        return allSelectableVisibleTargets().filter { $0.layoutGroupID == normalized }
+    }
+
+    private func allLiveGroupMembers(forGroupID groupID: String) -> [EditorSelectionTarget] {
+        guard let normalized = normalizedGroupID(groupID) else { return [] }
+        return allLiveGroupableTargets().filter { $0.layoutGroupID == normalized }
+    }
+
+    /// Removes `layoutGroupID` from any group that has fewer than 2 remaining live members, preventing orphans.
+    private func cleanupOrphanGroups() {
+        var countsByGroupID: [String: [EditorSelectionTarget]] = [:]
+        for target in allLiveGroupableTargets() {
+            if let gid = target.layoutGroupID {
+                countsByGroupID[gid, default: []].append(target)
+            }
+        }
+        for (gid, members) in countsByGroupID where members.count < 2 {
+            for orphan in members {
+                orphan.layoutGroupID = nil
+            }
+            AppLogger.shared.debug(
+                .layoutEditor,
+                event: "layout.group.orphan_cleared",
+                "Cleared orphan single-member layout group",
+                fields: ["cleared_count": .int(Int64(members.count)), "group_id_len": .int(Int64(gid.count))]
+            )
+        }
+        if let activeGroupID = selectionController.activeGroupID,
+           visibleGroupMembers(forGroupID: activeGroupID).count < 2 {
+            selectionController.clearSelection()
+        }
+        if let focusedID = selectionController.focusedSingleMemberGroupID,
+           visibleGroupMembers(forGroupID: focusedID).count < 2 {
+            if selectionController.selectedTarget != .none {
+                selectionController.select(selectionController.selectedTarget, resetCycle: false, focusedFromGroupID: nil)
+            } else {
+                selectionController.clearSelection()
+            }
+        }
+    }
+
+    private func currentEffectiveSelectedTargets() -> [EditorSelectionTarget] {
+        if !selectionController.selectedTargets.isEmpty {
+            return selectionController.selectedTargets.filter { $0.isVisible(in: view) }
+        }
+        if selectionController.selectedTarget != .none, selectionController.selectedTarget.isVisible(in: view) {
+            return [selectionController.selectedTarget]
+        }
+        return []
+    }
+
+    private func selectGroup(withID groupID: String) {
+        let members = visibleGroupMembers(forGroupID: groupID)
+        guard members.count >= 2 else {
+            if let only = members.first {
+                applySelectionTarget(only, openDetailPanel: detailPanelExplicitlyOpen)
+            } else {
+                applySelectionTarget(.none, openDetailPanel: false)
+            }
+            return
+        }
+        selectedWidget = nil
+        selectedControllerLayer = nil
+        widgetViewSelected = false
+        controllerLayerSelected = false
+        detailPanelExplicitlyOpen = false
+        quickActionBar.hide(animated: false)
+        if !layoutEditorOnboardingActive {
+            widgetPanelStack.isHidden = true
+        }
+        selectionController.selectGroup(id: groupID, members: members)
+        refreshSelectionOverlay()
+        refreshGroupActionBar()
+        updateUndoButtonState()
+        AppLogger.shared.debug(
+            .layoutSelection,
+            event: "layout.group.selected",
+            "Selected layout group",
+            fields: ["member_count": .int(Int64(members.count))]
+        )
+    }
+
+    private func enterMultiSelectMode(initialTargets: [EditorSelectionTarget]) {
+        guard presentationMode.allowsEditingChrome, !layoutEditorOnboardingActive else { return }
+        cancelActiveArrangementPanelIfNeeded()
+        cancelActiveGroupInteractions()
+        quickActionBar.hide(animated: true)
+        widgetPanelStack.isHidden = true
+        detailPanelExplicitlyOpen = false
+        selectedWidget = nil
+        selectedControllerLayer = nil
+        widgetViewSelected = false
+        controllerLayerSelected = false
+        selectionController.isMultiSelectMode = true
+        let visibleInitial = initialTargets.filter { $0.isVisible(in: view) }
+        selectionController.setMultiSelection(visibleInitial)
+        refreshSelectionOverlay()
+        refreshGroupActionBar()
+        AppLogger.shared.debug(
+            .layoutSelection,
+            event: "layout.multiselect.entered",
+            "Entered layout editor multi-select mode",
+            fields: ["initial_count": .int(Int64(visibleInitial.count))]
+        )
+    }
+
+    private func exitMultiSelectMode() {
+        cancelActiveGroupInteractions()
+        selectionController.isMultiSelectMode = false
+        let current = selectionController.selectedTargets.filter { $0.isVisible(in: view) }
+        let distinctGroupIDs = Set(current.compactMap(\.layoutGroupID))
+        if distinctGroupIDs.count == 1,
+           let gid = distinctGroupIDs.first,
+           visibleGroupMembers(forGroupID: gid).count == current.count,
+           current.count >= 2 {
+            selectGroup(withID: gid)
+        } else if current.count == 1, let single = current.first {
+            applySelectionTarget(single, openDetailPanel: false)
+        } else {
+            applySelectionTarget(.none, openDetailPanel: false)
+        }
+        AppLogger.shared.debug(
+            .layoutSelection,
+            event: "layout.multiselect.exited",
+            "Exited layout editor multi-select mode"
+        )
+    }
+
+    private func groupSelectedTargets() {
+        let targets = currentEffectiveSelectedTargets()
+        guard targets.count >= 2 else { return }
+        cancelActiveArrangementPanelIfNeeded()
+        cancelActiveGroupInteractions()
+
+        let existingGroupIDs = Set(targets.compactMap(\.layoutGroupID))
+        let isRegroup = !existingGroupIDs.isEmpty
+        layoutUndoManager.recordBeforeChange(captureLayoutSnapshot(actionName: isRegroup ? "regroupWidgets" : "groupWidgets"))
+
+        // Flat group IDs only: assigning a new flat ID detaches members from any previous group (no nesting).
+        let newGroupID = UUID().uuidString
+        for target in targets {
+            target.layoutGroupID = newGroupID
+        }
+        cleanupOrphanGroups()
+        hasSavedSinceLastWidgetReload = false
+
+        selectGroup(withID: newGroupID)
+        AppLogger.shared.info(
+            .layoutEditor,
+            event: isRegroup ? "layout.group.regrouped" : "layout.group.created",
+            "Assigned flat layout group to selected controls",
+            fields: [
+                "member_count": .int(Int64(targets.count)),
+                "previous_group_count": .int(Int64(existingGroupIDs.count)),
+            ]
+        )
+    }
+
+    private func ungroupCurrentSelection() {
+        cancelActiveArrangementPanelIfNeeded()
+        cancelActiveGroupInteractions()
+
+        let targetsToUngroup: [EditorSelectionTarget]
+        if selectionController.isMultiSelectMode {
+            targetsToUngroup = currentEffectiveSelectedTargets().filter { $0.layoutGroupID != nil }
+        } else if let gid = selectionController.activeGroupID ?? selectionController.focusedSingleMemberGroupID {
+            targetsToUngroup = allLiveGroupMembers(forGroupID: gid)
+        } else if selectionController.selectedTarget != .none, selectionController.selectedTarget.layoutGroupID != nil {
+            targetsToUngroup = [selectionController.selectedTarget]
+        } else {
+            targetsToUngroup = []
+        }
+
+        guard !targetsToUngroup.isEmpty else { return }
+        layoutUndoManager.recordBeforeChange(captureLayoutSnapshot(actionName: "ungroupWidgets"))
+
+        for target in targetsToUngroup {
+            target.layoutGroupID = nil
+        }
+        cleanupOrphanGroups()
+        hasSavedSinceLastWidgetReload = false
+
+        if selectionController.isMultiSelectMode {
+            refreshSelectionOverlay()
+            refreshGroupActionBar()
+            updateUndoButtonState()
+        } else if selectionController.focusedSingleMemberGroupID != nil,
+                  selectionController.selectedTarget != .none {
+            applySelectionTarget(selectionController.selectedTarget, openDetailPanel: detailPanelExplicitlyOpen, focusedFromGroupID: nil)
+        } else {
+            applySelectionTarget(.none, openDetailPanel: false)
+        }
+
+        AppLogger.shared.info(
+            .layoutEditor,
+            event: "layout.group.ungrouped",
+            "Ungrouped selected layout controls",
+            fields: ["ungrouped_count": .int(Int64(targetsToUngroup.count))]
+        )
+    }
+
+    private func swapABXYForCurrentSelection() {
+        let targets = currentEffectiveSelectedTargets()
+        guard let matched = LayoutABXYSwapHelper.matchedTargets(in: targets) else { return }
+        cancelActiveArrangementPanelIfNeeded()
+        cancelActiveGroupInteractions()
+
+        layoutUndoManager.recordBeforeChange(captureLayoutSnapshot(actionName: "swapABXYLayout"))
+
+        var currentMap: [LayoutABXYFace: (center: CGPoint, angle: CGFloat)] = [:]
+        for (face, target) in matched {
+            currentMap[face] = (center: target.centerInHostView, angle: target.layoutRotationDegrees)
+        }
+        let swapped = LayoutABXYSwapHelper.swappedPositionsAndAngles(from: currentMap)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (face, target) in matched {
+            guard let next = swapped[face] else { continue }
+            applyTargetPositionWithoutHistory(target, center: next.center)
+            target.layoutRotationDegrees = normalizedRotationDegrees(next.angle)
+        }
+        CATransaction.commit()
+
+        hasSavedSinceLastWidgetReload = false
+        updateUndoButtonState()
+        refreshSelectionOverlay()
+        refreshGroupActionBar()
+        AppLogger.shared.info(
+            .layoutGeometry,
+            event: "layout.group.abxy_swapped",
+            "Swapped ABXY button positions between Xbox and Nintendo Switch layouts while preserving mappings"
+        )
+    }
+
+    // MARK: Batch Creation from Picker
+
+    private func createBatchWidgets(from payload: NSDictionary) {
+        guard let rawItems = payload["items"] as? [NSDictionary], !rawItems.isEmpty else {
+            AppLogger.shared.warn(
+                .layoutEditor,
+                event: "layout.batch.rejected",
+                "Rejected empty batch widget creation payload",
+                fields: ["reason": .string("empty_items")]
+            )
+            return
+        }
+
+        let grouped: Bool = {
+            if let flag = payload["grouped"] as? Bool { return flag }
+            if let num = payload["grouped"] as? NSNumber { return num.boolValue }
+            return false
+        }()
+        let arrangement = (payload["arrangement"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "grid"
+
+        // Phase 1: Validate the entire batch upfront so invalid entries never cause partial creation or empty undo.
+        var normalizedParams: [NSMutableDictionary] = []
+        normalizedParams.reserveCapacity(rawItems.count)
+        for (index, item) in rawItems.enumerated() {
+            let mutable = item.mutableCopy() as? NSMutableDictionary ?? NSMutableDictionary()
+            mutable.removeObject(forKey: "pickerAction")
+            guard validateAndNormalizeWidgetParams(mutable, showAlertOnFailure: false) else {
+                AppLogger.shared.warn(
+                    .layoutEditor,
+                    event: "layout.batch.rejected",
+                    "Rejected batch widget creation because an item failed validation",
+                    fields: [
+                        "reason": .string("invalid_item"),
+                        "failed_index": .int(Int64(index)),
+                        "item_count": .int(Int64(rawItems.count)),
+                    ]
+                )
+                presentInvalidWidgetCommandAlert()
+                return
+            }
+            normalizedParams.append(mutable)
+        }
+
+        // Phase 2: Instantiate all widgets before mutating view hierarchy, mappings, or undo stack.
+        let profile = OSCProfilesManager.sharedManager(.zero).getSelectedProfile()
+        var createdWidgets: [OnScreenWidgetView] = []
+        createdWidgets.reserveCapacity(normalizedParams.count)
+        for (index, params) in normalizedParams.enumerated() {
+            guard let widgetView = OnScreenWidgetView.widget(
+                cmdString: params["cmdString"] as? String ?? "",
+                buttonLabel: params["buttonLabel"] as? String ?? "",
+                shape: params["shape"] as? String ?? "",
+                profile: profile
+            ) else {
+                AppLogger.shared.warn(
+                    .layoutEditor,
+                    event: "layout.batch.rejected",
+                    "Rejected batch widget creation because widget instantiation failed",
+                    fields: [
+                        "reason": .string("instantiation_failed"),
+                        "failed_index": .int(Int64(index)),
+                        "item_count": .int(Int64(normalizedParams.count)),
+                    ]
+                )
+                presentInvalidWidgetCommandAlert()
+                return
+            }
+
+            if let style = WidgetAdditionalPayload(dictionary: params[WidgetAdditionalPayload.payloadKey] as? NSDictionary).gamingWidgetStyle {
+                widgetView.gamingWidgetStyle = style
+            }
+            createdWidgets.append(widgetView)
+        }
+
+        // Phase 3: Commit atomically with a single pre-change undo snapshot.
+        cancelActiveArrangementPanelIfNeeded()
+        cancelActiveGroupInteractions()
+        layoutUndoManager.recordBeforeChange(captureLayoutSnapshot(actionName: "batchAddWidgets"))
+
+        let canvasBounds = effectiveEditorCanvasBounds
+        let initialSeedCenter = CGPoint(x: canvasBounds.midX, y: canvasBounds.midY)
+
+        for widgetView in createdWidgets {
+            view.insertSubview(widgetView, belowSubview: widgetPanelStack)
+            widgetView.isHidden = true
+            widgetView.sequence = widgetView.getAvailableSequence()
+            OnScreenWidgetView.set(widget: widgetView, for: widgetView.sequence)
+            widgetView.editorLayoutBounds = editorWidgetLayoutBounds
+            widgetView.layoutUpdateDelegate = self
+            widgetView.translatesAutoresizingMaskIntoConstraints = false
+            widgetView.sizeReference = getCurrentWidgetSizeReference().rawValue
+            onScreenWidgetViews.add(widgetView)
+            widgetView.setLocation(position: initialSeedCenter)
+            widgetView.resizeWidgetView()
+            let compFactor = widgetView.componentSizeFactor
+            widgetView.componentSizeFactor = compFactor
+            widgetView.setVibration(style: Int(UIImpactFeedbackGenerator.FeedbackStyle.light.rawValue))
+        }
+
+        let initialGeometries = createdWidgets.map { widget in
+            LayoutItemGeometry(center: widget.storedCenter, size: widget.bounds.size, angle: 0)
+        }
+        let arranged = LayoutArrangement.initial(initialGeometries, in: canvasBounds, arrangement: arrangement)
+        let appliedGeometries = arranged.count == createdWidgets.count ? arranged : initialGeometries
+
+        let assignedGroupID: String? = (grouped && createdWidgets.count >= 2) ? UUID().uuidString : nil
+
+        for (index, widget) in createdWidgets.enumerated() {
+            let geo = appliedGeometries[index]
+            if abs(geo.size.width - widget.bounds.width) > 0.25 || abs(geo.size.height - widget.bounds.height) > 0.25 {
+                widget.applyProportionalSize(geo.size, preserveCenter: geo.center)
+            }
+            syncWidgetPositionConstraints(widget, center: geo.center)
+            widget.initialCenter = geo.center
+            widget.layoutChanges = [geo.center]
+            widget.layoutRotationDegrees = normalizedRotationDegrees(geo.angle)
+            widget.layoutGroupID = assignedGroupID
+            widget.isBeingResized = false
+            widget.isHidden = false
+        }
+
+        hasSavedSinceLastWidgetReload = false
+
+        if createdWidgets.count == 1 {
+            applySelectionTarget(.widget(createdWidgets[0]), openDetailPanel: false)
+        } else if let assignedGroupID {
+            selectGroup(withID: assignedGroupID)
+        } else {
+            enterMultiSelectMode(initialTargets: createdWidgets.map { .widget($0) })
+        }
+
+        updateUndoButtonState()
+        refreshSelectionOverlay()
+        refreshGroupActionBar()
+
+        AppLogger.shared.info(
+            .layoutEditor,
+            event: "layout.batch.created",
+            "Created batch widgets from picker preset",
+            fields: [
+                "count": .int(Int64(createdWidgets.count)),
+                "grouped": .bool(assignedGroupID != nil),
+                "arrangement": .string(arrangement),
+            ]
+        )
+    }
+
+    // MARK: LayoutArrangementPanel Integration
+
+    private func openArrangementPanel(for targets: [EditorSelectionTarget]) {
+        guard presentationMode.allowsEditingChrome, !layoutEditorOnboardingActive else { return }
+        let liveTargets = targets.filter { $0.isVisible(in: view) }
+        guard liveTargets.count >= 2 else { return }
+
+        cancelActiveArrangementPanelIfNeeded()
+        cancelActiveGroupInteractions()
+        quickActionBar.hide(animated: false)
+        widgetPanelStack.isHidden = true
+        layoutOSC.hideGuidelines()
+        groupActionBar.isHidden = true
+
+        let preSnapshot = captureLayoutSnapshot(actionName: "arrange")
+        let baselines: [ArrangementTargetBaseline] = liveTargets.map { target in
+            let geometry = LayoutItemGeometry(
+                center: target.centerInHostView,
+                size: target.unrotatedSize,
+                angle: target.layoutRotationDegrees
+            )
+            switch target {
+            case .widget(let w):
+                return ArrangementTargetBaseline(
+                    target: target,
+                    initialGeometry: geometry,
+                    widgetWidthFactor: w.denormalizedWidthFactor,
+                    widgetHeightFactor: w.denormalizedHeightFactor,
+                    widgetComponentFactor: w.denormalizedComponentSizeFactor,
+                    legacySizeFactor: 1.0
+                )
+            case .legacyLayer(let layer):
+                return ArrangementTargetBaseline(
+                    target: target,
+                    initialGeometry: geometry,
+                    widgetWidthFactor: 1.0,
+                    widgetHeightFactor: 1.0,
+                    widgetComponentFactor: 1.0,
+                    legacySizeFactor: OnScreenControls.getControllerLayerSizeFactor(layer)
+                )
+            case .none:
+                return ArrangementTargetBaseline(
+                    target: target,
+                    initialGeometry: geometry,
+                    widgetWidthFactor: 1.0,
+                    widgetHeightFactor: 1.0,
+                    widgetComponentFactor: 1.0,
+                    legacySizeFactor: 1.0
+                )
+            }
+        }
+
+        let items = baselines.map(\.initialGeometry)
+        let labels = baselines.map { $0.target.displayLabel }
+        let canvasBounds = effectiveEditorCanvasBounds
+
+        let panel = LayoutArrangementPanel(
+            frame: view.bounds,
+            items: items,
+            labels: labels,
+            layoutBounds: canvasBounds,
+            onPreview: { [weak self] previewGeometries in
+                guard let self, let session = self.activeArrangementSession else { return }
+                self.applyArrangementPreviewGeometry(previewGeometries, baselines: session.baselines)
+            },
+            onFinish: { [weak self] confirmed in
+                self?.finishArrangementSession(confirmed: confirmed)
+            }
+        )
+        panel.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        activeArrangementSession = ActiveArrangementSession(
+            panel: panel,
+            baselines: baselines,
+            preSnapshot: preSnapshot
+        )
+        view.addSubview(panel)
+        view.bringSubviewToFront(panel)
+
+        AppLogger.shared.info(
+            .layoutGeometry,
+            event: "layout.arrangement.opened",
+            "Opened layout arrangement panel",
+            fields: ["item_count": .int(Int64(baselines.count))]
+        )
+    }
+
+    private func applyArrangementPreviewGeometry(
+        _ geometries: [LayoutItemGeometry],
+        baselines: [ArrangementTargetBaseline]
+    ) {
+        guard geometries.count == baselines.count else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (geo, baseline) in zip(geometries, baselines) {
+            applyTargetGeometryWithoutHistory(geo, baseline: baseline)
+        }
+        CATransaction.commit()
+        refreshSelectionOverlay()
+    }
+
+    private func finishArrangementSession(confirmed: Bool) {
+        guard let session = activeArrangementSession else { return }
+        activeArrangementSession = nil
+        session.panel.removeFromSuperview()
+
+        for baseline in session.baselines {
+            if case .widget(let w) = baseline.target {
+                w.isBeingResized = false
+            }
+        }
+
+        if confirmed {
+            let afterSnapshot = captureLayoutSnapshot(actionName: "arrange")
+            let recorded = layoutUndoManager.recordIfChanged(before: session.preSnapshot, after: afterSnapshot)
+            if recorded {
+                hasSavedSinceLastWidgetReload = false
+            }
+            AppLogger.shared.info(
+                .layoutGeometry,
+                event: "layout.arrangement.confirmed",
+                "Confirmed layout arrangement changes",
+                fields: [
+                    "item_count": .int(Int64(session.baselines.count)),
+                    "changed": .bool(recorded),
+                ]
+            )
+        } else {
+            restoreArrangementBaselines(session.baselines)
+            AppLogger.shared.debug(
+                .layoutGeometry,
+                event: "layout.arrangement.cancelled",
+                "Cancelled layout arrangement and restored pre-preview geometry",
+                fields: ["item_count": .int(Int64(session.baselines.count))]
+            )
+        }
+
+        updateUndoButtonState()
+        refreshSelectionOverlay()
+        refreshGroupActionBar()
+    }
+
+    private func cancelActiveArrangementPanelIfNeeded() {
+        guard activeArrangementSession != nil else { return }
+        finishArrangementSession(confirmed: false)
+    }
+
+    private func restoreArrangementBaselines(_ baselines: [ArrangementTargetBaseline]) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for baseline in baselines {
+            switch baseline.target {
+            case .widget(let w):
+                let sizeChanged = abs(w.bounds.width - baseline.initialGeometry.size.width) > 0.25
+                    || abs(w.bounds.height - baseline.initialGeometry.size.height) > 0.25
+                if sizeChanged {
+                    w.translatesAutoresizingMaskIntoConstraints = true
+                    w.widthFactor = baseline.widgetWidthFactor
+                    w.heightFactor = baseline.widgetHeightFactor
+                    if w.hasComponent {
+                        w.componentSizeFactor = baseline.widgetComponentFactor
+                    }
+                }
+                syncWidgetPositionConstraints(w, center: baseline.initialGeometry.center)
+                w.layoutRotationDegrees = normalizedRotationDegrees(baseline.initialGeometry.angle)
+                w.isBeingResized = false
+            case .legacyLayer(let layer):
+                let currentFactor = OnScreenControls.getControllerLayerSizeFactor(layer)
+                if abs(currentFactor - baseline.legacySizeFactor) > 0.001 {
+                    layoutOSC.resizeControllerLayer(with: layer, and: baseline.legacySizeFactor)
+                }
+                layer.position = baseline.initialGeometry.center
+                layer.layoutRotationDegrees = normalizedRotationDegrees(baseline.initialGeometry.angle)
+            case .none:
+                break
+            }
+        }
+        CATransaction.commit()
+    }
+
+    // MARK: Preview-Safe Geometry & Constraint Helpers (Zero History Pollution)
+
+    /// Syncs a widget's `storedCenter`, `center`, and superview constraints without appending to
+    /// `layoutChanges` or mutating `initialCenter`, and safely removes stale leading/top constraints
+    /// that break under rotation transforms.
+    private func syncWidgetPositionConstraints(_ widget: OnScreenWidgetView, center targetCenter: CGPoint) {
+        if let parent = widget.superview {
+            let staleConstraints = parent.constraints.filter { constraint in
+                guard constraint.firstItem as? UIView === widget,
+                      constraint.secondItem as? UIView === parent else {
+                    return false
+                }
+                switch constraint.firstAttribute {
+                case .leading, .left, .top, .centerX, .centerY:
+                    return true
+                default:
+                    return false
+                }
+            }
+            if !staleConstraints.isEmpty {
+                NSLayoutConstraint.deactivate(staleConstraints)
+            }
+        }
+        widget.translatesAutoresizingMaskIntoConstraints = true
+        widget.storedCenter = targetCenter
+        widget.center = targetCenter
+    }
+
+    private func applyTargetPositionWithoutHistory(_ target: EditorSelectionTarget, center targetCenter: CGPoint) {
+        switch target {
+        case .widget(let w):
+            syncWidgetPositionConstraints(w, center: targetCenter)
+        case .legacyLayer(let layer):
+            layer.position = targetCenter
+        case .none:
+            break
+        }
+    }
+
+    private func applyTargetGeometryWithoutHistory(
+        _ geometry: LayoutItemGeometry,
+        baseline: ArrangementTargetBaseline
+    ) {
+        let minFactor = min(0.25, CGFloat(widgetSizeSlider?.minimumValue ?? 0.3))
+        let maxFactor = max(3.0, CGFloat(widgetSizeSlider?.maximumValue ?? 2.5))
+
+        switch baseline.target {
+        case .widget(let w):
+            let currentSize = w.bounds.size
+            let targetWidth = max(16, geometry.size.width)
+            let targetHeight = max(16, geometry.size.height)
+            if abs(targetWidth - currentSize.width) > 0.25 || abs(targetHeight - currentSize.height) > 0.25 {
+                let baselines = w.effectiveBaselineSizes()
+                let clampedSize = CGSize(
+                    width: min(max(targetWidth, baselines.width * minFactor), baselines.width * maxFactor),
+                    height: min(max(targetHeight, baselines.height * minFactor), baselines.height * maxFactor)
+                )
+                w.applyProportionalSize(clampedSize, preserveCenter: geometry.center)
+                if w.hasComponent, baseline.initialGeometry.size.width > 0 {
+                    let scale = clampedSize.width / baseline.initialGeometry.size.width
+                    let compMin = CGFloat(componentSizeSlider?.minimumValue ?? 0.5)
+                    let compMax = CGFloat(componentSizeSlider?.maximumValue ?? 5.0)
+                    w.componentSizeFactor = min(max(baseline.widgetComponentFactor * scale, compMin), compMax)
+                }
+            }
+            syncWidgetPositionConstraints(w, center: geometry.center)
+            w.layoutRotationDegrees = normalizedRotationDegrees(geometry.angle)
+
+        case .legacyLayer(let layer):
+            let initWidth = baseline.initialGeometry.size.width
+            if initWidth > 0, abs(geometry.size.width - layer.bounds.width) > 0.25 || layer === layoutOSC?._dPadBackground {
+                let scale = max(0.1, geometry.size.width / initWidth)
+                let newFactor = min(max(baseline.legacySizeFactor * scale, minFactor), maxFactor)
+                if abs(newFactor - OnScreenControls.getControllerLayerSizeFactor(layer)) > 0.002 {
+                    layoutOSC.resizeControllerLayer(with: layer, and: newFactor)
+                }
+            }
+            layer.position = geometry.center
+            layer.layoutRotationDegrees = normalizedRotationDegrees(geometry.angle)
+
+        case .none:
+            break
+        }
+    }
+
+    // MARK: Group Drag, Multi-Pinch & Temporary State Cleanup
+
+    private func eligibleGroupDragTargets(for target: EditorSelectionTarget) -> [EditorSelectionTarget]? {
+        guard !layoutEditorOnboardingActive else { return nil }
+        if selectionController.isMultiSelectMode {
+            let visible = selectionController.selectedTargets.filter { $0.isVisible(in: view) }
+            if visible.count >= 2 && visible.contains(target) {
+                return visible
+            }
+            return nil
+        }
+        guard let gid = target.layoutGroupID else { return nil }
+        if selectionController.focusedSingleMemberGroupID == gid {
+            return nil
+        }
+        let members = visibleGroupMembers(forGroupID: gid)
+        guard members.count >= 2 else { return nil }
+        if selectionController.activeGroupID != gid {
+            selectGroup(withID: gid)
+        }
+        return members
+    }
+
+    private func beginGroupDragSession(
+        anchorTarget: EditorSelectionTarget,
+        touchLocation: CGPoint,
+        targets: [EditorSelectionTarget]
+    ) {
+        let liveTargets = targets.filter { $0.isVisible(in: view) }
+        let memberCenters = liveTargets.map { (target: $0, center: $0.centerInHostView) }
+        var unionRect = CGRect.null
+        for target in liveTargets {
+            let rect = target.frame(in: view)
+            if !rect.isEmpty {
+                unionRect = unionRect.isNull ? rect : unionRect.union(rect)
+            }
+        }
+        if unionRect.isNull {
+            unionRect = CGRect(origin: anchorTarget.centerInHostView, size: .zero)
+        }
+        activeGroupDragSession = ActiveGroupDragSession(
+            anchorTarget: anchorTarget,
+            initialAnchorCenter: anchorTarget.centerInHostView,
+            initialTouchLocation: touchLocation,
+            memberInitialCenters: memberCenters,
+            initialGroupBounds: unionRect,
+            didMove: false
+        )
+    }
+
+    private func clampedGroupDragDelta(_ rawDelta: CGVector, for session: ActiveGroupDragSession) -> CGVector {
+        let bounds = view.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return rawDelta }
+        var minDx = -CGFloat.greatestFiniteMagnitude
+        var maxDx = CGFloat.greatestFiniteMagnitude
+        var minDy = -CGFloat.greatestFiniteMagnitude
+        var maxDy = CGFloat.greatestFiniteMagnitude
+        for entry in session.memberInitialCenters {
+            minDx = max(minDx, bounds.minX - entry.center.x)
+            maxDx = min(maxDx, bounds.maxX - entry.center.x)
+            minDy = max(minDy, bounds.minY - entry.center.y)
+            maxDy = min(maxDy, bounds.maxY - entry.center.y)
+        }
+        let dx = minDx <= maxDx ? min(max(rawDelta.dx, minDx), maxDx) : rawDelta.dx
+        let dy = minDy <= maxDy ? min(max(rawDelta.dy, minDy), maxDy) : rawDelta.dy
+        return CGVector(dx: dx, dy: dy)
+    }
+
+    private func applyGroupDragDelta(
+        _ delta: CGVector,
+        session: ActiveGroupDragSession,
+        skipAnchor: Bool
+    ) {
+        let folderBulkMovedSequences: Set<Int16> = {
+            if case .widget(let anchorWidget) = session.anchorTarget,
+               anchorWidget.isFolder, anchorWidget.bulkMoveEnabled {
+                return anchorWidget.sequenceSet
+            }
+            return []
+        }()
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for entry in session.memberInitialCenters {
+            if skipAnchor && entry.target == session.anchorTarget {
+                continue
+            }
+            if case .widget(let w) = entry.target, folderBulkMovedSequences.contains(w.sequence) {
+                continue
+            }
+            let nextCenter = CGPoint(x: entry.center.x + delta.dx, y: entry.center.y + delta.dy)
+            applyTargetPositionWithoutHistory(entry.target, center: nextCenter)
+        }
+        CATransaction.commit()
+    }
+
+    private func snapPeerRects(excluding excludedTargets: Set<EditorSelectionTarget>) -> [NSValue] {
+        var peers: [NSValue] = []
+        for subview in view.subviews {
+            guard let widget = subview as? OnScreenWidgetView, !widget.isHidden else { continue }
+            if excludedTargets.contains(.widget(widget)) { continue }
+            peers.append(NSValue(cgRect: widget.convert(widget.bounds, to: view)))
+        }
+        for layer in WidgetSelectionController.selectableLegacyLayers(from: layoutOSC, in: view) {
+            if excludedTargets.contains(.legacyLayer(layer)) { continue }
+            peers.append(NSValue(cgRect: layer.convert(layer.bounds, to: view.layer)))
+        }
+        return peers
+    }
+
+    private func makeMultiPinchSession(for targets: [EditorSelectionTarget]) -> ActiveMultiPinchSession? {
+        guard targets.count >= 2 else { return nil }
+        let minFactor = CGFloat(widgetSizeSlider?.minimumValue ?? 0.3)
+        let maxFactor = CGFloat(widgetSizeSlider?.maximumValue ?? 2.5)
+
+        var sumX: CGFloat = 0
+        var sumY: CGFloat = 0
+        var baselines: [MultiPinchMemberBaseline] = []
+        var sharedMinScale: CGFloat = 0.2
+        var sharedMaxScale: CGFloat = 4.0
+
+        for target in targets {
+            let center = target.centerInHostView
+            let size = target.unrotatedSize
+            guard size.width > 0, size.height > 0 else { continue }
+            sumX += center.x
+            sumY += center.y
+
+            switch target {
+            case .widget(let w):
+                let base = w.effectiveBaselineSizes()
+                let curFactorW = base.width > 0 ? size.width / base.width : 1.0
+                let curFactorH = base.height > 0 ? size.height / base.height : 1.0
+                let memberMin = max(minFactor / max(curFactorW, 0.01), minFactor / max(curFactorH, 0.01))
+                let memberMax = min(maxFactor / max(curFactorW, 0.01), maxFactor / max(curFactorH, 0.01))
+                sharedMinScale = max(sharedMinScale, memberMin)
+                sharedMaxScale = min(sharedMaxScale, memberMax)
+                baselines.append(MultiPinchMemberBaseline(
+                    target: target,
+                    initialCenter: center,
+                    initialSize: size,
+                    initialAspectRatio: size.width / size.height,
+                    initialComponentFactor: w.denormalizedComponentSizeFactor,
+                    initialLegacySizeFactor: 1.0,
+                    minScale: memberMin,
+                    maxScale: memberMax
+                ))
+            case .legacyLayer(let layer):
+                let curFactor = max(0.05, OnScreenControls.getControllerLayerSizeFactor(layer))
+                let memberMin = minFactor / curFactor
+                let memberMax = maxFactor / curFactor
+                sharedMinScale = max(sharedMinScale, memberMin)
+                sharedMaxScale = min(sharedMaxScale, memberMax)
+                baselines.append(MultiPinchMemberBaseline(
+                    target: target,
+                    initialCenter: center,
+                    initialSize: size,
+                    initialAspectRatio: size.width / size.height,
+                    initialComponentFactor: 1.0,
+                    initialLegacySizeFactor: curFactor,
+                    minScale: memberMin,
+                    maxScale: memberMax
+                ))
+            case .none:
+                break
+            }
+        }
+
+        guard baselines.count >= 2 else { return nil }
+        let centroid = CGPoint(x: sumX / CGFloat(baselines.count), y: sumY / CGFloat(baselines.count))
+        let resolvedMin = min(sharedMinScale, sharedMaxScale)
+        let resolvedMax = max(sharedMinScale, sharedMaxScale)
+        return ActiveMultiPinchSession(
+            centroid: centroid,
+            members: baselines,
+            minScale: resolvedMin,
+            maxScale: resolvedMax
+        )
+    }
+
+    private func applyMultiPinchScale(_ rawScale: CGFloat, session: ActiveMultiPinchSession) {
+        let scale = min(max(rawScale, session.minScale), session.maxScale)
+        let bounds = view.bounds
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for member in session.members {
+            let rawCenter = CGPoint(
+                x: session.centroid.x + (member.initialCenter.x - session.centroid.x) * scale,
+                y: session.centroid.y + (member.initialCenter.y - session.centroid.y) * scale
+            )
+            let clampedCenter = CGPoint(
+                x: bounds.width > 0 ? min(max(rawCenter.x, bounds.minX), bounds.maxX) : rawCenter.x,
+                y: bounds.height > 0 ? min(max(rawCenter.y, bounds.minY), bounds.maxY) : rawCenter.y
+            )
+            let targetSize = CGSize(
+                width: max(16, member.initialSize.width * scale),
+                height: max(16, member.initialSize.height * scale)
+            )
+            switch member.target {
+            case .widget(let w):
+                w.applyProportionalSize(targetSize, preserveCenter: clampedCenter)
+                syncWidgetPositionConstraints(w, center: clampedCenter)
+                if w.hasComponent {
+                    let compMin = CGFloat(componentSizeSlider?.minimumValue ?? 0.5)
+                    let compMax = CGFloat(componentSizeSlider?.maximumValue ?? 5.0)
+                    w.componentSizeFactor = min(max(member.initialComponentFactor * scale, compMin), compMax)
+                }
+            case .legacyLayer(let layer):
+                let minFactor = CGFloat(widgetSizeSlider?.minimumValue ?? 0.3)
+                let maxFactor = CGFloat(widgetSizeSlider?.maximumValue ?? 2.5)
+                let newFactor = min(max(member.initialLegacySizeFactor * scale, minFactor), maxFactor)
+                layoutOSC.resizeControllerLayer(with: layer, and: newFactor)
+                layer.position = clampedCenter
+            case .none:
+                break
+            }
+        }
+        CATransaction.commit()
+    }
+
+    private func cancelActiveGroupInteractions() {
+        activeGroupDragSession = nil
+        if let multiSession = activeMultiPinchSession {
+            for member in multiSession.members {
+                if case .widget(let w) = member.target {
+                    w.isBeingResized = false
+                }
+            }
+            activeMultiPinchSession = nil
+        }
+        marqueeStartPoint = nil
+        marqueeCurrentRect = nil
+        marqueeBaseSelection = []
+    }
+
+    private func resetTemporaryGroupAndMultiSelectionState(rollbackArrangement: Bool) {
+        if rollbackArrangement {
+            cancelActiveArrangementPanelIfNeeded()
+        } else if let session = activeArrangementSession {
+            session.panel.removeFromSuperview()
+            activeArrangementSession = nil
+        }
+        cancelActiveGroupInteractions()
+        selectionController.clearSelection(exitMultiSelect: true)
+        if isViewLoaded {
+            refreshGroupActionBar()
+            refreshSelectionOverlay()
+        }
+    }
+
+    private func currentSelectionBoundingRect() -> CGRect? {
+        let targets = currentEffectiveSelectedTargets()
+        guard !targets.isEmpty else { return nil }
+        var unionRect = CGRect.null
+        for target in targets {
+            let rect = target.frame(in: view)
+            if !rect.isEmpty {
+                unionRect = unionRect.isNull ? rect : unionRect.union(rect)
+            }
+        }
+        return unionRect.isNull ? nil : unionRect
+    }
+
+    private func toolbarBottomInView() -> CGFloat {
+        guard isViewLoaded, let toolbarRootView, !toolbarRootView.isHidden, !isToolbarHidden else {
+            return view.safeAreaInsets.top
+        }
+        return toolbarRootView.convert(toolbarRootView.bounds, to: view).maxY
+    }
+
+    private func refreshGroupActionBar() {
+        guard isViewLoaded else { return }
+        guard presentationMode.allowsEditingChrome,
+              !layoutEditorOnboardingActive,
+              activeArrangementSession == nil else {
+            groupActionBar.apply(mode: .hidden, in: view)
+            return
+        }
+
+        let selectionRect = currentSelectionBoundingRect()
+        let toolbarBottom = toolbarBottomInView()
+
+        if selectionController.isMultiSelectMode {
+            let targets = currentEffectiveSelectedTargets()
+            let distinctGroups = Set(targets.compactMap(\.layoutGroupID))
+            let hasAnyGrouped = !distinctGroups.isEmpty
+            let isAlreadySingleCompleteGroup: Bool = {
+                guard distinctGroups.count == 1, let gid = distinctGroups.first else { return false }
+                let members = visibleGroupMembers(forGroupID: gid)
+                return members.count == targets.count && targets.count >= 2
+            }()
+            let canGroup = targets.count >= 2 && !isAlreadySingleCompleteGroup
+            let isRegroup = canGroup && hasAnyGrouped
+            let canSwapABXY = LayoutABXYSwapHelper.matchedTargets(in: targets) != nil
+            groupActionBar.apply(
+                mode: .multiSelect(
+                    count: targets.count,
+                    canGroup: canGroup,
+                    isRegroup: isRegroup,
+                    canUngroup: hasAnyGrouped,
+                    canArrange: targets.count >= 2,
+                    canSwapABXY: canSwapABXY
+                ),
+                in: view,
+                avoidingSelectionRect: selectionRect,
+                toolbarBottomY: toolbarBottom
+            )
+            view.bringSubviewToFront(groupActionBar)
+            return
+        }
+
+        if let gid = selectionController.activeGroupID {
+            let members = visibleGroupMembers(forGroupID: gid)
+            if members.count >= 2 {
+                let canSwapABXY = LayoutABXYSwapHelper.matchedTargets(in: members) != nil
+                groupActionBar.apply(
+                    mode: .groupSelected(count: members.count, canSwapABXY: canSwapABXY),
+                    in: view,
+                    avoidingSelectionRect: selectionRect,
+                    toolbarBottomY: toolbarBottom
+                )
+                view.bringSubviewToFront(groupActionBar)
+                return
+            }
+        }
+
+        if let focusedGID = selectionController.focusedSingleMemberGroupID,
+           selectionController.selectedTarget != .none {
+            let members = visibleGroupMembers(forGroupID: focusedGID)
+            if members.count >= 2 {
+                groupActionBar.apply(
+                    mode: .singleMemberInGroup(groupCount: members.count),
+                    in: view,
+                    avoidingSelectionRect: selectionRect,
+                    toolbarBottomY: toolbarBottom
+                )
+                view.bringSubviewToFront(groupActionBar)
+                return
+            }
+        }
+
+        groupActionBar.apply(
+            mode: .idlePill,
+            in: view,
+            avoidingSelectionRect: nil,
+            toolbarBottomY: toolbarBottom
+        )
+        view.bringSubviewToFront(groupActionBar)
+    }
+
+    private func repositionGroupActionBar() {
+        guard isViewLoaded, !groupActionBar.isHidden else { return }
+        groupActionBar.reposition(
+            in: view,
+            avoidingSelectionRect: currentSelectionBoundingRect(),
+            toolbarBottomY: toolbarBottomInView()
+        )
+    }
+
     deinit {
         bulkEditStacks = nil
     }
@@ -4664,6 +6307,17 @@ extension LayoutOnScreenControlsViewController: WidgetQuickActionBarDelegate {
         bar.hide(animated: true)
         detailPanelExplicitlyOpen = true
         applySelectionTarget(selectionController.selectedTarget, openDetailPanel: true)
+    }
+
+    func quickActionBarDidTapMultiSelect(_ bar: WidgetQuickActionBar) {
+        bar.hide(animated: true)
+        let seed: [EditorSelectionTarget]
+        if selectionController.selectedTarget != .none {
+            seed = [selectionController.selectedTarget]
+        } else {
+            seed = currentEffectiveSelectedTargets()
+        }
+        enterMultiSelectMode(initialTargets: seed)
     }
 
     func quickActionBarDidBeginAlphaChange(_ bar: WidgetQuickActionBar) {
@@ -4704,10 +6358,64 @@ extension LayoutOnScreenControlsViewController: WidgetQuickActionBarDelegate {
     }
 }
 
+extension LayoutOnScreenControlsViewController: LayoutGroupActionBarDelegate {
+    func groupActionBarDidTapEnterMultiSelect(_ bar: LayoutGroupActionBar) {
+        let initialTargets = currentEffectiveSelectedTargets()
+        enterMultiSelectMode(initialTargets: initialTargets)
+    }
+
+    func groupActionBarDidTapExitMultiSelect(_ bar: LayoutGroupActionBar) {
+        exitMultiSelectMode()
+    }
+
+    func groupActionBarDidTapGroup(_ bar: LayoutGroupActionBar) {
+        groupSelectedTargets()
+    }
+
+    func groupActionBarDidTapUngroup(_ bar: LayoutGroupActionBar) {
+        ungroupCurrentSelection()
+    }
+
+    func groupActionBarDidTapArrange(_ bar: LayoutGroupActionBar) {
+        openArrangementPanel(for: currentEffectiveSelectedTargets())
+    }
+
+    func groupActionBarDidTapSwapABXY(_ bar: LayoutGroupActionBar) {
+        swapABXYForCurrentSelection()
+    }
+
+    func groupActionBarDidTapEditSingleMember(_ bar: LayoutGroupActionBar) {
+        guard let gid = selectionController.activeGroupID else { return }
+        let members = visibleGroupMembers(forGroupID: gid)
+        guard let primary = members.first else { return }
+        applySelectionTarget(primary, openDetailPanel: false, focusedFromGroupID: gid)
+    }
+
+    func groupActionBarDidTapSelectGroup(_ bar: LayoutGroupActionBar) {
+        guard let gid = selectionController.focusedSingleMemberGroupID
+            ?? selectionController.selectedTarget.layoutGroupID else { return }
+        selectGroup(withID: gid)
+    }
+
+    func groupActionBarDidTapDeleteSelection(_ bar: LayoutGroupActionBar) {
+        deleteSelectedTarget()
+    }
+
+    func groupActionBarDidTapDismissGroup(_ bar: LayoutGroupActionBar) {
+        applySelectionTarget(.none, openDetailPanel: false)
+    }
+}
+
 extension LayoutOnScreenControlsViewController: UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if activeArrangementSession != nil {
+            return false
+        }
         let loc = touch.location(in: view)
         if !quickActionBar.isHidden, quickActionBar.frame.contains(loc) {
+            return false
+        }
+        if !groupActionBar.isHidden, groupActionBar.frame.contains(loc) {
             return false
         }
         if !toolbarRootView.isHidden, toolbarRootView.convert(toolbarRootView.bounds, to: view).contains(loc) {
@@ -4800,7 +6508,9 @@ extension LayoutOnScreenControlsViewController: LayoutEditorOnboardingGeometryPr
 
     func layoutEditorOnboardingSetActive(_ active: Bool) {
         layoutEditorOnboardingActive = active
-        if !active {
+        if active {
+            resetTemporaryGroupAndMultiSelectionState(rollbackArrangement: true)
+        } else {
             if let widget = onboardingCreatedWidget, let session = onboardingDragSession {
                 restoreOnboardingDrag(widget, snapshot: session.snapshot)
             }
@@ -4811,6 +6521,7 @@ extension LayoutOnScreenControlsViewController: LayoutEditorOnboardingGeometryPr
             saveConfirmationGeneration &+= 1
             onboardingSaveAlert = nil
             layoutEditorOnboarding = nil
+            refreshGroupActionBar()
         }
         widgetPanelStack.backgroundColor = widgetPanelBackgroundColor
     }

@@ -89,10 +89,11 @@
     if([self.OSCButtonLayerPool containsObject:self._upButton]){
         [self.OSCButtonLayerPool addObject:self._dPadBackground];
         self._dPadBackground.name = @"dPad";
+        self._dPadBackground.layoutRotationDegrees = 0;
         self._dPadBackground.frame = CGRectMake(self.D_PAD_CENTER_X,
                                                 self.D_PAD_CENTER_Y,
-                                                self._leftButton.frame.size.width * 2 + BUTTON_DIST,
-                                                self._leftButton.frame.size.width * 2 + BUTTON_DIST);
+                                                self._leftButton.bounds.size.width * 2 + BUTTON_DIST,
+                                                self._leftButton.bounds.size.width * 2 + BUTTON_DIST);
         self._dPadBackground.position = CGPointMake(self.D_PAD_CENTER_X, self.D_PAD_CENTER_Y);    // since dPadBackground's dimensions have change after settings its width and height you need to reset its position again here
         [self.OSCButtonLayerPool addObject:self._dPadBackground];
         [_view.layer addSublayer:self._dPadBackground];

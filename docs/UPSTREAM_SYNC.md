@@ -62,6 +62,8 @@
 
 ### 2.2 布局编辑器与配置管理
 
+合并上游布局修改时，检查 `WidgetPickerView` 的批量创建入口仅供布局编辑器使用。保留 `LayoutArrangement`、`LayoutArrangementPanel` 和 `LayoutGroupActionBar` 的临时预览与单次撤销语义。自定义控件和旧版图层都通过 `OnScreenButtonState` 保存可选的 `layoutGroupID` 和默认值为零的 `layoutRotationDegrees`。分组独立于文件夹层级，不可嵌套。框选范围、排列顺序和镜像配对不得写入配置或改变串流时的按键映射。
+
 | 模块 / 能力 | 关键文件 | 必须保护的约束与行为 |
 | --- | --- | --- |
 | **可配置网格与统一对齐辅助线** | `VoidLink/LayoutEditor/GridSnapEngine.swift`、`VoidLink/Input/CustomOSC/LayoutOnScreenControls.{h,m}`、`LayoutOnScreenControlsViewController.swift` | 保持画布相对坐标系网格叠加、中心/边缘/尺寸吸附、滞回防抖、触觉防高频、保留初始按下偏移以及不自动改写已有组件位置。 |

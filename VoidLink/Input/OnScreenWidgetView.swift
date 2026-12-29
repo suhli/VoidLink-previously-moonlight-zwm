@@ -674,6 +674,50 @@ protocol MagnifierOnboardingProbe: AnyObject {
     @objc public var shape: String = "default"
     @objc public var storedCenter: CGPoint = .zero // location from persisted data
     @objc public var initialCenter: CGPoint = .zero // location from persisted data
+    @objc public var layoutGroupID: String? = nil {
+        didSet {
+            let normalized = OnScreenButtonState.normalizedLayoutGroupID(layoutGroupID)
+            if layoutGroupID != normalized {
+                layoutGroupID = normalized
+            }
+        }
+    }
+    @objc public var layoutRotationDegrees: CGFloat = 0 {
+        didSet {
+            let normalized = OnScreenButtonState.normalizedLayoutRotationDegrees(layoutRotationDegrees)
+            if layoutRotationDegrees != normalized || (normalized == 0 && layoutRotationDegrees.sign == .minus) {
+                layoutRotationDegrees = normalized
+            }
+            applyLayoutTransform()
+        }
+    }
+    var layoutRotationRadians: CGFloat {
+        layoutRotationDegrees * .pi / 180.0
+    }
+    var layoutAffineTransform: CGAffineTransform {
+        layoutRotationDegrees == 0 ? .identity : CGAffineTransform(rotationAngle: layoutRotationRadians)
+    }
+    func applyLayoutTransform() {
+        guard !autoDockIsDocked else { return }
+        let target = layoutAffineTransform
+        if transform != target {
+            transform = target
+        }
+    }
+    nonisolated static func rotateVectorToScreenSpace(_ vector: CGVector, degrees: CGFloat) -> CGVector {
+        let normalized = OnScreenButtonState.normalizedLayoutRotationDegrees(degrees)
+        guard normalized != 0 else { return vector }
+        let radians = normalized * .pi / 180.0
+        let cosAngle = cos(radians)
+        let sinAngle = sin(radians)
+        return CGVector(
+            dx: vector.dx * cosAngle - vector.dy * sinAngle,
+            dy: vector.dx * sinAngle + vector.dy * cosAngle
+        )
+    }
+    nonisolated static func rotateVectorToLocalSpace(_ vector: CGVector, degrees: CGFloat) -> CGVector {
+        rotateVectorToScreenSpace(vector, degrees: -degrees)
+    }
     @objc public var layoutChanges: [CGPoint] = []
     @objc public var mouseButtonAction: MouseButtonAction = .noClick;
     @objc public var mouseButtonActionDelay: TimeInterval = 0.005;
@@ -1965,7 +2009,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
         // if CommandManager.touchPadCmds.contains(self.keyString) && width == 0 {self.layer.borderWidth = 1}
         if self.shape == "round" {
             //setup round buttons
-            self.layer.cornerRadius = self.frame.width/2
+            self.layer.cornerRadius = self.bounds.width/2
             // self.layer.borderWidth = self.borderWidth
             label.minimumScaleFactor = 0.15  // Adjust the scale factor for oscButtons
         }
@@ -1976,6 +2020,11 @@ protocol MagnifierOnboardingProbe: AnyObject {
               sizeReferenceViewportBounds.width > 0 else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+
+        let shouldReapplyTransform = !autoDockIsDocked
+        if transform != .identity {
+            transform = .identity
+        }
         
         // To resize the button, we must set this to false temporarily
         translatesAutoresizingMaskIntoConstraints = false
@@ -2000,6 +2049,9 @@ protocol MagnifierOnboardingProbe: AnyObject {
         // Re-setup widgetView style
         setupView()
         updateMovementThresholdPreview()
+        if shouldReapplyTransform {
+            applyLayoutTransform()
+        }
         
         CATransaction.commit()
     }
@@ -2245,8 +2297,13 @@ protocol MagnifierOnboardingProbe: AnyObject {
         updateComponentSize()
         center = targetCenter
         if autoDockIsDocked {
+            if transform != .identity {
+                transform = .identity
+            }
             autoDockApplyTemporarySize()
-            frame = autoDockTargetFrame(in: CGRect(origin: .zero, size: size))
+            let dockedFrame = autoDockTargetFrame(in: CGRect(origin: .zero, size: size))
+            bounds.size = dockedFrame.size
+            center = CGPoint(x: dockedFrame.midX, y: dockedFrame.midY)
             autoDockDockedCenter = center
         }
         layoutIfNeeded()
@@ -2724,7 +2781,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
         
         if self.shape == "round" {
             //setup round buttons
-            self.layer.cornerRadius = self.frame.width/2
+            self.layer.cornerRadius = self.bounds.width/2
             label.minimumScaleFactor = 0.15  // Adjust the scale factor for oscButtons
         }
         if self.shape == "square" || self.shape == "largeSquare" {
@@ -2764,6 +2821,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
         if self.isFolder {
             QUICK_TAP_TIME_INTERVAL = 0.15
         }
+        applyLayoutTransform()
     }
 
     @objc func shouldHideStandardLabel() -> Bool {
@@ -2838,7 +2896,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
         
         let isInWalkMode = hypot(stickOffsetVector.dx, stickOffsetVector.dy) < dWheelWalkModeThreshold
         
-        let angle = atan2(offsetY, offsetX) + .pi/2
+        let angle = atan2(offsetY, offsetX) + .pi/2 - layoutRotationRadians
         let transform = CGAffineTransform(rotationAngle: angle)
         if isInWalkMode {
             self.stickWheelLayerSmall.setAffineTransform(transform)
@@ -4632,17 +4690,30 @@ protocol MagnifierOnboardingProbe: AnyObject {
             self.touchpadDoubleTapMovement.hasMoved = true
         }
         
-        self.deltaX = currentTouchLocation.x - self.latestTouchLocation.x
-        self.deltaY = currentTouchLocation.y - self.latestTouchLocation.y
+        let localDelta = CGVector(
+            dx: currentTouchLocation.x - self.latestTouchLocation.x,
+            dy: currentTouchLocation.y - self.latestTouchLocation.y
+        )
+        let screenDelta = Self.rotateVectorToScreenSpace(localDelta, degrees: layoutRotationDegrees)
+        self.deltaX = screenDelta.dx
+        self.deltaY = screenDelta.dy
         if self.hasInertia && firstTouchMoved {
-            self.inertialScroller.vector = UITouchUtil.vector(of: touch, in: self)
+            self.inertialScroller.vector = Self.rotateVectorToScreenSpace(
+                UITouchUtil.vector(of: touch, in: self),
+                degrees: layoutRotationDegrees
+            )
         }
         
         // touchCenteredOffset = (!self.isStickWheel
         //                      && !(self.isDirectionPad && sensitivityFactorX==0 && sensitivityFactorY==0))
                 
-        self.offsetX = (!touchPointAnchored && widgetType == .touchPad) ? currentTouchLocation.x - self.bounds.midX : currentTouchLocation.x - self.touchBeganLocation.x
-        self.offsetY = (!touchPointAnchored && widgetType == .touchPad) ? currentTouchLocation.y - self.bounds.midY : currentTouchLocation.y - self.touchBeganLocation.y
+        let localOffset = CGVector(
+            dx: (!touchPointAnchored && widgetType == .touchPad) ? currentTouchLocation.x - self.bounds.midX : currentTouchLocation.x - self.touchBeganLocation.x,
+            dy: (!touchPointAnchored && widgetType == .touchPad) ? currentTouchLocation.y - self.bounds.midY : currentTouchLocation.y - self.touchBeganLocation.y
+        )
+        let screenOffset = Self.rotateVectorToScreenSpace(localOffset, degrees: layoutRotationDegrees)
+        self.offsetX = screenOffset.dx
+        self.offsetY = screenOffset.dy
         
         /*
         if hasDisplacementBasedStickPads {
@@ -4798,7 +4869,13 @@ protocol MagnifierOnboardingProbe: AnyObject {
                 var delta = self.deltaY
                 self.weightedDeltaY = 1
                 if delta==0 {self.weightedDeltaY = 0}
-                if delta==0 {delta=self.touchBeganLocation.y-currentLocation.y}
+                if delta==0 {
+                    let localFallback = CGVector(
+                        dx: self.touchBeganLocation.x - currentLocation.x,
+                        dy: self.touchBeganLocation.y - currentLocation.y
+                    )
+                    delta = Self.rotateVectorToScreenSpace(localFallback, degrees: layoutRotationDegrees).dy
+                }
                 delta = delta * CGFloat(copysign(1.0, sensitivityFactorY))
                 if tickFlag == 1, delta != 0 {LiSendScrollEvent(delta > 0 ? -3 : 3)}
                 // self.latestTouchLocation = currentLocation
@@ -4814,7 +4891,10 @@ protocol MagnifierOnboardingProbe: AnyObject {
                 if self.mouseButtonAction == .hovering, firstTouchMoved {
                     mousePointerMoved = false
                     let touchesArr = Array(touches)
-                    let vector = UITouchUtil.midPointVector(between: touchesArr.first, and: touchesArr.last, in: self)
+                    let vector = Self.rotateVectorToScreenSpace(
+                        UITouchUtil.midPointVector(between: touchesArr.first, and: touchesArr.last, in: self),
+                        degrees: layoutRotationDegrees
+                    )
                     self.scrollEventSent = true
                     if abs(vector.dx) > 1.2*abs(vector.dy) {
                         LiSendHighResHScrollEvent(-Int16(vector.dx*5))
@@ -4843,7 +4923,10 @@ protocol MagnifierOnboardingProbe: AnyObject {
         switch currentTouches.count {
         case 1:
             guard let touch = currentTouches.first else { return }
-            var vector = UITouchUtil.vector(of: touch, in: self)
+            var vector = Self.rotateVectorToScreenSpace(
+                UITouchUtil.vector(of: touch, in: self),
+                degrees: layoutRotationDegrees
+            )
             let moveHorizontally = abs(vector.dx) > abs(vector.dy)
             vector = CGVector(dx: moveHorizontally ? vector.dx : 0, dy: moveHorizontally ? 0 : vector.dy)
             let translation = CGVector(
@@ -4855,7 +4938,10 @@ protocol MagnifierOnboardingProbe: AnyObject {
         case 2:
             let touch1 = currentTouches[0]
             let touch2 = currentTouches[1]
-            let translationVector = UITouchUtil.midPointVector(between: touch1, and: touch2, in: self)
+            let translationVector = Self.rotateVectorToScreenSpace(
+                UITouchUtil.midPointVector(between: touch1, and: touch2, in: self),
+                degrees: layoutRotationDegrees
+            )
             let pinchDelta = (UITouchUtil.distance(between: touch1, and: touch2, in: self)
                               - UITouchUtil.previousDistance(between: touch1, and: touch2, in: self))
             let translation = CGVector(
@@ -5604,12 +5690,21 @@ protocol MagnifierOnboardingProbe: AnyObject {
                 }
 
                 if let superview = activeTarget.superview {
-                    NSLayoutConstraint.deactivate(activeTarget.constraints)
-                    activeTarget.translatesAutoresizingMaskIntoConstraints = true
-                    let newLeadingConstraint = activeTarget.leadingAnchor.constraint(equalTo: superview.leadingAnchor, constant: activeTarget.frame.origin.x)
-                    let newTopConstraint = activeTarget.topAnchor.constraint(equalTo: superview.topAnchor, constant: activeTarget.frame.origin.y)
-                    NSLayoutConstraint.activate([newLeadingConstraint, newTopConstraint])
-                    superview.layoutIfNeeded()
+                    UIView.performWithoutAnimation {
+                        if activeTarget.transform != .identity {
+                            activeTarget.transform = .identity
+                        }
+                        NSLayoutConstraint.deactivate(activeTarget.constraints)
+                        activeTarget.translatesAutoresizingMaskIntoConstraints = true
+                        let unrotatedOriginX = activeTarget.storedCenter.x - activeTarget.bounds.width / 2
+                        let unrotatedOriginY = activeTarget.storedCenter.y - activeTarget.bounds.height / 2
+                        let newLeadingConstraint = activeTarget.leadingAnchor.constraint(equalTo: superview.leadingAnchor, constant: unrotatedOriginX)
+                        let newTopConstraint = activeTarget.topAnchor.constraint(equalTo: superview.topAnchor, constant: unrotatedOriginY)
+                        NSLayoutConstraint.activate([newLeadingConstraint, newTopConstraint])
+                        superview.layoutIfNeeded()
+                        activeTarget.center = activeTarget.storedCenter
+                        activeTarget.applyLayoutTransform()
+                    }
                 }
                 activeTarget.highlightBorder(highlighted: false)
                 activeTarget.setupView()
@@ -5926,6 +6021,9 @@ protocol MagnifierOnboardingProbe: AnyObject {
     
     private func autoDockRestoreOriginalSize() {
         guard autoDockOriginalBoundsSize != .zero else { return }
+        if transform != .identity {
+            transform = .identity
+        }
         var adjustedFrame = frame
         adjustedFrame.size = autoDockOriginalBoundsSize
         frame = adjustedFrame.integral
@@ -5992,13 +6090,20 @@ protocol MagnifierOnboardingProbe: AnyObject {
         layoutIfNeeded()
         
         // autoDockStoredCenter = storedCenter
-        let rightDistance = hostView.bounds.width - frame.maxX
-        let bottomDistance = hostView.bounds.height - frame.maxY
+        let unrotatedRect = CGRect(
+            x: center.x - bounds.width / 2,
+            y: center.y - bounds.height / 2,
+            width: bounds.width,
+            height: bounds.height
+        )
+        let rightDistance = hostView.bounds.width - unrotatedRect.maxX
+        let bottomDistance = hostView.bounds.height - unrotatedRect.maxY
         autoDockDistance = min(rightDistance, bottomDistance)
         autoDockDockedToBottomEdge = bottomDistance < rightDistance
         
         let targetFrame = autoDockTargetFrame(in: hostView.bounds)
-        autoDockDockedCenter = CGPoint(x: targetFrame.midX, y: targetFrame.midY)
+        let targetCenter = CGPoint(x: targetFrame.midX, y: targetFrame.midY)
+        autoDockDockedCenter = targetCenter
         
         self.autoDockIsDocked = true
         UIView.animate(
@@ -6008,7 +6113,8 @@ protocol MagnifierOnboardingProbe: AnyObject {
             initialSpringVelocity: 0.35,
             options: [.allowUserInteraction, .curveEaseOut]
         ) {
-            self.frame = targetFrame
+            self.bounds.size = targetFrame.size
+            self.center = targetCenter
             self.transform = CGAffineTransform(scaleX: 0.985, y: 0.985)
             
             if ControllerUtil.activeStreamingGCControllers.count > 0, !PublicUtils.iOS26Available {
@@ -6019,8 +6125,8 @@ protocol MagnifierOnboardingProbe: AnyObject {
             
         } completion: { _ in
             UIView.animate(withDuration: 0, delay: 0, options: [.allowUserInteraction, .curveEaseOut]) {
-                self.autoDockApplyTemporarySize()
                 self.transform = .identity
+                self.autoDockApplyTemporarySize()
                 self.label.alpha = 0
                 self.alpha = OnScreenWidgetView.autoDockInitialAlpha
             } completion: { _ in
@@ -6057,7 +6163,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
         
         let animations = {
             self.center = restoreCenter
-            self.transform = .identity
+            self.transform = self.layoutAffineTransform
         }
         
         let completion: (Bool) -> Void = { _ in
@@ -6091,7 +6197,12 @@ protocol MagnifierOnboardingProbe: AnyObject {
     }
     
     private func autoDockTargetFrame(in bounds: CGRect) -> CGRect {
-        var targetFrame = frame
+        var targetFrame = CGRect(
+            x: center.x - self.bounds.width / 2,
+            y: center.y - self.bounds.height / 2,
+            width: self.bounds.width,
+            height: self.bounds.height
+        )
         if autoDockDockedToBottomEdge {
             targetFrame.origin.x = min(
                 max(targetFrame.origin.x, OnScreenWidgetView.autoDockVerticalInset),
@@ -6442,8 +6553,12 @@ protocol MagnifierOnboardingProbe: AnyObject {
                             configure: (OnScreenWidgetView, OnScreenButtonState) -> Void) -> Bool {
         var sequence: Int16 = folder == nil ? -1 : OnScreenWidgetView.getMaxSequence()
         var importedWidgetSequenceMap: [Int16: Int16] = [:]
+        var importedGroupIDMap: [String: String] = [:]
         var independentWidgetSequencesPriorToImport: [Int16] = []
         var newWidgetBatch: Set<OnScreenWidgetView> = Set()
+        let shouldLogMetadata = AppLogger.shared.isEnabled(level: .debug, category: .layoutProfile)
+        var groupedLoadedCount = 0
+        var rotatedLoadedCount = 0
 
         var hasLegacyWidget = false
         var loadedWidgets: Set<OnScreenWidgetView> = []
@@ -6510,6 +6625,28 @@ protocol MagnifierOnboardingProbe: AnyObject {
                 widgetView.continuousAutoTapIntervalMs = buttonState.continuousAutoTapIntervalMs
                 widgetView.continuousAutoTapHoldDurationMs = buttonState.continuousAutoTapHoldDurationMs
                 widgetView.continuousAutoTapRepeatCount = buttonState.continuousAutoTapRepeatCount
+                if let normalizedGroupID = OnScreenButtonState.normalizedLayoutGroupID(buttonState.layoutGroupID) {
+                    if folder != nil {
+                        if let remappedGroupID = importedGroupIDMap[normalizedGroupID] {
+                            widgetView.layoutGroupID = remappedGroupID
+                        } else {
+                            let freshGroupID = UUID().uuidString
+                            importedGroupIDMap[normalizedGroupID] = freshGroupID
+                            widgetView.layoutGroupID = freshGroupID
+                        }
+                    } else {
+                        widgetView.layoutGroupID = normalizedGroupID
+                    }
+                    if shouldLogMetadata {
+                        groupedLoadedCount += 1
+                    }
+                } else {
+                    widgetView.layoutGroupID = nil
+                }
+                widgetView.layoutRotationDegrees = buttonState.layoutRotationDegrees
+                if shouldLogMetadata && widgetView.layoutRotationDegrees != 0 {
+                    rotatedLoadedCount += 1
+                }
 
                 configure(widgetView, buttonState)
                 widgetView.resizeWidgetView()
@@ -6558,6 +6695,21 @@ protocol MagnifierOnboardingProbe: AnyObject {
 
         for widget in loadedWidgets {
             widget.accessWidgetAttributes()
+        }
+
+        if shouldLogMetadata && (groupedLoadedCount > 0 || rotatedLoadedCount > 0) {
+            AppLogger.shared.debug(
+                .layoutProfile,
+                event: "layout.profile.metadata_loaded",
+                "Loaded widgets with group or rotation metadata",
+                fields: [
+                    "loaded_count": .int(Int64(loadedWidgets.count)),
+                    "grouped_count": .int(Int64(groupedLoadedCount)),
+                    "rotated_count": .int(Int64(rotatedLoadedCount)),
+                    "into_folder": .bool(folder != nil),
+                    "remapped_groups": .int(Int64(importedGroupIDMap.count)),
+                ]
+            )
         }
 
         if let folder, editMode {
@@ -6788,6 +6940,7 @@ protocol MagnifierOnboardingProbe: AnyObject {
             autoDockStopSettledAlphaTimer()
             autoDockRestoreOriginalSize()
             autoDockIsDocked = false
+            applyLayoutTransform()
             label.alpha = 1
             autoDockRestoreOriginalAlpha()
             if self.motionControlButtonString == "GYRO" {
@@ -7022,9 +7175,13 @@ extension OnScreenWidgetView {
             if previousButtonMask & Direction.left.rawValue != 0 { directions.insert(.left) }
         }
         let radius = max(1, gamingWidget.overallSize / 2)
+        let localOffset = Self.rotateVectorToLocalSpace(
+            CGVector(dx: offsetX / radius, dy: offsetY / radius),
+            degrees: layoutRotationDegrees
+        )
         gamingWidget.updateDirectionPad(
             offset: active && (!touchPointAnchored || firstTouchMoved)
-                ? CGVector(dx: offsetX / radius, dy: offsetY / radius) : .zero,
+                ? localOffset : .zero,
             directions: directions, active: active)
         stickWheelAxis.isHidden = true
         sprintSign.isHidden = true
@@ -7042,8 +7199,13 @@ extension OnScreenWidgetView {
         gamingWidget.opacity = originalBackgroundAlpha
         gamingWidget.isFloating = touchPointAnchored
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let localIndicatorShift = Self.rotateVectorToLocalSpace(
+            CGVector(dx: 0, dy: -stickIndicatorOffset),
+            degrees: layoutRotationDegrees
+        )
         let location = OnScreenWidgetView.editMode ? center
-            : CGPoint(x: touchBeganLocation.x, y: touchBeganLocation.y - stickIndicatorOffset)
+            : CGPoint(x: touchBeganLocation.x + localIndicatorShift.dx,
+                      y: touchBeganLocation.y + localIndicatorShift.dy)
         gamingWidget.show(in: layer, at: touchPointAnchored ? location : center,
                                 active: touchBegan && !OnScreenWidgetView.editMode)
     }
@@ -7052,34 +7214,53 @@ extension OnScreenWidgetView {
         if isDirectionPad { if usesStyledDirectionPad { showDirectionPadStyle() }; return }
         guard isDisplacementBasedStickPad else { return }
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let localIndicatorShift = Self.rotateVectorToLocalSpace(
+            CGVector(dx: 0, dy: -stickIndicatorOffset),
+            degrees: layoutRotationDegrees
+        )
         if OnScreenWidgetView.editMode {
-            let anchor = touchPointAnchored ? CGPoint(x: center.x, y: center.y - stickIndicatorOffset) : center
+            let anchor = touchPointAnchored
+                ? CGPoint(x: center.x + localIndicatorShift.dx, y: center.y + localIndicatorShift.dy)
+                : center
             gamingWidget.update(anchor: anchor, active: false)
             return
         }
         if gamingWidget.maximumThumbTravel != nil {
-            gamingWidget.update(normalizedInput: CGVector(dx: stickOffsetVector.dx / stickMaxOffset,
-                                                             dy: -stickOffsetVector.dy / stickMaxOffset),
+            let localNormalized = Self.rotateVectorToLocalSpace(
+                CGVector(dx: stickOffsetVector.dx / stickMaxOffset,
+                         dy: -stickOffsetVector.dy / stickMaxOffset),
+                degrees: layoutRotationDegrees
+            )
+            gamingWidget.update(normalizedInput: localNormalized,
                                    active: touchBegan)
             return
         }
         let x = touchInputToStickBallCoord(input: stickOffsetToWeightedTouchInput(offset: stickOffsetVector.dx))
         let y = touchInputToStickBallCoord(input: stickOffsetToWeightedTouchInput(offset: stickOffsetVector.dy))
+        let localVisual = Self.rotateVectorToLocalSpace(
+            CGVector(dx: x, dy: -y),
+            degrees: layoutRotationDegrees
+        )
         let position: CGPoint?
         if touchPointAnchored {
-            position = firstTouchMoved ? CGPoint(x: touchBeganLocation.x + x,
-                                                 y: touchBeganLocation.y - y - stickIndicatorOffset) : nil
+            position = firstTouchMoved ? CGPoint(x: touchBeganLocation.x + localVisual.dx + localIndicatorShift.dx,
+                                                 y: touchBeganLocation.y + localVisual.dy + localIndicatorShift.dy) : nil
         } else {
             let scale = sensitivityFactorX * (stickThumbMaxOffset / stickInputScale)
-            let offset = CGPoint(x: center.x + x / scale, y: center.y - y / scale)
+            let offset = CGPoint(x: center.x + localVisual.dx / scale, y: center.y + localVisual.dy / scale)
             position = offset.isValid ? offset : center
         }
         gamingWidget.update(thumb: position, active: touchBegan)
     }
 
     private func resetStickIndicator() {
+        let localIndicatorShift = Self.rotateVectorToLocalSpace(
+            CGVector(dx: 0, dy: -stickIndicatorOffset),
+            degrees: layoutRotationDegrees
+        )
         let point = touchPointAnchored
-            ? CGPoint(x: touchBeganLocation.x, y: touchBeganLocation.y - stickIndicatorOffset)
+            ? CGPoint(x: touchBeganLocation.x + localIndicatorShift.dx,
+                      y: touchBeganLocation.y + localIndicatorShift.dy)
             : CGPoint(x: bounds.midX, y: bounds.midY)
         gamingWidget.reset(to: point)
     }

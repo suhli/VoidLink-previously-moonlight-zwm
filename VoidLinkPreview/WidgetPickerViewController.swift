@@ -36,6 +36,7 @@ public final class WidgetPickerViewController: UIViewController {
     public var shortcutPickerTipText: String?
     @objc public var shortcutIdentifier: String?
     public var usesOverlayPresentation: Bool = false
+    public var allowsBatchCreation: Bool = false
 
     // MARK: - BEGIN Layout editor onboarding bridge and window adapter
 
@@ -59,6 +60,7 @@ public final class WidgetPickerViewController: UIViewController {
 
         let rootView = WidgetPickerView(
             isEditMode: isEditMode,
+            allowsBatchCreation: allowsBatchCreation,
             initialCmdString: initialCmdString,
             initialButtonLabel: initialButtonLabel,
             initialShape: initialShape,
@@ -74,13 +76,50 @@ public final class WidgetPickerViewController: UIViewController {
             onboardingBridge: onboardingBridge,
             onWidgetCreated: { [weak self] payload in
                 guard let self else { return }
+                let pickerAction = ((payload["pickerAction"] as? String) ?? "create").lowercased()
+                if pickerAction == "batch" {
+                    let itemCount = (payload["items"] as? [Any])?.count ?? 0
+                    let grouped = (payload["grouped"] as? Bool) ?? false
+                    let arrangement = (payload["arrangement"] as? String) ?? "grid"
+                    AppLogger.shared.info(
+                        .layoutEditor,
+                        event: "layout.picker.batch_submitted",
+                        "Submitted batch widget creation payload",
+                        fields: [
+                            "item_count": .int(Int64(itemCount)),
+                            "grouped": .bool(grouped),
+                            "arrangement": .string(arrangement),
+                        ]
+                    )
+                } else {
+                    AppLogger.shared.debug(
+                        .layoutEditor,
+                        event: "layout.picker.widget_submitted",
+                        "Submitted widget picker payload",
+                        fields: [
+                            "action": .string(pickerAction),
+                            "is_edit_mode": .bool(self.isEditMode),
+                            "is_shortcut_picker": .bool(self.keyboardPickerMode == .shortcutPicker),
+                        ]
+                    )
+                }
                 self.delegate?.widgetPickerViewController(self, didCreateWidget: payload as NSDictionary)
                 self.closeSelf(animated: true)
             },
             onCloseRequested: { [weak self] in
+                guard let self else { return }
+                AppLogger.shared.debug(
+                    .layoutEditor,
+                    event: "layout.picker.closed",
+                    "Widget picker closed by user",
+                    fields: [
+                        "allows_batch": .bool(self.allowsBatchCreation),
+                        "is_edit_mode": .bool(self.isEditMode),
+                    ]
+                )
                 // Onboarding probe: report user-requested picker closure.
-                self?.onboardingBridge?.onClosed?()
-                self?.closeSelf(animated: true)
+                self.onboardingBridge?.onClosed?()
+                self.closeSelf(animated: true)
             }
         )
         let hostingViewController = UIHostingController(rootView: rootView)

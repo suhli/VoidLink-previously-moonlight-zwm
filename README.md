@@ -19,6 +19,7 @@
 - **相比上游的主要特性**（完整发布记录与提交明细见 [CHANGELOG.md](CHANGELOG.md)）：
   - **可选交互式引导与即时终止**：在 `设置 > 其他` 提供独立全局开关控制自动引导，所有引导模块均支持随时立即「终止向导（`End Guide`）」。
   - **布局编辑器重构**：新增画布网格与智能对齐吸附、单击仅高亮、双指捏合等比缩放、长按浮动快捷栏、快速双击重叠组件循环选择、统一快照撤销栈与延迟嵌入保存确认。
+  - **批量添加与分组**（开发中，待 iOS 验证）：可从 Xbox、NS 或肩键预设开始，也可将不同类型的控件编为一组。控件仍可独立编辑。布局会保存分组关系和最终位置、尺寸、角度。菱形、斜线、镜像等排列工具仅在编辑时联动。
   - **虚拟控制与触控仲裁增强**：新增按键长按锁定与持续连点、多来源虚拟输入引用计数管理、按 Profile 保存的自由摇杆模式与 2/3 指手势映射，以及统一单指触摸归属仲裁与全场景输入清理。
   - **移除内置 EasyTier 集成**：彻底删除 `Integrations/EasyTier/` 预编译二进制、集成代码与专属相机权限，保留局域网发现、手动 IP/域名、USB 直连及外部系统 VPN（Tailscale/Headscale/ZeroTier）支持。
   - **独立 About 页面与自动化构建元数据**：移除上游官方发行主体、备案号与社区入口，构建期自动生成离线 `BuildMetadata/` 并打包完整许可证文本，支持查看完整 Release 版本、依赖信息与一键复制诊断摘要。
@@ -54,6 +55,7 @@ This repository is an **unofficial, personally maintained fork** of [The-Fried-F
 - **Key Changes Relative to Upstream** (full release history and commit log in [CHANGELOG.md](CHANGELOG.md)):
   - **Optional Interactive Guides & Immediate Termination**: Global toggle under `Settings > Others` to suppress automatic onboarding plus an always-available **End Guide** action across all guide modules.
   - **Layout Editor Overhaul**: Configurable canvas grid and smart guidelines, tap-to-select highlighting, two-finger center pinch resize, long-press floating quick action bar, double-tap overlap Z-order cycling, unified snapshot undo stack, and deferred default-layout embedding confirmation.
+  - **Batch creation and groups** (in development, pending iOS verification). Start with Xbox, Nintendo Switch or shoulder presets, or group different control types. Each control remains editable. Profiles retain group membership and final positions, sizes and angles. Diamond, angled-line and mirror arrangements link controls only during editing.
   - **Virtual Controls & Unified Touch Arbitration**: Per-button long-press lock and continuous auto-tap, reference-counted multi-source virtual input ownership, per-profile Floating Joystick mode and 2/3-finger gesture mapping, unified per-`UITouch` arbitration, and full virtual input cleanup.
   - **Built-in EasyTier Integration Removed**: Completely removed `Integrations/EasyTier/` prebuilt archives, integration code, and EasyTier-only camera permissions while keeping LAN discovery, manual IP/domain, USB wired streaming, and external system VPNs (Tailscale/Headscale/ZeroTier) intact.
   - **Independent About Screen & Automated Build Metadata**: Removed upstream publisher/ICP strings and community links; automatically generates offline `BuildMetadata/` and bundles full license texts during builds with full release version display, dependency visibility, and one-tap diagnostic copy.

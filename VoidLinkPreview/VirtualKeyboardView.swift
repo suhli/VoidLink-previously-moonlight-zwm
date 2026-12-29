@@ -138,6 +138,7 @@ struct VirtualKeyboardView: View {
     var selectionSyncToken: Int = 0
     var externalDeselectionCommand: String? = nil
     var externalDeselectionToken: Int = 0
+    var allowsDeselectingActiveSingleButton: Bool = false
 
     @SwiftUI.State private var fnMode = false
     @SwiftUI.State private var keyboardType: KeyboardType = .win
@@ -172,7 +173,8 @@ struct VirtualKeyboardView: View {
         resetToken: Int = 0,
         selectionSyncToken: Int = 0,
         externalDeselectionCommand: String? = nil,
-        externalDeselectionToken: Int = 0
+        externalDeselectionToken: Int = 0,
+        allowsDeselectingActiveSingleButton: Bool = false
     ) {
         self.mode = mode
         self.canSelectCommand = canSelectCommand
@@ -183,6 +185,7 @@ struct VirtualKeyboardView: View {
         self.selectionSyncToken = selectionSyncToken
         self.externalDeselectionCommand = externalDeselectionCommand
         self.externalDeselectionToken = externalDeselectionToken
+        self.allowsDeselectingActiveSingleButton = allowsDeselectingActiveSingleButton
         _showsMouseWidgets = SwiftUI.State(initialValue: mode != .typing)
     }
     
@@ -233,6 +236,7 @@ struct VirtualKeyboardView: View {
                 if showKeyboardWidgetPicker {
                     KeyboardWidgetPickerOverlay(
                         options: pendingKeyboardOptions,
+                        isSelected: allowsDeselectingActiveSingleButton ? { isCommandSelected?($0.command) == true } : nil,
                         onSelect: { option in
                             selectKeyboardWidget(option)
                         },
@@ -371,7 +375,7 @@ struct VirtualKeyboardView: View {
         let keyID = regularHighlightID(for: key)
         
         if highlightedKeyIDs.contains(keyID) {
-            if mode != .shortcutPicker {
+            if mode != .shortcutPicker && !allowsDeselectingActiveSingleButton {
                 let cmd = key.cmdString(for: keyboardType) ?? ""
                 guard !cmd.isEmpty else { return }
                 if canSelectCommand?(cmd) == false {
@@ -424,7 +428,7 @@ struct VirtualKeyboardView: View {
         }
 
         if directionSingleKeyLabels.contains(key.label) {
-            if mode != .shortcutPicker {
+            if mode != .shortcutPicker && !allowsDeselectingActiveSingleButton {
                 let command = key.cmdString(for: keyboardType) ?? key.label
                 if canSelectCommand?(command) == false {
                     return
@@ -574,6 +578,12 @@ struct VirtualKeyboardView: View {
     }
 
     private func selectKeyboardWidget(_ option: KeyboardWidgetOption) {
+        if allowsDeselectingActiveSingleButton, isCommandSelected?(option.command) == true {
+            deselectCommand(option.command)
+            onCommandDeselected?(option.command)
+            showKeyboardWidgetPicker = false
+            return
+        }
         if canSelectCommand?(option.command) == false {
             showKeyboardWidgetPicker = false
             return
@@ -1578,6 +1588,7 @@ struct KeyView: View {
 @available(iOS 13.0, *)
 struct KeyboardWidgetPickerOverlay: View {
     let options: [KeyboardWidgetOption]
+    var isSelected: ((KeyboardWidgetOption) -> Bool)? = nil
     let onSelect: (KeyboardWidgetOption) -> Void
     let onReset: () -> Void
     let onCancel: () -> Void
@@ -1597,10 +1608,17 @@ struct KeyboardWidgetPickerOverlay: View {
 
                 VStack(spacing: 10) {
                     ForEach(options, id: \.self) { option in
+                        let selected = isSelected?(option) == true
                         Button(action: {
                             onSelect(option)
                         }) {
                             HStack(spacing: 12) {
+                                if selected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 15, weight: .bold))
+                                        .foregroundColor(Color(red: 1.00, green: 0.90, blue: 0.52))
+                                }
+
                                 Text(option.description)
                                     .font(.system(size: 15, weight: .semibold, design: .rounded))
                                     .foregroundColor(.white)
@@ -1615,10 +1633,10 @@ struct KeyboardWidgetPickerOverlay: View {
                             .frame(height: 44)
                             .background(
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(Color.white.opacity(0.10))
+                                    .fill(Color.white.opacity(selected ? 0.22 : 0.10))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .stroke(Color.white.opacity(0.16), lineWidth: 1)
+                                            .stroke(selected ? Color(red: 1.00, green: 0.90, blue: 0.52).opacity(0.75) : Color.white.opacity(0.16), lineWidth: 1)
                                     )
                             )
                         }

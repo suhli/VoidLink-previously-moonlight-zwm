@@ -17,19 +17,25 @@ struct LayoutWidgetUndoRecord: Equatable {
     let isHidden: Bool
     let storedCenter: CGPoint
     let encodedButtonState: Data
+    let layoutGroupID: String?
+    let layoutRotationDegrees: CGFloat
 
     init(
         sequence: Int16,
         zIndex: Int,
         isHidden: Bool,
         storedCenter: CGPoint,
-        encodedButtonState: Data
+        encodedButtonState: Data,
+        layoutGroupID: String? = nil,
+        layoutRotationDegrees: CGFloat = 0
     ) {
         self.sequence = sequence
         self.zIndex = zIndex
         self.isHidden = isHidden
         self.storedCenter = storedCenter
         self.encodedButtonState = encodedButtonState
+        self.layoutGroupID = layoutGroupID
+        self.layoutRotationDegrees = layoutRotationDegrees
     }
 }
 
@@ -40,6 +46,8 @@ struct LayoutLegacyLayerUndoRecord: Equatable {
     let sizeFactor: CGFloat
     let opacity: Float
     let vibrationStyle: UInt8
+    let layoutGroupID: String?
+    let layoutRotationDegrees: CGFloat
 
     init(
         name: String,
@@ -47,7 +55,9 @@ struct LayoutLegacyLayerUndoRecord: Equatable {
         isHidden: Bool,
         sizeFactor: CGFloat,
         opacity: Float,
-        vibrationStyle: UInt8
+        vibrationStyle: UInt8,
+        layoutGroupID: String? = nil,
+        layoutRotationDegrees: CGFloat = 0
     ) {
         self.name = name
         self.position = position
@@ -55,6 +65,8 @@ struct LayoutLegacyLayerUndoRecord: Equatable {
         self.sizeFactor = sizeFactor
         self.opacity = opacity
         self.vibrationStyle = vibrationStyle
+        self.layoutGroupID = layoutGroupID
+        self.layoutRotationDegrees = layoutRotationDegrees
     }
 }
 
@@ -66,6 +78,7 @@ struct LayoutEditorSnapshot: Equatable {
     let postExclusiveUnfoldedSequences: Set<Int16>
     let selectedWidgetSequence: Int16?
     let selectedLegacyLayerName: String?
+    let selectedGroupID: String?
 
     init(
         actionName: String,
@@ -74,7 +87,8 @@ struct LayoutEditorSnapshot: Equatable {
         unfoldedExclusiveFolderSequence: Int16 = -1,
         postExclusiveUnfoldedSequences: Set<Int16> = [],
         selectedWidgetSequence: Int16? = nil,
-        selectedLegacyLayerName: String? = nil
+        selectedLegacyLayerName: String? = nil,
+        selectedGroupID: String? = nil
     ) {
         self.actionName = actionName
         self.widgets = widgets
@@ -83,6 +97,7 @@ struct LayoutEditorSnapshot: Equatable {
         self.postExclusiveUnfoldedSequences = postExclusiveUnfoldedSequences
         self.selectedWidgetSequence = selectedWidgetSequence
         self.selectedLegacyLayerName = selectedLegacyLayerName
+        self.selectedGroupID = selectedGroupID
     }
 
     /// Compares layout state ignoring `actionName` and selection metadata so no-op drags/sliders
@@ -172,6 +187,35 @@ final class LayoutUndoManager {
 
     func cancelContinuousEdit() {
         pendingContinuousBeforeSnapshot = nil
+    }
+
+    /// Records `beforeSnapshot` as a single undo entry only when `afterSnapshot` has different
+    /// layout content, without interfering with any active continuous gesture snapshot.
+    @discardableResult
+    func recordIfChanged(
+        before beforeSnapshot: LayoutEditorSnapshot,
+        after afterSnapshot: LayoutEditorSnapshot
+    ) -> Bool {
+        guard !isRestoring else { return false }
+        guard !beforeSnapshot.hasSameLayoutContent(as: afterSnapshot) else {
+            return false
+        }
+        if let top = undoStack.last, top.hasSameLayoutContent(as: beforeSnapshot) {
+            return false
+        }
+        undoStack.append(beforeSnapshot)
+        trimIfNeeded()
+        AppLogger.shared.debug(
+            .layoutHistory,
+            event: "layout.undo.transaction_committed",
+            "Committed transactional layout undo snapshot",
+            fields: [
+                "action": .string(beforeSnapshot.actionName),
+                "history_count": .int(Int64(undoStack.count)),
+                "widget_count": .int(Int64(beforeSnapshot.widgets.count)),
+            ]
+        )
+        return true
     }
 
     /// Pops the latest snapshot and runs `restore` while `isRestoring == true` so restoration never
